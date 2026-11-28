@@ -1868,7 +1868,15 @@ def _row_shape_supported(
     left = group[0][0].box[0]
     if group[-1][0].box[0] - left >= page_width * 0.12:
         return True
-    right = group[-1][0].box[2] + digit_height
+    if not row.barlines:
+        return False
+    barline_gap: float = digit_height
+    if len(group) >= 3:
+        # A short measure can place its closing bar about one local note spacing away.
+        starts = [component.box[0] for component, _ in group]
+        spacing = median(b - a for a, b in zip(starts, starts[1:], strict=False))
+        barline_gap = max(digit_height, min(spacing, 2 * digit_height))
+    right = group[-1][0].box[2] + barline_gap
     row_y = sum(component.center_y for component, _ in group) / len(group)
     return any(
         left <= bar.box[0] <= right

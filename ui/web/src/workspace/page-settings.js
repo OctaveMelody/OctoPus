@@ -33,6 +33,7 @@ const footerPositions = [
 
 /** @param {Record<string, unknown>} config @returns {string} */
 function readPageNumberPosition(config) {
+  if (!pageNumberStyles.some(({ value }) => value === config.footer_page_number)) return "null";
   const position = config.footer_page_number_position;
   return typeof position === "string" && footerPositions.some(({ value }) => value === position)
     ? position : "center";

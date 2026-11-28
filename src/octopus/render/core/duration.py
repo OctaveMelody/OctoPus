@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from fractions import Fraction
 
 from ...model.model_normalize import MusicEvent
@@ -108,7 +109,7 @@ def duration_source_groups(
             state.onset = Fraction(0, 1)
             state.measure_primed = False
             state.tied_rest_isolation = False
-        for item in sorted_row:
+        for row_index, item in enumerate(sorted_row):
             event = item.event
             if event.kind == MusicTokenKind.BARLINE:
                 if event.index < 0 and event.source_code is None and event.render_code is None:
@@ -157,6 +158,9 @@ def duration_source_groups(
                         _duration_marker_in_event(event, "~")
                         and not _is_tied_hidden_rest(event)
                     ),
+                    following=(
+                        sorted_row[index] for index in range(row_index + 1, len(sorted_row))
+                    ),
                 )
                 continue
             state.add_short_note(item, _grouping_duration(event), groups)
@@ -194,11 +198,11 @@ class _DurationGroupState:
       eighth-note run starting on a half-beat offset).
     * A ``^`` mark closes the group after its note; the following note starts
       a new group even within the same beat window.
-    * A tied long note in any meter, or a simple-meter long note with a
-      fractional beat duration that ends off the beat grid, primes the first
-      short note of every following run in that measure as a stub when its
-      duration is at least half a beat and it is not tied. Priming is consumed
-      by the first short note it meets.
+    * A tied long note in any meter or a fractional long note in simple
+      meter primes the next short note. An ordinary simple-meter break on a
+      beat boundary skips priming when the next short-note run exceeds one
+      beat. A primed short note draws a stub if it is untied and lasts at
+      least half a beat.
     * The run immediately after a zero-duration tied rest (``8~``) renders
       all of its notes as isolated stubs, except notes pulled into a group by
       a preceding tie.
@@ -227,6 +231,7 @@ class _DurationGroupState:
         *,
         tied_rest: bool = False,
         tied_long_note: bool = False,
+        following: Iterable[LayoutEvent] = (),
     ) -> None:
         self.tied_long_note = tied_long_note
         last_tied = bool(self.group) and _duration_marker_in_event(
@@ -237,15 +242,14 @@ class _DurationGroupState:
         # A tied rest isolates its following run only when no preceding tie
         # pulls across it; a pending pull takes precedence.
         self.tied_rest_isolation = tied_rest and not last_tied
-        # Explicit ties prime their following run in any meter. Ordinary
-        # simple-meter notes prime only when their fractional duration leaves
-        # the measure phase off the beat grid.
+        # Let an on-grid run that continues into another beat use its normal
+        # measure windows. A short run ending at the bar retains its initial stub.
         ends_offbeat = (self.onset + duration) % self.beat != 0
         if self.tied_long_note or (
             self.beat == 1
             and duration > 0
             and duration % self.beat != 0
-            and ends_offbeat
+            and (ends_offbeat or not _short_run_continues(following, self.beat))
         ):
             self.measure_primed = True
         self.onset += duration
@@ -316,6 +320,24 @@ class _DurationGroupState:
         self.group.append(item)
         self.group_start = self.onset
         self.group_window = window
+
+
+def _short_run_continues(following: Iterable[LayoutEvent], beat: Fraction) -> bool:
+    elapsed = Fraction()
+    for item in following:
+        event = item.event
+        if is_bz_placeholder_event(event):
+            continue
+        if not event.duration_slashes or event.kind in (
+            MusicTokenKind.BARLINE, MusicTokenKind.HIDDEN_REST,
+        ):
+            return False
+        elapsed += _grouping_duration(event)
+        if elapsed > beat:
+            return True
+        if _duration_marker_in_event(event, "^"):
+            return False
+    return False
 
 
 def _append_duration_source_group(
