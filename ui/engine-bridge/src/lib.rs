@@ -734,11 +734,21 @@ mod tests {
     const FAKE_ENGINE: &str = r#"
 import json, os, subprocess, sys, time
 mode = sys.argv[1]
-descendant = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]) if mode.startswith("child-") else None
+descendant = None
+if mode.startswith("child-"):
+    descendant = subprocess.Popen(
+        [sys.executable, "-u", "-c", "import time; print('ready'); time.sleep(60)"],
+        stdout=subprocess.PIPE,
+    )
+    if descendant.stdout.readline() != b"ready\n":
+        raise RuntimeError("descendant did not start")
+    descendant.stdout.close()
 mode = mode.removeprefix("child-")
-if len(sys.argv) > 2:
-    with open(sys.argv[2], "w") as output:
-        json.dump([os.getpid(), descendant.pid if descendant else None], output)
+if len(sys.argv) > 2 and mode == "hang-handshake":
+    marker = sys.argv[2]
+    with open(marker + ".tmp", "w") as output:
+        json.dump([os.getpid(), descendant.pid], output)
+    os.replace(marker + ".tmp", marker)
 operations = ["handshake", "load_document", "render", "parse", "export_svg", "render_page", "serialize_document", "transcribe"]
 for line in sys.stdin:
     request = json.loads(line)
@@ -915,14 +925,62 @@ for line in sys.stdin:
     }
 
     #[cfg(target_os = "linux")]
-    fn descendant_running(pid: u32) -> bool {
-        std::fs::read_to_string(format!("/proc/{pid}/stat"))
-            .ok()
-            .and_then(|stat| {
-                stat.rsplit_once(')')
-                    .map(|(_, rest)| rest.trim().starts_with('Z'))
-            })
-            == Some(false)
+    #[derive(Debug)]
+    struct ProcessStat {
+        state: char,
+        group: u32,
+        start_ticks: u64,
+    }
+
+    #[cfg(target_os = "linux")]
+    fn process_stat(pid: u32) -> Option<ProcessStat> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let (_, rest) = stat.rsplit_once(')')?;
+        // The remaining fields start at field 3 (state). pgrp is 5 and starttime is 22.
+        let fields: Vec<_> = rest.split_whitespace().collect();
+        Some(ProcessStat {
+            state: fields.first()?.chars().next()?,
+            group: fields.get(2)?.parse().ok()?,
+            start_ticks: fields.get(19)?.parse().ok()?,
+        })
+    }
+
+    struct ProcessProbe {
+        pid: u32,
+        #[cfg(target_os = "linux")]
+        initial: Option<ProcessStat>,
+    }
+
+    impl ProcessProbe {
+        fn capture(pid: u32) -> Self {
+            Self {
+                pid,
+                #[cfg(target_os = "linux")]
+                initial: process_stat(pid),
+            }
+        }
+
+        #[cfg(target_os = "linux")]
+        fn live_details(&self) -> Option<String> {
+            let current = process_stat(self.pid)?;
+            if matches!(current.state, 'Z' | 'X')
+                || self
+                    .initial
+                    .as_ref()
+                    .is_some_and(|stat| stat.start_ticks != current.start_ticks)
+            {
+                return None;
+            }
+            Some(format!(
+                "pid={} group={} state={} start_ticks={}",
+                self.pid, current.group, current.state, current.start_ticks
+            ))
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        fn live_details(&self) -> Option<String> {
+            descendant_running(self.pid).then(|| format!("pid={}", self.pid))
+        }
     }
 
     #[cfg(all(unix, not(target_os = "linux")))]
@@ -949,20 +1007,23 @@ for line in sys.stdin:
         running
     }
 
-    fn wait_for_descendants_to_exit(pids: &[u32]) {
+    fn wait_for_descendants_to_exit(processes: &[ProcessProbe], phase: &str) {
         let deadline = Instant::now() + Duration::from_secs(2);
-        while pids.iter().any(|pid| descendant_running(*pid)) && Instant::now() < deadline {
+        loop {
+            let still_running: Vec<_> = processes
+                .iter()
+                .filter_map(ProcessProbe::live_details)
+                .collect();
+            if still_running.is_empty() {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{phase}: processes still running: {}",
+                still_running.join(", ")
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
-        let still_running: Vec<_> = pids
-            .iter()
-            .copied()
-            .filter(|pid| descendant_running(*pid))
-            .collect();
-        assert!(
-            still_running.is_empty(),
-            "descendants still running: {still_running:?}"
-        );
     }
 
     #[test]
@@ -977,12 +1038,33 @@ for line in sys.stdin:
             let pid = engine.capabilities().unwrap()["descendant_pid"]
                 .as_u64()
                 .unwrap() as u32;
-            assert!(descendant_running(pid));
+            let descendant = ProcessProbe::capture(pid);
+            assert!(
+                descendant.live_details().is_some(),
+                "{mode}: descendant {pid} was not running"
+            );
+            #[cfg(target_os = "linux")]
+            {
+                let worker_pid = engine
+                    .process
+                    .as_ref()
+                    .unwrap()
+                    .child
+                    .lock()
+                    .unwrap()
+                    .child
+                    .id();
+                assert_eq!(
+                    descendant.initial.as_ref().unwrap().group,
+                    worker_pid,
+                    "{mode}"
+                );
+            }
             if mode != "normal" {
                 assert!(engine.render(render_args()).is_err());
             }
             drop(engine);
-            wait_for_descendants_to_exit(&[pid]);
+            wait_for_descendants_to_exit(&[descendant], mode);
         }
     }
 
@@ -1189,6 +1271,7 @@ for line in sys.stdin:
             let pid = engine.capabilities().unwrap()["descendant_pid"]
                 .as_u64()
                 .unwrap() as u32;
+            let descendant = ProcessProbe::capture(pid);
             let child = Arc::clone(&engine.process.as_ref().unwrap().child);
             let cancelled = Arc::new(AtomicBool::new(false));
             let flag = Arc::clone(&cancelled);
@@ -1219,7 +1302,7 @@ for line in sys.stdin:
             assert_eq!(std::fs::read_to_string(&marker).unwrap(), expected_path);
             assert!(started.elapsed() < Duration::from_secs(3));
             assert_reaped(&child);
-            wait_for_descendants_to_exit(&[pid]);
+            wait_for_descendants_to_exit(&[descendant], "request cancellation");
             assert!(engine.capabilities().is_ok());
             drop(engine);
             std::fs::remove_file(marker).unwrap();
@@ -1248,19 +1331,28 @@ for line in sys.stdin:
             while !created.exists() && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(5));
             }
-            // Publication can precede json.dump by a moment; wait for its close.
-            std::thread::sleep(Duration::from_millis(30));
+            let pids = std::fs::read(&created)
+                .ok()
+                .and_then(|data| serde_json::from_slice::<Vec<u32>>(&data).ok());
+            let observed = pids.map(|pids| {
+                pids.into_iter()
+                    .map(ProcessProbe::capture)
+                    .collect::<Vec<_>>()
+            });
             flag.store(true, Ordering::Release);
+            observed
         });
         let started = Instant::now();
         let result = engine.transcribe_with_progress(transcription_args(), cancelled, |_| {});
-        cancel.join().unwrap();
+        let processes = cancel
+            .join()
+            .unwrap()
+            .expect("worker did not publish its process IDs");
         assert!(result.unwrap_err().contains("cancelled"));
         assert!(started.elapsed() < Duration::from_secs(3));
         assert!(engine.process.is_none());
-        let pids: Vec<u32> = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         std::fs::remove_file(path).unwrap();
-        wait_for_descendants_to_exit(&pids);
+        wait_for_descendants_to_exit(&processes, "startup cancellation");
     }
 
     #[test]
@@ -1281,6 +1373,7 @@ for line in sys.stdin:
             .as_u64()
             .unwrap() as u32;
         let child = Arc::clone(&engine.process.as_ref().unwrap().child);
+        let descendant = ProcessProbe::capture(pid);
         let signal = engine.shutdown_signal();
         let stop = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(100));
@@ -1295,7 +1388,7 @@ for line in sys.stdin:
         assert!(started.elapsed() < Duration::from_secs(1));
         engine.shutdown();
         assert_reaped(&child);
-        assert!(!descendant_running(pid));
+        wait_for_descendants_to_exit(&[descendant], "shutdown signal");
         assert!(engine.capabilities().unwrap_err().contains("shut down"));
         assert!(engine
             .render(render_args())

@@ -7,8 +7,6 @@ import sys
 import uuid
 from typing import Any, BinaryIO
 
-from octopus.transcription.session_artifacts import track_session_artifact
-
 from .desktop_protocol import MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, dispatch, error_response
 
 
@@ -49,8 +47,7 @@ def serve(source: BinaryIO, destination: BinaryIO, *, generation: str | None = N
 
 def main() -> None:
     try:
-        with track_session_artifact():
-            serve(sys.stdin.buffer, sys.stdout.buffer)
+        serve(sys.stdin.buffer, sys.stdout.buffer)
     except BrokenPipeError:
         # A closed parent is normal shutdown, not a protocol message.
         pass

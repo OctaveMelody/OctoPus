@@ -5,8 +5,7 @@ SAME pipeline as ``render`` (``_source_document`` identity +
 ``render_score_model_pages``), converts each page with svglib into a
 reportlab drawing, and assembles one multi-page vector PDF. Text stays real
 PDF text (selectable/printable). Release exports register pinned bundled TrueType
-faces explicitly; reference exports retain svglib's host font resolution and
-the platform-aware CJK candidate table.
+faces explicitly; reference exports use the shared system-font policy and svglib's font resolution.
 
 Tool decision (2026-09-22, evidence in IMPLEMENTATION_PLAN.md): svglib +
 reportlab over cairosvg — both render all corpus pages with equivalent
@@ -28,97 +27,11 @@ identity + render setup used by BOTH export formats (this module's PDF and
 from __future__ import annotations
 
 import io
-import re
-import sys
 from pathlib import Path
 from typing import Any
 
 from octopus.export.svg import sanitize_export_svg_xml
 from octopus.font_profile import apply_pdf_font_fallbacks, apply_svg_fonts, register_pdf_fonts
-
-#: Bare-ampersand escape — the same rule as the frontend's
-#: ``escapeBareAmpersands`` (R10a export hygiene). Attribute values are never
-#: rendered, so this is semantics-preserving; it just makes the SVG
-#: well-formed for strict XML consumers.
-_BARE_AMPERSAND = re.compile(r"&(?!(?:amp|lt|gt|quot|apos|#\d+|#[xX][0-9a-fA-F]+);)")
-
-#: font-family value as written in the rendered SVGs (attribute, not CSS).
-_FONT_FAMILY_ATTR = re.compile(r'font-family="([^"]+)"')
-
-#: Platform-aware CJK candidates for families that have no fontconfig path on
-#: Windows. These are environment facts (standard OS font locations), not
-#: corpus special-casing: any document using these families benefits. The
-#: entries are tried in order; the first existing file wins.
-_CJK_FONT_CANDIDATES: dict[str, tuple[str, ...]] = {
-    "microsoft yahei": (
-        r"C:\Windows\Fonts\msyh.ttc",
-        r"C:\Windows\Fonts\msyh.ttf",
-        "/usr/share/fonts/truetype/msyh/msyh.ttc",
-        "/usr/share/fonts/msyh/msyh.ttc",
-    ),
-    "simhei": (
-        r"C:\Windows\Fonts\simhei.ttf",
-        "/usr/share/fonts/truetype/simhei/simhei.ttf",
-    ),
-}
-
-
-def _escape_bare_ampersands(svg: str) -> str:
-    return _BARE_AMPERSAND.sub("&amp;", svg)
-
-
-def _families_used(pages: tuple[str, ...]) -> set[str]:
-    """Distinct font-family values across the rendered pages (general scan)."""
-    families: set[str] = set()
-    for page in pages:
-        families.update(_FONT_FAMILY_ATTR.findall(page))
-    return families
-
-
-def _register_cjk_fallbacks(families: set[str]) -> None:
-    """Seed reportlab's font registry on platforms without fontconfig.
-
-    svglib's own chain (standard fonts → local file → fc-match) already
-    resolves everything on Linux; this only matters where ``fc-match`` does
-    not exist (Windows/macOS). Registration is best-effort: a missing file is
-    skipped and svglib falls back to its default font for that family.
-    """
-    if sys.platform == "linux":
-        return
-    try:
-        from reportlab.pdfbase import pdfmetrics  # type: ignore[import-untyped]
-        from reportlab.pdfbase.ttfonts import TTFont  # type: ignore[import-untyped]
-    except ImportError:  # pragma: no cover - exercised only without deps
-        return
-    for family in families:
-        if family.casefold() in {"simhei", "simsun", "kaiti", "microsoft yahei", "fangsong"}:
-            # These matching system faces are registered by the shared font policy.
-            continue
-        candidates = _CJK_FONT_CANDIDATES.get(family.lower())
-        if candidates is None:
-            continue
-        for candidate in candidates:
-            if not Path(candidate).is_file():
-                continue
-            internal = f"octopusCjk-{family.replace(' ', '')}"
-            try:
-                pdfmetrics.registerFont(TTFont(internal, candidate))
-            except Exception:  # unreadable/corrupt font file: skip to next
-                continue
-            # Map svglib's family lookup (its global map, used by svg2rlg)
-            # onto the registered face.
-            from svglib.fonts import get_global_font_map  # type: ignore[import-untyped]
-
-            font_map = get_global_font_map()
-            font_map._map[internal] = {
-                "svg_family": family,
-                "svg_weight": "normal",
-                "svg_style": "normal",
-                "rlgFont": internal,
-                "exact": True,
-            }
-            font_map._family_index[family.lower()] = family
-            break
 
 
 def render_all_pages(
@@ -195,7 +108,6 @@ def build_pdf_pages(
         raise ValueError("PDF paper sizes must match the page count")
     pages = tuple(apply_pdf_font_fallbacks(page) for page in pages)
     register_pdf_fonts()
-    _register_cjk_fallbacks(_families_used(pages))
 
     out = io.BytesIO()
     canvas = pdf_canvas.Canvas(out)

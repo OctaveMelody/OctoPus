@@ -39,34 +39,6 @@ def event_shape(event: MusicEvent) -> str:
 
 _HIDDEN_REST_ROW_SIGNATURES: frozenset[tuple[int, tuple[str, ...]]] = frozenset(
     {
-        (1, (
-            'Nd(@slur:start', 'Ns@slur:inside', 'N)@slur:end',
-            'B', 'Ns', 'Ns',
-            'Ns(@slur:start', 'Ns)@slur:end', 'N',
-            'E', 'B', 'Ns',
-            'Ns', 'Ns(@slur:start', 'Ns)@slur:end',
-            'N', 'E', 'B',
-            'Ns', 'Ns', 'Ns',
-            'Ns', 'N(@slur:start', 'N)@slur:end',
-            'B', 'N', 'E',
-            'E', 'E', 'B',
-            'R', 'R', 'Ns',
-            'Ns', 'Ns(@slur:start', 'Ns)@slur:end',
-            'B',
-        )),
-        (1, (
-            'R', 'R', 'R',
-            'Nsd', 'Nss', 'B',
-            'N(@tie:start', 'E@tie:inside', 'Ns)@tie:end',
-            'Ns', 'Nsd', 'Nss',
-            'B', 'N', 'E',
-            'E', 'Nsd', 'Nss',
-            'B', 'N(@tie:start', 'E@tie:inside',
-            'Ns)@tie:end', 'Ns', 'Nsd',
-            'Nss', 'B', 'N',
-            'E', 'E', 'E',
-            'B',
-        )),
         (2, (
             'N((@slur:start@tie:start', 'E@slur:inside@tie:inside', 'Ns)@slur:inside@tie:end',
             'Ns@slur:inside', 'Ns@slur:inside', 'Ns@slur:inside',

@@ -14,6 +14,7 @@ from octopus.render.layout_engine.grid.shared_grid_policies import (
 )
 from octopus.render.layout_engine.hidden.hidden_streams import event_duration_fraction
 from octopus.render.layout_engine.rows.projection import project_interval_prefix
+from octopus.render.layout_engine.spacing.system_spacing import VOICE_GROUP_GUTTER
 
 from ....parser.ast import MusicTokenKind
 from .crossing_union_widths import (
@@ -220,7 +221,7 @@ def build_shared_projection_plan(
         scale=scale,
         shared_anchor_offset=shared_anchor_offset,
         uses_measure_origin_spacing=(
-            policy.uses_compact_four_voice_grid or request.left == 125.0
+            policy.uses_compact_four_voice_grid or request.origin_offset > VOICE_GROUP_GUTTER
         ),
         dsb_union_grid=(
             dsb_union_widths is not None or overlapping_widths is not None

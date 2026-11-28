@@ -1849,6 +1849,35 @@ def _classify_working_row_candidates(
     )
 
 
+def _row_shape_supported(
+    group: list[tuple[Component, DigitMatch]],
+    row: MusicRow,
+    barline_candidates: list[Component],
+    page_width: int,
+    digit_height: int,
+    *,
+    local_branch: bool,
+) -> bool:
+    if local_branch:
+        return True
+    if len(group) < 3 and not (
+        len(row.barlines) >= 2
+        and len(row_sustains(tuple(note.box for note in row.notes), row.unresolved_marks)) >= 3
+    ):
+        return False
+    left = group[0][0].box[0]
+    if group[-1][0].box[0] - left >= page_width * 0.12:
+        return True
+    right = group[-1][0].box[2] + digit_height
+    row_y = sum(component.center_y for component, _ in group) / len(group)
+    return any(
+        left <= bar.box[0] <= right
+        and bar.box[1] < row_y < bar.box[3]
+        and bar.box[0] in row.barlines
+        for bar in barline_candidates
+    )
+
+
 def _recognize_working_rows(
     prepared: _PreparedImage,
 ) -> tuple[PageObservation, int] | None:
@@ -1941,19 +1970,8 @@ def _recognize_working_rows(
             short_bars=classification.short_bars,
             shared_beams=shared_beams,
         )
-        sustained_row = len(row.barlines) >= 2 and len(row_sustains(
-            tuple(note.box for note in row.notes), row.unresolved_marks,
-        )) >= 3
-        row_y = sum(component.center_y for component, _ in group) / len(group)
-        shape_supported = not (
-            len(group) < 3 and not local_branch and not sustained_row
-            or group[-1][0].box[0] - group[0][0].box[0] < gray.width * 0.12
-            and not local_branch
-            and not any(
-                group[0][0].box[0] <= bar.box[0] <= group[-1][0].box[2] + digit_height
-                and bar.box[1] < row_y < bar.box[3] and bar.box[0] in row.barlines
-                for bar in barline_candidates
-            )
+        shape_supported = _row_shape_supported(
+            group, row, barline_candidates, gray.width, digit_height, local_branch=local_branch,
         )
         row_records.append((group, row, shape_supported))
 

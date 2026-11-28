@@ -16,6 +16,7 @@ from octopus.render.core.layout_types import PageMetrics
 
 REPEAT_ENDING_CLEARANCE = 12.0
 DSB_INCOMING_CLEARANCE = 28.0
+VOICE_GROUP_GUTTER = 20
 
 
 def system_height(

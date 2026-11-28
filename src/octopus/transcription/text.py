@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -19,7 +20,6 @@ from PIL import Image, ImageOps
 from .components import Box, Component, connected_components, normalize_recognition_contrast
 from .marks import vertical_bend
 from .ocr_profiles import rapidocr_params
-from .session_artifacts import track_session_artifact
 
 _XHTML = "{http://www.w3.org/1999/xhtml}"
 MIN_TEXT_SPAN_CONFIDENCE = 0.72
@@ -86,12 +86,13 @@ def _cached_ocr_engine() -> object | None:
         if _ACTIVE_OCR_ENGINE is not None:
             return _ACTIVE_OCR_ENGINE
 
+        # ONNX Runtime initializes telemetry on import and can write into the working directory.
+        os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
         try:
             from rapidocr import RapidOCR
         except ImportError:
             return None
-        with track_session_artifact():
-            engine = RapidOCR(params=rapidocr_params())
+        engine = RapidOCR(params=rapidocr_params())
         _ACTIVE_OCR_ENGINE = cast(object, engine)
         return _ACTIVE_OCR_ENGINE
 
@@ -120,8 +121,7 @@ def _ocr_call(engine: object, image: Any, **options: Any) -> tuple[list[Any], An
     options.setdefault("return_single_char_box", False)
     with _OCR_ENGINE_LOCK:
         try:
-            with track_session_artifact():
-                result = engine(image, **options)  # type: ignore[operator]
+            result = engine(image, **options)  # type: ignore[operator]
         except Exception:
             if _ACTIVE_OCR_ENGINE is engine:
                 _clear_cached_ocr_engine()

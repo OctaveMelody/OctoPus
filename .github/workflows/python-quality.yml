@@ -19,3 +19,5 @@ jobs:
       - run: uv sync --locked --group quality --extra transcription --extra pixel
       - run: uv run --locked --group quality --extra transcription --extra pixel ruff check src ui/engine tools
       - run: uv run --locked --group quality --extra transcription --extra pixel mypy src ui/engine
+      - name: Type-check production tools against Python 3.11
+        run: uv run --locked --group quality --extra transcription --extra pixel mypy --python-version 3.11 tools

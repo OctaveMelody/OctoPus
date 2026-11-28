@@ -18,6 +18,7 @@ from octopus.render.layout_engine.profiles import SystemSpacingProfile
 from octopus.render.layout_engine.rows.row_sizing import (
     split_oversized_source_line as _split_oversized_source_line,
 )
+from octopus.render.layout_engine.spacing.system_spacing import VOICE_GROUP_GUTTER
 from octopus.render.layout_engine.spacing.system_spacing import system_height as _system_height
 from octopus.render.layout_engine.spacing.system_spacing import (
     system_outgoing_block_clearance as _system_outgoing_block_clearance,
@@ -114,7 +115,7 @@ def _prepare_system_layout(
         )
     right = float(metrics.width - metrics.margin_right + 3)
     system_note_start_x = metrics.note_start_x + (
-        20 + _voice_name_column_width(system) if len(system.voices) > 1 else 0
+        VOICE_GROUP_GUTTER + _voice_name_column_width(system) if len(system.voices) > 1 else 0
     )
     available_width = right - system_note_start_x
     visible_events_by_voice = {

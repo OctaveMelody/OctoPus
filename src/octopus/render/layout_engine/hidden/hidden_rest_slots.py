@@ -113,7 +113,7 @@ def _needs_hidden_rest_for_sustain_alignment(
         ),
         None,
     )
-    if measure_index is None or measure_index == 0:
+    if measure_index is None:
         return False
     if any(
         item.event.kind == MusicTokenKind.HIDDEN_REST or item.block is not None
@@ -171,7 +171,12 @@ def _needs_hidden_rest_for_sustain_alignment(
     maximum_siblings = [
         events for duration, events in eligible_siblings if duration == maximum_duration
     ]
-    if maximum_duration - current_duration == Fraction(1):
+    if maximum_duration - current_duration == 1:
+        if measure_index == 0 and not any(
+            _opening_measure_has_spare_slot(current_events, events)
+            for events in maximum_siblings
+        ):
+            return False
         if len(group.rows) == 2:
             current_timed = tuple(
                 event
@@ -204,7 +209,7 @@ def _needs_hidden_rest_for_sustain_alignment(
             ):
                 return False
         return True
-    return any(
+    return measure_index > 0 and any(
         _has_terminal_held_prefix_and_slashed_sibling_tail(
             current_events,
             events,
@@ -212,6 +217,26 @@ def _needs_hidden_rest_for_sustain_alignment(
         )
         for events in maximum_siblings
     )
+
+
+def _opening_measure_has_spare_slot(
+    current_events: tuple[MusicEvent, ...],
+    sibling_events: tuple[MusicEvent, ...],
+) -> bool:
+    current_slots = [
+        duration for event in current_events if (duration := event_duration_fraction(event)) > 0
+    ]
+    sibling_slots = [
+        duration for event in sibling_events if (duration := event_duration_fraction(event)) > 0
+    ]
+    if len(sibling_slots) > len(current_slots):
+        return True
+    # With a quarter-note sibling grid, subdividing the last shared beat can
+    # make the slot counts equal while leaving a final sibling beat unoccupied.
+    if len(sibling_slots) < 2 or any(duration != 1 for duration in sibling_slots):
+        return False
+    prefix = sibling_slots[:-2]
+    return current_slots[:len(prefix)] == prefix and sum(current_slots[len(prefix):]) == 1
 
 
 def _source_measures(
