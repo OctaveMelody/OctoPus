@@ -64,31 +64,75 @@
 
 ## 源码构建
 
-请在目标操作系统上构建。按[环境说明](ENVIRONMENT.zh-CN.md)安装 Python、uv、Node.js 和 npm、
-Rust 和 Cargo，以及 Tauri CLI，并确认当前终端可以调用这些工具。缺少 Node.js 或 npm 时，
-运行 `python3 scripts/install_node.py` 就能装上固定版本，不需要 nvm 这类版本管理器。首次构建前，请在仓库根目录
-运行配置脚本。它会创建 Python 虚拟环境、准备 OCR 模型，并按锁定文件安装前端依赖。构建脚本
-会自动使用该虚拟环境。
+请在目标操作系统上构建。下面的步骤从只有 Python 的机器开始，一步步把环境准备到可以构建。配置需要 uv、
+Node.js 和 npm（版本见 `.node-version` 和 `.npm-version`）、`rust-toolchain.toml` 指定版本的 Rust，
+以及 Tauri CLI。`scripts/install_node.py` 会从官方安装包装上固定版本的 Node.js 和 npm，不需要 Node
+版本管理器；当前终端找不到 `npm` 时，配置脚本会自动运行它。配置脚本和构建启动器都会校对这些版本，
+并指出缺少的工具。版本原因和其他选项见[环境说明](ENVIRONMENT.zh-CN.md)。
 
-### Linux AppImage
+### 在 Linux 和 macOS 上配置
 
-安装 [Linux 系统依赖](ENVIRONMENT.zh-CN.md#linux-系统依赖包)后，先准备环境，再构建 AppImage。
+Linux 请先安装[系统依赖包](ENVIRONMENT.zh-CN.md#linux-系统依赖包)；macOS 请先安装 Xcode 命令行工具。
+然后按顺序执行下面的命令。
 
 ```sh
-python3 scripts/setup.py &&
-  python3 scripts/build_portable.py --bundles appimage
+# 请完整克隆历史；浅克隆无法生成构建号。
+git clone https://github.com/OctaveMelody/OctoPus.git && cd OctoPus
+
+# Debian/Ubuntu 系统依赖包。
+sudo apt-get update && sudo apt-get install -y build-essential pkg-config \
+  libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev poppler-utils
+
+# Rust；首次使用时 rustup 会安装固定版本的工具链。
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source "$HOME/.cargo/env"
+
+# 按固定版本安装 Node.js 和 npm。只需要 Python 3，不用 nvm、curl 或 tar。
+python3 scripts/install_node.py
+
+# 先装 Tauri CLI，再把 uv 装进由 Git 忽略的 .tools/ 目录，并加入当前终端的 PATH。
+cargo install tauri-cli --version 2.11.5 --locked
+bash scripts/install-uv.sh && source scripts/env.sh
+
+# 创建 .venv，准备 OCR 模型，按锁定文件安装前端依赖。
+python3 scripts/setup.py
 ```
 
-### Windows 便携版或安装程序
+### 在 Windows 上配置
 
-安装 [Windows 构建工具](ENVIRONMENT.zh-CN.md#windows-构建工具)，然后在 PowerShell 中
-运行配置脚本。PowerShell 无需加载 Bash 环境脚本。
+安装 [Windows 构建工具](ENVIRONMENT.zh-CN.md#windows-构建工具)，包括 Microsoft C++ 生成工具和
+WebView2 运行时。然后在 PowerShell 中按顺序运行下面的命令。
 
 ```powershell
+# 请完整克隆历史；浅克隆无法生成构建号。
+git clone https://github.com/OctaveMelody/OctoPus; cd OctoPus
+
+# Rust；首次使用时 rustup 会安装固定版本的工具链。
+winget install Rustlang.Rustup
+
+# 按固定版本安装 Node.js 和 npm。只需要 Python。
+py scripts\install_node.py
+
+# 先装 Tauri CLI，再装 uv。Windows 不使用 Bash 脚本。
+cargo install tauri-cli --version 2.11.5 --locked
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+
+# 重新打开 PowerShell，让 rustup 和 uv 的 PATH 生效，然后创建 .venv、准备 OCR 模型，
+# 并按锁定文件安装前端依赖。
 py scripts\setup.py
 ```
 
-配置成功后，可构建便携版。
+### 构建 Linux AppImage
+
+配置完成后构建 AppImage。
+
+```sh
+python3 scripts/build_portable.py --bundles appimage
+```
+
+### 构建 Windows 便携版或安装程序
+
+配置完成后构建便携版。
 
 ```powershell
 py scripts\build_portable.py
@@ -100,13 +144,12 @@ py scripts\build_portable.py
 py scripts\build_portable.py --bundles nsis --no-portable-zip
 ```
 
-### macOS DMG
+### 构建 macOS DMG
 
-在配备 Apple 芯片的 Mac 上准备环境并构建 DMG。
+在配备 Apple 芯片的 Mac 上，按上面 Linux 和 macOS 的步骤配置完成后构建 DMG。
 
 ```sh
-python3 scripts/setup.py &&
-  python3 scripts/build_portable.py --bundles dmg
+python3 scripts/build_portable.py --bundles dmg
 ```
 
 ## 识谱

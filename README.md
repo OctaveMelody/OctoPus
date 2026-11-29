@@ -134,7 +134,7 @@ powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | ie
 py scripts\setup.py
 ```
 
-### Linux AppImage
+### Build Linux AppImage
 
 After setup, build the AppImage.
 
@@ -142,7 +142,7 @@ After setup, build the AppImage.
 python3 scripts/build_portable.py --bundles appimage
 ```
 
-### Windows portable package or installer
+### Build Windows portable package or installer
 
 After setup, build the portable package.
 
@@ -156,7 +156,7 @@ For the NSIS installer, use the following command.
 py scripts\build_portable.py --bundles nsis --no-portable-zip
 ```
 
-### macOS DMG
+### Build macOS DMG
 
 On an Apple Silicon Mac, build the DMG after the Linux and macOS steps above.
 
