@@ -130,6 +130,14 @@ py scripts\setup.py
 python3 scripts/build_portable.py --bundles appimage
 ```
 
+### 构建 macOS DMG
+
+在配备 Apple 芯片的 Mac 上，按上面 Linux 和 macOS 的步骤配置完成后构建 DMG。
+
+```sh
+python3 scripts/build_portable.py --bundles dmg
+```
+
 ### 构建 Windows 便携版或安装程序
 
 配置完成后构建便携版。
@@ -142,14 +150,6 @@ py scripts\build_portable.py
 
 ```powershell
 py scripts\build_portable.py --bundles nsis --no-portable-zip
-```
-
-### 构建 macOS DMG
-
-在配备 Apple 芯片的 Mac 上，按上面 Linux 和 macOS 的步骤配置完成后构建 DMG。
-
-```sh
-python3 scripts/build_portable.py --bundles dmg
 ```
 
 ## 识谱

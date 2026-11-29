@@ -142,6 +142,14 @@ After setup, build the AppImage.
 python3 scripts/build_portable.py --bundles appimage
 ```
 
+### Build macOS DMG
+
+On an Apple Silicon Mac, build the DMG after the Linux and macOS steps above.
+
+```sh
+python3 scripts/build_portable.py --bundles dmg
+```
+
 ### Build Windows portable package or installer
 
 After setup, build the portable package.
@@ -154,14 +162,6 @@ For the NSIS installer, use the following command.
 
 ```powershell
 py scripts\build_portable.py --bundles nsis --no-portable-zip
-```
-
-### Build macOS DMG
-
-On an Apple Silicon Mac, build the DMG after the Linux and macOS steps above.
-
-```sh
-python3 scripts/build_portable.py --bundles dmg
 ```
 
 ## Transcription
