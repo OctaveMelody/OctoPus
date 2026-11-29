@@ -11,7 +11,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from build_support import environment_with_tools, find_executable  # noqa: E402
+from build_support import (  # noqa: E402
+    environment_with_tools,
+    find_executable,
+    tool_search_path,
+)
 
 
 def main() -> None:
@@ -19,7 +23,8 @@ def main() -> None:
     parser.add_argument("--runtime-only", action="store_true", help="skip native build tools")
     args = parser.parse_args()
 
-    uv = find_executable("uv")
+    search_path = tool_search_path(ROOT, dict(os.environ))
+    uv = find_executable("uv", path=search_path)
     if not uv:
         hint = (
             "Install uv and add it to PATH."
@@ -31,9 +36,18 @@ def main() -> None:
     tools: list[str | None] = [uv]
     npm = node = cargo = ""
     if not args.runtime_only:
-        node = find_executable("node") or ""
-        npm = find_executable("npm") or ""
-        cargo = find_executable("cargo") or ""
+        node = find_executable("node", path=search_path) or ""
+        npm = find_executable("npm", path=search_path) or ""
+        if not node or not npm:
+            # A fresh host has no Node.js, npm or version manager, so install the pinned
+            # toolchain here; this script itself needs only the Python standard library.
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from install_node import ensure as ensure_node  # noqa: E402
+
+            print("Installing the pinned Node.js and npm...", flush=True)
+            installed = ensure_node()
+            node, npm = str(installed["node"]), str(installed["npm"])
+        cargo = find_executable("cargo", path=search_path) or ""
         missing = [
             name for name, value in (("node", node), ("npm", npm), ("cargo", cargo))
             if not value
@@ -41,7 +55,8 @@ def main() -> None:
         if missing:
             raise RuntimeError(
                 "Native setup requires these tools on PATH: " + ", ".join(missing)
-                + ". Install the pinned host tools listed in ENVIRONMENT.md first."
+                + ". Install the pinned host tools listed in ENVIRONMENT.md; rustup provides "
+                "cargo."
             )
         tools.extend((node, npm, cargo))
     environment = environment_with_tools(dict(os.environ), tools)

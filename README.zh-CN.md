@@ -65,7 +65,8 @@
 ## 源码构建
 
 请在目标操作系统上构建。按[环境说明](ENVIRONMENT.zh-CN.md)安装 Python、uv、Node.js 和 npm、
-Rust 和 Cargo，以及 Tauri CLI，并确认当前终端可以调用这些工具。首次构建前，请在仓库根目录
+Rust 和 Cargo，以及 Tauri CLI，并确认当前终端可以调用这些工具。缺少 Node.js 或 npm 时，
+运行 `python3 scripts/install_node.py` 就能装上固定版本，不需要 nvm 这类版本管理器。首次构建前，请在仓库根目录
 运行配置脚本。它会创建 Python 虚拟环境、准备 OCR 模型，并按锁定文件安装前端依赖。构建脚本
 会自动使用该虚拟环境。
 

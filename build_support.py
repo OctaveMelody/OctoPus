@@ -27,6 +27,46 @@ def find_executable(name: str, *, path: str | None = None) -> str | None:
     return None
 
 
+def local_tool_directories(
+    root: Path, environment: dict[str, str] | None = None
+) -> list[str]:
+    """Return bin folders for tools this repository installed into its own tool directory.
+
+    `scripts/install-uv.sh` and `scripts/install_node.py` install under
+    `${OCTOPUS_TOOLS_DIR:-<repository>/.tools}`. `scripts/env.sh` exports those folders for a
+    Bash shell; searching them directly also helps a build started from a shell that never
+    sourced that file. Only the pinned Node.js version is accepted, so a different host Node
+    stays in charge.
+    """
+    current = dict(os.environ if environment is None else environment)
+    tools = Path(current.get("OCTOPUS_TOOLS_DIR") or root / ".tools")
+    directories: list[str] = []
+    for relative in ("bin", "cargo/bin"):
+        candidate = tools / relative
+        if candidate.is_dir():
+            directories.append(str(candidate))
+    pin = root / ".node-version"
+    if pin.is_file():
+        version = pin.read_text(encoding="utf-8").strip().lstrip("v")
+        binary = "node.exe" if os.name == "nt" else "node"
+        for node_dir in sorted(tools.glob(f"node-v{version}-*")):
+            folders = (node_dir,) if os.name == "nt" else (node_dir / "bin", node_dir)
+            for folder in folders:
+                if (folder / binary).is_file():
+                    directories.append(str(folder))
+                    break
+    return directories
+
+
+def tool_search_path(root: Path, environment: dict[str, str]) -> str:
+    """Return a PATH where the repository's own tool directory precedes the shell PATH."""
+    folders = local_tool_directories(root, environment)
+    shell_path = environment.get("PATH", "")
+    if shell_path:
+        folders.append(shell_path)
+    return os.pathsep.join(folders)
+
+
 def environment_with_tools(
     environment: dict[str, str], executables: list[str | None]
 ) -> dict[str, str]:

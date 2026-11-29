@@ -24,6 +24,7 @@ from build_support import (
     publish_directory,
     remove_tree,
     retry_filesystem,
+    tool_search_path,
 )
 
 ROOT = Path(__file__).resolve().parent
@@ -289,10 +290,11 @@ def _toolchain_environment() -> tuple[dict[str, str], dict[str, str]]:
             compiler_problem = str(error)
 
     required = ["node", "npm", "cargo", "rustc"]
+    search_path = tool_search_path(ROOT, environment)
     commands: dict[str, str] = {}
     missing = []
     for name in required:
-        executable = find_executable(name, path=environment.get("PATH"))
+        executable = find_executable(name, path=search_path)
         if executable:
             commands[name] = executable
         else:
@@ -300,7 +302,15 @@ def _toolchain_environment() -> tuple[dict[str, str], dict[str, str]]:
     if missing or compiler_problem:
         problems = []
         if missing:
-            problems.append("required commands not found on PATH: " + ", ".join(missing))
+            problem = "required commands not found on PATH: " + ", ".join(missing)
+            if {"node", "npm"} & set(missing):
+                problem += (
+                    "; install the pinned Node.js and npm with 'py scripts\\install_node.py'"
+                    if os.name == "nt"
+                    else "; install the pinned Node.js and npm with "
+                    "'python3 scripts/install_node.py', then 'source scripts/env.sh'"
+                )
+            problems.append(problem)
         if compiler_problem:
             problems.append("Windows compiler environment: " + compiler_problem)
         raise RuntimeError(

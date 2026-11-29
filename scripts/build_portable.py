@@ -10,7 +10,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from build_support import environment_with_tools, find_executable  # noqa: E402
+from build_support import (  # noqa: E402
+    environment_with_tools,
+    find_executable,
+    tool_search_path,
+)
 
 
 def main() -> int:
@@ -26,8 +30,9 @@ def main() -> int:
             f"Create the locked environment first with: {python_command} {setup}"
         )
     environment = dict(os.environ)
+    search_path = tool_search_path(ROOT, environment)
     tool_paths = [
-        find_executable(name, path=environment.get("PATH"))
+        find_executable(name, path=search_path)
         for name in ("node", "npm", "cargo", "rustc", "uv")
     ]
     environment = environment_with_tools(environment, tool_paths)

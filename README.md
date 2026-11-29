@@ -76,8 +76,10 @@ directory. The app requires WebView2.
 Build on the target operating system. The steps below start from a machine that has only Python,
 and end with the environment ready to build. Setup needs uv, Node.js and npm at the versions in
 `.node-version` and `.npm-version`, Rust at the version in `rust-toolchain.toml`, and Tauri CLI.
-Setup and the build launcher check these versions and name any tool that is missing. Version
-reasons and extra options are in the [environment instructions](ENVIRONMENT.md).
+`scripts/install_node.py` installs Node.js and npm from the official archive, so no Node version
+manager is required; setup runs it when `npm` is missing. Setup and the build launcher check these
+versions and name any tool that is missing. Version reasons and extra options are in the
+[environment instructions](ENVIRONMENT.md).
 
 ### Setup on Linux and macOS
 
@@ -96,9 +98,9 @@ sudo apt-get update && sudo apt-get install -y build-essential pkg-config \
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 source "$HOME/.cargo/env"
 
-# Node.js and npm at the pinned versions. Any Node version manager works.
-nvm install "$(cat .node-version)" && nvm use
-npm install --global "npm@$(cat .npm-version)"
+# Node.js and npm at the pinned versions. Python 3 is the only prerequisite; no nvm,
+# curl or tar is used.
+python3 scripts/install_node.py
 
 # Tauri CLI, then uv into the ignored .tools/ directory and on PATH for this shell.
 cargo install tauri-cli --version 2.11.5 --locked
@@ -120,8 +122,8 @@ git clone https://github.com/OctaveMelody/OctoPus; cd OctoPus
 # Rust; rustup installs the pinned toolchain on first use.
 winget install Rustlang.Rustup
 
-# npm at the pinned version, after installing Node.js at the version in .node-version.
-npm install --global "npm@$(Get-Content .npm-version)"
+# Node.js and npm at the pinned versions. Python is the only prerequisite.
+py scripts\install_node.py
 
 # Tauri CLI, then uv. The Bash scripts are not used on Windows.
 cargo install tauri-cli --version 2.11.5 --locked

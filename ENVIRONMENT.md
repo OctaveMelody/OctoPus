@@ -60,8 +60,11 @@ and builds create the ignored `build/` and `dist/` outputs.
 
 On Linux or macOS, `bash scripts/install-uv.sh` is an optional way to install uv into an
 ignored local directory that the script creates. After that installation, run
-`source scripts/env.sh` to put uv on PATH in your current Bash shell. Install the other host
-tools separately.
+`source scripts/env.sh` to put uv on PATH in your current Bash shell.
+
+`python3 scripts/install_node.py` installs the pinned Node.js and npm the same way and needs only
+Python: no version manager, no curl and no tar. `scripts/setup.py` runs it when `npm` is missing.
+Details are in [the source build steps](README.md#build-from-source). Install Rust separately.
 
 ## Windows host tools
 
