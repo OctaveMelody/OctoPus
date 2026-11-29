@@ -4,44 +4,18 @@
 
 **OctoPus: Octave + Jianpu for editing numbered-notation scores.**
 
-OctoPus is a desktop editor for Jianpu (numbered musical notation). Scores are written in JPS
-(Jianpu Script) and rendered as a live SVG preview. The application can also transcribe images
-and PDF files of Jianpu scores into editable JPS drafts and export scores to SVG, PDF, PNG or JPEG.
-
-## Project background
-
-OctoPus adopts the JPS format from [Tomato JianPu](http://zhipu.lezhi99.com) and aims to match
-Tomato JianPu's rendered output with its own parser and score renderer. It also adds automatic note
-grouping in 6/8, 9/8 and 12/8 meters, along with image and PDF transcription.
+OctoPus is a desktop editor for Jianpu (numbered musical notation).
 
 ## Features
 
-- Edit JPS source with a live score preview.
-- Transcribe score images (JPG or PNG) and PDF files into editable JPS drafts.
-- Export scores as SVG, PDF, PNG or JPEG. Raster exports use 300 DPI.
-- The app offers Normal and Transcription layouts.
-
-Only one desktop window can run per app data directory so unsaved recovery data has one owner.
-Headless commands can run alongside the desktop.
-
-## Headless commands
-
-OctoPus-Skill can run the packaged engine without opening a window. In a Windows
-portable or installed folder, use the console launcher beside `octopus.exe`.
-
-```powershell
-.\octopus-cli.exe capabilities --json
-.\octopus-cli.exe transcribe scan.png --out draft.jps --issues issues.json --json
-.\octopus-cli.exe inspect draft.jps --json
-.\octopus-cli.exe export draft.jps --format svg --out-dir pages --json
-.\octopus-cli.exe export draft.jps --format pdf --out score.pdf --json
-```
-
-On Linux, use the AppImage or portable `usr/bin/octopus` followed by `--headless`
-and the same arguments. On macOS, use the executable inside the app's `Contents/MacOS`
-directory with `--headless`. Paths are relative to the calling directory. Commands write
-a JSON result to stdout and use new output files. If the input has unsaved edits in an
-open OctoPus session, close that document and retry, or cancel the job.
+- Run OctoPus on Windows, Linux, or macOS (Apple Silicon).
+- Write scores in the JPS (Jianpu Script) format from [Tomato Jianpu](http://zhipu.lezhi99.com).
+  The renderer aims to match Tomato Jianpu’s output.
+- Edit JPS source with a live SVG preview.
+- Transcribe JPEG or PNG images and PDF files of Jianpu scores into editable JPS drafts.
+- Export scores as SVG, PDF, PNG, or JPEG.
+- Switch between the Normal and Transcription layouts.
+- Use headless mode for scripting and AI automation.
 
 ## Download and install
 
@@ -73,91 +47,113 @@ package for your operating system.
   ./OctoPus_*_linux.AppImage
   ```
 
-## Transcription
+## Headless commands
 
-OctoPus uses RapidOCR with ONNX Runtime to turn score images and PDFs into JPS drafts. Small,
-blurred or overlapping marks may be missed or misread, so check each draft against the source before
-using it. OctoPus flags low note-number agreement and substantial differences between the draft and
-the source. A finding can open the related scan region and, when available, the corresponding note.
+OctoPus-Skill can run the packaged engine without opening a window.
 
-## Planned improvements
+- On Windows, use the console launcher next to `octopus.exe` in the portable or installed folder.
 
-- Add audio playback and MIDI import/export.
-- Support MusicXML import and export.
-- Export LilyPond source files.
-- Add color support for generated sheet music.
-- Continue improving image and PDF transcription accuracy, with optional LLM assistance.
+  ```powershell
+  .\octopus-cli.exe capabilities --json
+  .\octopus-cli.exe transcribe scan.png --out draft.jps --issues issues.json --json
+  .\octopus-cli.exe inspect draft.jps --json
+  .\octopus-cli.exe export draft.jps --format svg --out-dir pages --json
+  .\octopus-cli.exe export draft.jps --format pdf --out score.pdf --json
+  ```
 
-## User manual
+- On Linux, run the AppImage with `--headless` followed by the same command arguments.
+- On macOS, run the executable in the app's `Contents/MacOS` directory with `--headless`
+  followed by the same command arguments.
 
-Open **Help → Quick Start** for a short guided introduction, or **Help → User Manual** for the
-full reference. The bilingual quick start is also available in
-[English](docs/QUICKSTART.md) and [简体中文](docs/QUICKSTART.zh-CN.md). Read the
-[offline English/Chinese manual](docs/user-manual/index.html). It documents the editing workflow,
-supported JPS notation and current limitations. The manual ships with release packages, including
-the Windows portable ZIP and Linux AppImage. PDF editions are available in
-[English](docs/PDF/OctoPus-User-Manual-en.pdf) and
-[Chinese](docs/PDF/OctoPus-User-Manual-zh-CN.pdf).
+## Run the Windows portable application
 
-For the source format specification, see [Tomato JPS Spec](https://github.com/yetist/jianpu-spec),
-which OctoPus uses for JPS input.
-
-## Fonts
-
-Windows and Apple Silicon macOS desktop builds use the preferred fonts installed on the system and
-compatible installed substitutes when a preferred family is missing. The macOS DMG is currently
-unsigned and not notarized. Use **Help → Font status** for official
-installation instructions or to check again. These desktop builds do not bundle the application's
-13 score-font faces. The Linux AppImage uses the verified score-font set shipped with the
-application directly.
+To run a locally built Windows portable copy, open `octopus.exe` in `dist/<target>/portable/`.
+Keep the executable with the application resources, Python worker, and sample scores in that
+directory. The app requires WebView2.
 
 ## Build from source
 
-See [environment instructions](ENVIRONMENT.md) for runtime requirements and platform-specific build
-commands. Production builds use the pinned Python, Node/npm and Rust versions plus Tauri CLI. Run
-the setup script from the repository root:
+Build on the target operating system. Install Python, uv, Node.js with npm, Rust with Cargo,
+and Tauri CLI as described in the [environment instructions](ENVIRONMENT.md). Make sure these
+tools are available from your shell. Run setup from the repository root before the first build.
+Setup creates the Python environment, prepares the OCR models, and installs the locked frontend
+dependencies. The build launcher uses the environment automatically.
+
+### Linux AppImage
+
+Install the [Linux host packages](ENVIRONMENT.md#linux-host-packages), then run setup and build
+the AppImage.
 
 ```sh
-python3 scripts/setup.py
+python3 scripts/setup.py &&
+  python3 scripts/build_portable.py --bundles appimage
 ```
 
-Linux builds also require GTK/WebKit development packages and Poppler tools; see the
-[Linux prerequisites](ENVIRONMENT.md#linux-host-packages). Build on the target operating system.
-The Python worker is not cross-compiled.
+### Windows portable package or installer
 
-To build a Linux AppImage locally, run:
+Install the [Windows build prerequisites](ENVIRONMENT.md#windows-host-tools). In PowerShell,
+run setup before building either package. PowerShell needs no Bash setup script.
 
-```sh
-python3 scripts/build_portable.py --bundles appimage
+```powershell
+py scripts\setup.py
 ```
 
-On Windows, build the portable package with:
+After setup succeeds, build the portable package.
 
 ```powershell
 py scripts\build_portable.py
 ```
 
-To build the Windows NSIS installer instead, run:
+For the NSIS installer, use the following command.
 
 ```powershell
 py scripts\build_portable.py --bundles nsis --no-portable-zip
 ```
 
-On Apple Silicon macOS, build the DMG with:
+### macOS DMG
+
+Run setup and build the DMG on an Apple Silicon Mac.
 
 ```sh
-python3 scripts/build_portable.py --bundles dmg
+python3 scripts/setup.py &&
+  python3 scripts/build_portable.py --bundles dmg
 ```
 
-## Run the Windows portable application
+## Transcription
 
-On Windows, run `octopus.exe` in `dist/<target>/portable/`. Keep the entire portable directory
-together; it contains the application resources, Python worker and score examples. Windows requires
-WebView2.
+OctoPus uses RapidOCR with ONNX Runtime to turn score images and PDFs into JPS drafts. Small,
+blurred or overlapping marks may be missed or misread, so check each draft against the source before
+using it. OctoPus flags low agreement on note digits and substantial differences between the draft
+and the source. Select a flag to open the corresponding region of the scan and, when there is a
+match, the note in the draft.
+
+## User manual
+
+Open **Help → Quick Start** for a short guided introduction, or **Help → User Manual** for the
+full reference. The quick start is available in
+[English](docs/QUICKSTART.md) and [简体中文](docs/QUICKSTART.zh-CN.md). The
+[offline manual](docs/user-manual/index.html) covers editing, supported JPS notation, and current
+limitations in both languages. It ships with release packages, including the Windows portable ZIP
+and Linux AppImage. PDF editions are available in
+[English](docs/PDF/OctoPus-User-Manual-en.pdf) and
+[Chinese](docs/PDF/OctoPus-User-Manual-zh-CN.pdf).
+
+For details on the JPS format, see the [Tomato JPS spec](https://github.com/yetist/jianpu-spec).
+
+## Planned improvements
+
+| Planned feature | Target version | Notes |
+| --- | --- | --- |
+| Built-in LLM integration for AI agents | 2.0 | Requires an API key |
+| MusicXML import and export | 2.0 | |
+| LilyPond source file import | 2.0 | |
+| MIDI import and export | 2.0 | May include audio playback |
+| Color support for notes and lyrics | TBD | Requires an extension to the JPS format |
+| Transcription accuracy improvement | Ongoing | |
 
 ## Disclaimer
 
-OctoPus is released under the GNU General Public License, version 3. This software is provided free
+OctoPus is released under the GNU General Public License version 3 (GPLv3). This software is provided free
 of charge. The author makes no warranties and accepts no liability for any direct or indirect loss
 arising from its use.
 

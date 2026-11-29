@@ -24,8 +24,8 @@ uv export --locked --extra transcription --no-emit-project --output-file /tmp/oc
 `python -m pip install --no-deps -e .` 安装本仓库。锁定文件变更后应重新导出。
 参见 [uv 项目结构](https://docs.astral.sh/uv/guides/projects/)。
 
-Linux 使用 `python3 scripts/setup.py`，Windows 使用 `py scripts/setup.py` 准备生产环境。准备
-完成后，Linux 运行 `python3 scripts/build_portable.py`，Windows 运行
+Linux 和 macOS 使用 `python3 scripts/setup.py`，Windows 使用 `py scripts\setup.py` 准备生产环境。准备
+完成后，Linux 和 macOS 运行 `python3 scripts/build_portable.py`，Windows 运行
 `py scripts/build_portable.py`。启动器会自行定位仓库和生产虚拟环境，也可在其他工作目录通过
 完整脚本路径调用。这样源码侧检查与冻结引擎收集的依赖保持一致。
 
@@ -43,9 +43,19 @@ Linux 使用 `python3 scripts/setup.py`，Windows 使用 `py scripts/setup.py` �
 - Tauri CLI 2.11.5：`cargo install tauri-cli --version 2.11.5 --locked`。
 - 准备和验证这些锁定文件时使用 uv 0.12.21；uv 属于主机环境工具。
 
-主机工具可全局安装，也可放在 PATH 中的工作区工具目录。Python `.venv`、前端
-`ui/web/node_modules` 及全部 `build/`、`dist/` 输出属于本仓库，均由 Git 忽略。
-全新克隆可直接使用已安装的常规主机工具，无需开发仓库。
+请安装主机工具并将它们加入 PATH。全新克隆包含构建脚本和依赖锁定文件。配置脚本会创建
+`.venv` 和 `ui/web/node_modules`，构建时会生成 `build/` 和 `dist/`。这些目录均由 Git 忽略。
+
+在 Linux 或 macOS 上，也可运行 `bash scripts/install-uv.sh`。脚本会创建一个由 Git
+忽略的本地目录并安装 uv。安装后，在当前 Bash 终端运行 `source scripts/env.sh`，
+即可将 uv 加入 PATH。其他主机工具需另行安装。
+
+## Windows 构建工具
+
+请在 x64 Windows 上构建。安装 Visual Studio 2022 Build Tools，选中
+**使用 C++ 的桌面开发**工作负载，并安装 MSVC v143 和 Windows 10 或 11 SDK。
+构建脚本会查找 Visual Studio，并在需要时载入 x64 编译环境。运行程序需要
+Microsoft Edge WebView2 Evergreen Runtime。
 
 ## Linux 系统依赖包
 
@@ -70,16 +80,28 @@ Linux 生产包包含经过验证的乐谱字体集。Windows/macOS 桌面版不
 
 ## 环境准备与源码运行
 
-在本目录中，确认 uv、Node 和 Rust 可用后运行：
+确认主机工具已加入 PATH 后，在仓库根目录运行配置脚本。Linux 和 macOS 使用以下命令。
 
 ```sh
 python3 scripts/setup.py
-uv run --locked --extra transcription octopus render samples/jps_files/Symbols.jps --out-dir build/symbols
-uv run --locked --extra transcription python -m ui.engine
 ```
 
-引擎从标准输入逐行读取 JSON，并将响应写入标准输出。只需 Python 运行环境时，使用
-`python3 scripts/setup.py --runtime-only`。可选 `pixel` 依赖组支持通过浏览器 DOM 导出 SVG，
+Windows 在 PowerShell 中运行以下命令。
+
+```powershell
+py scripts\setup.py
+```
+
+配置脚本用 uv 创建 `.venv`，准备 OCR 模型，并按锁定文件安装前端依赖。
+生产构建脚本会自动使用 `.venv`。配置完成后，各平台都可用 `uv run` 在该环境中运行命令。
+
+```sh
+uv run --no-sync octopus render samples/jps_files/Symbols.jps --out-dir build/symbols
+uv run --no-sync python -m ui.engine
+```
+
+引擎从标准输入逐行读取 JSON，并将响应写入标准输出。只需 Python 运行环境时，可在当前平台的
+配置命令中加上 `--runtime-only`。可选 `pixel` 依赖组支持通过浏览器 DOM 导出 SVG，
 需要执行 `uv run --extra pixel playwright install chromium`；该功能不打包进离线引擎。
 可选 `quality` 依赖组提供与生产仓库 CI 相同的 Python 检查：
 

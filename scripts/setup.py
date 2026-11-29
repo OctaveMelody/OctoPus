@@ -21,7 +21,13 @@ def main() -> None:
 
     uv = find_executable("uv")
     if not uv:
-        raise RuntimeError("uv was not found on PATH; install uv and rerun this setup script.")
+        hint = (
+            "Install uv and add it to PATH."
+            if os.name == "nt"
+            else "Run 'source scripts/env.sh' for local tools. "
+            "If uv is missing, run 'bash scripts/install-uv.sh' first."
+        )
+        raise RuntimeError(f"uv was not found on PATH. {hint} Rerun this setup script.")
     tools: list[str | None] = [uv]
     npm = node = cargo = ""
     if not args.runtime_only:

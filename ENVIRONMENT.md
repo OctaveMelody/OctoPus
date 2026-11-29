@@ -25,8 +25,8 @@ The export lists third-party dependencies; install this repository itself separa
 `python -m pip install --no-deps -e .` in your chosen virtual environment. Regenerate the export
 after lock changes. See [uv project structure](https://docs.astral.sh/uv/guides/projects/).
 
-Production setup: `python3 scripts/setup.py` on Linux or `py scripts/setup.py` on Windows. After
-setup, the pinned OCR models are prepared and checksum-verified in the ignored
+Production setup uses `python3 scripts/setup.py` on Linux and macOS or `py scripts\setup.py` on
+Windows. Setup downloads and verifies the pinned OCR models in the ignored
 `build/ocr-model-cache` directory; a valid existing cache is reused offline. Setup needs access to
 the official model host when one or more files are missing. Set `OCTOPUS_OCR_MODEL_DIR` to prepare
 the cache elsewhere. Then run `python3 scripts/build_portable.py` on Linux or
@@ -54,12 +54,21 @@ worker.
 - Tauri CLI 2.11.5: `cargo install tauri-cli --version 2.11.5 --locked`.
 - uv 0.12.21 was used to prepare/validate these locks. uv is a host setup tool.
 
-Host tools may be installed globally or in a workspace tool directory on PATH. The builder finds
-tools by command name and does not assume a machine-specific installation directory. On Windows it
-uses the standard Visual Studio locator to load the x64 compiler environment when needed; on Linux
-it checks the required desktop development libraries before compiling. Python `.venv`,
-frontend `ui/web/node_modules`, and all `build/`/`dist/` outputs belong to this repository and
-are ignored. A fresh clone can use ordinary installed host tools without the development repo.
+Install the host tools and make them available on PATH. A fresh clone contains the build scripts
+and dependency locks. Setup creates the ignored `.venv` and `ui/web/node_modules` directories,
+and builds create the ignored `build/` and `dist/` outputs.
+
+On Linux or macOS, `bash scripts/install-uv.sh` is an optional way to install uv into an
+ignored local directory that the script creates. After that installation, run
+`source scripts/env.sh` to put uv on PATH in your current Bash shell. Install the other host
+tools separately.
+
+## Windows host tools
+
+Build on x64 Windows with Visual Studio 2022 Build Tools, including **Desktop development with
+C++**, MSVC v143, and a Windows 10 or 11 SDK. The builder locates Visual Studio and loads the
+x64 compiler environment when needed. Install the Microsoft Edge WebView2 Evergreen Runtime to
+run the app.
 
 ## Linux host packages
 
@@ -88,16 +97,29 @@ the Windows package does not include these tools. Restart OctoPus after updating
 
 ## Setup and run from source
 
-From this directory with uv/Node/Rust available:
+With the host tools on PATH, run setup from the repository root on Linux or macOS.
 
 ```sh
 python3 scripts/setup.py
-uv run --locked --extra transcription octopus render samples/jps_files/Symbols.jps --out-dir build/symbols
-uv run --locked --extra transcription python -m ui.engine
+```
+
+On Windows, run setup in PowerShell.
+
+```powershell
+py scripts\setup.py
+```
+
+The setup script creates `.venv` with uv, prepares the OCR models, and installs the locked
+frontend dependencies. The production build launcher selects `.venv` automatically. After
+setup, you can use `uv run` in either shell to run commands from that environment.
+
+```sh
+uv run --no-sync octopus render samples/jps_files/Symbols.jps --out-dir build/symbols
+uv run --no-sync python -m ui.engine
 ```
 
 The worker reads JSON-lines on stdin and writes responses on stdout. For Python-only runtime
-setup use `python3 scripts/setup.py --runtime-only`. The optional `pixel` extra supports
+setup add `--runtime-only` to your platform's setup command. The optional `pixel` extra supports
 browser-DOM SVG export and tagged manual PDF generation; both require
 `uv run --extra pixel playwright install chromium`. The extra is not bundled into the offline
 worker. The optional `quality` group provides the same Python checks as production CI:

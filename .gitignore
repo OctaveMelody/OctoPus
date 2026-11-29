@@ -1,6 +1,7 @@
 /build/
 /dist/
 /.venv/
+/.tools
 /ui/web/node_modules/
 /ui/web/src-tauri/gen/
 /ui/web/src-tauri/target/

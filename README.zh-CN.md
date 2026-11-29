@@ -4,38 +4,17 @@
 
 **章鱼简谱：玩转八度，轻松制谱。**
 
-章鱼简谱是一款简谱桌面编辑器。乐谱使用 JPS（Jianpu Script）编写，编辑时可实时查看 SVG 预览。程序也能将简谱图片和 PDF 转成可编辑的 JPS 草稿，并将乐谱导出为 SVG、PDF、PNG 或 JPEG。
-
-## 项目背景
-
-章鱼简谱采用[番茄简谱](http://zhipu.lezhi99.com)的 JPS 格式，自行解析并渲染乐谱，力求与番茄简谱的显示效果一致。程序还支持在 6/8、9/8 和 12/8 拍号下自动分组音符，也能识别图片和 PDF 中的简谱。
+章鱼简谱是一款桌面简谱编辑器。
 
 ## 功能
 
-- 编辑 JPS，并实时预览乐谱。
-- 将 JPG、PNG 简谱图片或 PDF 转成可编辑的 JPS 草稿。
-- 将乐谱导出为 SVG、PDF、PNG 或 JPEG；PNG 和 JPEG 固定为 300 DPI。
+- 支持 Windows、Linux 以及配备 Apple 芯片的 Mac。
+- 使用[番茄简谱](http://zhipu.lezhi99.com)的 JPS（Jianpu Script）格式编写乐谱，渲染效果力求与番茄简谱一致。
+- 编辑 JPS 源码时可实时查看 SVG 预览。
+- 将 JPEG、PNG 简谱图片或 PDF 乐谱转成可编辑的 JPS 草稿。
+- 将乐谱导出为 SVG、PDF、PNG 或 JPEG。
 - 可在普通布局和转录布局之间切换。
-
-同一应用数据目录只允许打开一个桌面窗口，以保护未保存的恢复数据。命令行工具可与桌面版同时运行。
-
-## 无界面命令
-
-外部智能体可以通过技能调用已安装的章鱼简谱。Windows 用户可在安装目录或便携目录中运行与
-`octopus.exe` 同目录的命令行程序。
-
-```powershell
-.\octopus-cli.exe capabilities --json
-.\octopus-cli.exe transcribe scan.png --out draft.jps --issues issues.json --json
-.\octopus-cli.exe inspect draft.jps --json
-.\octopus-cli.exe export draft.jps --format svg --out-dir pages --json
-.\octopus-cli.exe export draft.jps --format pdf --out score.pdf --json
-```
-
-Linux 用户可以在 AppImage 或便携版的 `usr/bin/octopus` 后加 `--headless`，再传入相同参数。
-macOS 用户可通过应用内 `Contents/MacOS` 目录中的可执行文件传入 `--headless`。
-相对路径以调用时的工作目录为准。命令将 JSON 结果写入标准输出，导出文件使用新名称。
-如果输入文件在编辑器中有未保存的更改，请关闭该文档后重试，或取消本次任务。
+- 支持无界面模式，便于编写脚本或接入 AI 自动化流程。
 
 ## 下载与安装
 
@@ -62,70 +41,96 @@ macOS 用户可通过应用内 `Contents/MacOS` 目录中的可执行文件传�
   ./OctoPus_*_linux.AppImage
   ```
 
-## 识谱
+## 无界面命令
 
-章鱼简谱使用 RapidOCR 和 ONNX Runtime 将图片和 PDF 转成 JPS 草稿。较小、模糊或重叠的符号可能漏识或误识，使用前请对照原稿检查。音符编号识别结果的一致率较低，或草稿与原稿差异明显时，程序会提示复查。点击提示可查看对应的原稿区域；如果能关联到具体音符，也会定位到该音符。
+`OctoPus-Skill` 可以调用随应用发布的引擎，无需打开窗口。
 
-## 后续计划
+- 在 Windows 上，打开安装目录或便携版目录，运行 `octopus.exe` 旁的命令行程序。
 
-- 增加音频播放，以及 MIDI 导入/导出。
-- 支持 MusicXML 导入/导出。
-- 导出 LilyPond 源码文件。
-- 为生成的乐谱增加颜色支持。
-- 持续提升图片和 PDF 的识谱准确率，并可选择使用大语言模型辅助。
+  ```powershell
+  .\octopus-cli.exe capabilities --json
+  .\octopus-cli.exe transcribe scan.png --out draft.jps --issues issues.json --json
+  .\octopus-cli.exe inspect draft.jps --json
+  .\octopus-cli.exe export draft.jps --format svg --out-dir pages --json
+  .\octopus-cli.exe export draft.jps --format pdf --out score.pdf --json
+  ```
 
-## 用户手册
+- 在 Linux 上，运行 AppImage，先传入 `--headless`，再传入相同的命令参数。
+- 在 macOS 上，运行应用包内 `Contents/MacOS` 目录中的可执行文件，先传入 `--headless`，再传入相同的命令参数。
 
-可在程序中打开**帮助 → 快速上手**阅读简短入门指南，或打开**帮助 → 用户手册**查看完整参考。快速上手指南提供[英文版](docs/QUICKSTART.md)和[简体中文版](docs/QUICKSTART.zh-CN.md)。[中英文离线手册](docs/user-manual/index.html)介绍编辑流程、支持的 JPS 记谱方式和当前限制，并随发布包提供，包括 Windows 便携 ZIP 和 Linux AppImage。另有[英文 PDF](docs/PDF/OctoPus-User-Manual-en.pdf)和[中文 PDF](docs/PDF/OctoPus-User-Manual-zh-CN.pdf)。
+## 运行 Windows 便携版
 
-JPS 格式规范见 [Tomato JPS Spec](https://github.com/yetist/jianpu-spec)。章鱼简谱的 JPS 输入遵循该规范。
-
-## 字体
-
-Windows 和 Apple Silicon macOS 桌面版优先使用系统中已安装的首选字体；缺少首选字族时，会改用兼容的已安装字体。可通过**帮助 → 字体状态**查看官方安装说明或重新检查。这两个平台的桌面包不包含程序的 13 种乐谱字体。Linux AppImage 使用随程序提供并经过验证的乐谱字体集。
+要运行本地构建的 Windows 便携版，请打开 `dist/<target>/portable/` 中的 `octopus.exe`。请将可执行文件与程序资源、Python 引擎和示例乐谱保留在同一目录。运行程序需要 WebView2。
 
 ## 源码构建
 
-运行环境和各平台构建命令请参阅[环境说明](ENVIRONMENT.zh-CN.md)。生产构建使用锁定版本的
-Python、Node/npm、Rust 和 Tauri CLI。在仓库根目录运行配置脚本：
+请在目标操作系统上构建。按[环境说明](ENVIRONMENT.zh-CN.md)安装 Python、uv、Node.js 和 npm、
+Rust 和 Cargo，以及 Tauri CLI，并确认当前终端可以调用这些工具。首次构建前，请在仓库根目录
+运行配置脚本。它会创建 Python 虚拟环境、准备 OCR 模型，并按锁定文件安装前端依赖。构建脚本
+会自动使用该虚拟环境。
+
+### Linux AppImage
+
+安装 [Linux 系统依赖](ENVIRONMENT.zh-CN.md#linux-系统依赖包)后，先准备环境，再构建 AppImage。
 
 ```sh
-python3 scripts/setup.py
+python3 scripts/setup.py &&
+  python3 scripts/build_portable.py --bundles appimage
 ```
 
-Linux 构建还需要 GTK/WebKit 开发包和 Poppler 工具，详见
-[Linux 系统依赖](ENVIRONMENT.zh-CN.md#linux-系统依赖包)。请在目标操作系统上构建；Python 引擎不支持交叉编译。
+### Windows 便携版或安装程序
 
-在 Linux 上本地构建 AppImage：
+安装 [Windows 构建工具](ENVIRONMENT.zh-CN.md#windows-构建工具)，然后在 PowerShell 中
+运行配置脚本。PowerShell 无需加载 Bash 环境脚本。
 
-```sh
-python3 scripts/build_portable.py --bundles appimage
+```powershell
+py scripts\setup.py
 ```
 
-在 Windows 上构建便携版：
+配置成功后，可构建便携版。
 
 ```powershell
 py scripts\build_portable.py
 ```
 
-构建 Windows 安装程序（NSIS）：
+如需构建 NSIS 安装程序，请运行以下命令。
 
 ```powershell
 py scripts\build_portable.py --bundles nsis --no-portable-zip
 ```
 
-在 Apple Silicon macOS 上构建 DMG：
+### macOS DMG
+
+在配备 Apple 芯片的 Mac 上准备环境并构建 DMG。
 
 ```sh
-python3 scripts/build_portable.py --bundles dmg
+python3 scripts/setup.py &&
+  python3 scripts/build_portable.py --bundles dmg
 ```
 
-## 运行 Windows 便携版
+## 识谱
 
-在 Windows 上运行 `dist/<target>/portable/` 中的 `octopus.exe`。请保留完整的便携版目录，其中包含程序资源、Python 引擎和示例乐谱。Windows 需要 WebView2。
+章鱼简谱使用 RapidOCR 和 ONNX Runtime 将乐谱图片和 PDF 转成 JPS 草稿。较小、模糊或重叠的符号可能漏识或误识，使用前请对照原稿检查。如果音符数字的识别结果一致性较低，或草稿与原稿差异明显，程序会提示复查。点击提示可查看原稿上的对应区域。如果提示关联到草稿中的具体音符，程序也会定位到该音符。
+
+## 用户手册
+
+在程序中打开**帮助 → 快速上手**可查看入门指南，打开**帮助 → 用户手册**可查阅完整说明。快速上手指南有[英文版](docs/QUICKSTART.md)和[简体中文版](docs/QUICKSTART.zh-CN.md)。[中英文离线手册](docs/user-manual/index.html)介绍编辑流程、支持的 JPS 记谱方式和当前限制，随 Windows 便携 ZIP、Linux AppImage 等发布包提供。另有[英文 PDF](docs/PDF/OctoPus-User-Manual-en.pdf)和[中文 PDF](docs/PDF/OctoPus-User-Manual-zh-CN.pdf)。
+
+JPS 格式详见[番茄简谱 JPS 规范](https://github.com/yetist/jianpu-spec)。
+
+## 后续计划
+
+| 计划功能 | 目标版本 | 说明 |
+| --- | --- | --- |
+| 内置大语言模型接入，供 AI 智能体使用 | 2.0 | 需要 API 密钥 |
+| MusicXML 导入和导出 | 2.0 | |
+| LilyPond 源文件导入 | 2.0 | |
+| MIDI 导入和导出 | 2.0 | 可能加入音频播放 |
+| 为音符和歌词设置颜色 | 待定 | 需要扩展 JPS 格式 |
+| 提高识谱准确率 | 持续改进 | |
 
 ## 免责声明
 
-章鱼简谱根据 GNU 通用公共许可证第 3 版发布。本软件免费提供，作者不作任何担保，也不对因使用本软件造成的直接或间接损失承担责任。
+章鱼简谱根据 GNU 通用公共许可证第 3 版（GPLv3）发布。本软件免费提供，作者不作任何担保，也不对因使用本软件造成的直接或间接损失承担责任。
 
 本项目的开发和后续维护会使用 AI 辅助工具。
