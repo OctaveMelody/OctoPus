@@ -73,32 +73,76 @@ directory. The app requires WebView2.
 
 ## Build from source
 
-Build on the target operating system. Install Python, uv, Node.js with npm, Rust with Cargo,
-and Tauri CLI as described in the [environment instructions](ENVIRONMENT.md). Make sure these
-tools are available from your shell. Run setup from the repository root before the first build.
-Setup creates the Python environment, prepares the OCR models, and installs the locked frontend
-dependencies. The build launcher uses the environment automatically.
+Build on the target operating system. The steps below start from a machine that has only Python,
+and end with the environment ready to build. Setup needs uv, Node.js and npm at the versions in
+`.node-version` and `.npm-version`, Rust at the version in `rust-toolchain.toml`, and Tauri CLI.
+Setup and the build launcher check these versions and name any tool that is missing. Version
+reasons and extra options are in the [environment instructions](ENVIRONMENT.md).
+
+### Setup on Linux and macOS
+
+On Linux, install the [host packages](ENVIRONMENT.md#linux-host-packages); on macOS, install the
+Xcode command line tools. Then run these steps in order.
+
+```sh
+# Clone with full history; a shallow clone cannot produce the build number.
+git clone https://github.com/OctaveMelody/OctoPus.git && cd OctoPus
+
+# Debian/Ubuntu host packages.
+sudo apt-get update && sudo apt-get install -y build-essential pkg-config \
+  libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev poppler-utils
+
+# Rust; rustup installs the pinned toolchain on first use.
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source "$HOME/.cargo/env"
+
+# Node.js and npm at the pinned versions. Any Node version manager works.
+nvm install "$(cat .node-version)" && nvm use
+npm install --global "npm@$(cat .npm-version)"
+
+# Tauri CLI, then uv into the ignored .tools/ directory and on PATH for this shell.
+cargo install tauri-cli --version 2.11.5 --locked
+bash scripts/install-uv.sh && source scripts/env.sh
+
+# Create .venv, prepare the OCR models, install the locked frontend dependencies.
+python3 scripts/setup.py
+```
+
+### Setup on Windows
+
+Install the [Windows build prerequisites](ENVIRONMENT.md#windows-host-tools): the Microsoft C++
+Build Tools and the WebView2 runtime. Then run the following in PowerShell.
+
+```powershell
+# Clone with full history; a shallow clone cannot produce the build number.
+git clone https://github.com/OctaveMelody/OctoPus; cd OctoPus
+
+# Rust; rustup installs the pinned toolchain on first use.
+winget install Rustlang.Rustup
+
+# npm at the pinned version, after installing Node.js at the version in .node-version.
+npm install --global "npm@$(Get-Content .npm-version)"
+
+# Tauri CLI, then uv. The Bash scripts are not used on Windows.
+cargo install tauri-cli --version 2.11.5 --locked
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+
+# Open a new PowerShell so the rustup and uv PATH changes apply, then create .venv,
+# prepare the OCR models and install the locked frontend dependencies.
+py scripts\setup.py
+```
 
 ### Linux AppImage
 
-Install the [Linux host packages](ENVIRONMENT.md#linux-host-packages), then run setup and build
-the AppImage.
+After setup, build the AppImage.
 
 ```sh
-python3 scripts/setup.py &&
-  python3 scripts/build_portable.py --bundles appimage
+python3 scripts/build_portable.py --bundles appimage
 ```
 
 ### Windows portable package or installer
 
-Install the [Windows build prerequisites](ENVIRONMENT.md#windows-host-tools). In PowerShell,
-run setup before building either package. PowerShell needs no Bash setup script.
-
-```powershell
-py scripts\setup.py
-```
-
-After setup succeeds, build the portable package.
+After setup, build the portable package.
 
 ```powershell
 py scripts\build_portable.py
@@ -112,11 +156,10 @@ py scripts\build_portable.py --bundles nsis --no-portable-zip
 
 ### macOS DMG
 
-Run setup and build the DMG on an Apple Silicon Mac.
+On an Apple Silicon Mac, build the DMG after the Linux and macOS steps above.
 
 ```sh
-python3 scripts/setup.py &&
-  python3 scripts/build_portable.py --bundles dmg
+python3 scripts/build_portable.py --bundles dmg
 ```
 
 ## Transcription
