@@ -52,7 +52,10 @@ worker.
   `ui/web/package-lock.json`.
 - Rust 1.98.1 (`rust-toolchain.toml`), Cargo lock `ui/Cargo.lock`.
 - Tauri CLI 2.11.5: `cargo install tauri-cli --version 2.11.5 --locked`.
-- uv 0.12.21 was used to prepare/validate these locks. uv is a host setup tool.
+- uv 0.12.21 or newer, including the 0.13.x line. uv is a host setup tool with a minimum-version
+  requirement, not an exact pin. These locks were prepared and validated with uv 0.12.21 and carry
+  lock `revision = 3`, which uv 0.12.21 and later releases both read, so a newer uv such as 0.13.x
+  resolves the same locked versions with `uv sync --locked`.
 
 Install the host tools and make them available on PATH. A fresh clone contains the build scripts
 and dependency locks. Setup creates the ignored `.venv` and `ui/web/node_modules` directories,

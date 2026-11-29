@@ -88,8 +88,11 @@ Build natively on Windows 10 or later, x64. Do not cross-compile the Python work
   Windows 10/11 SDK. The production builder locates Visual Studio with `vswhere` and initializes
   its x64 environment; an x64 Native Tools or Developer PowerShell also works.
 - Microsoft Edge WebView2 Evergreen Runtime.
-- Python 3.12, uv 0.12.21, Node.js 24.22.3 with npm 11.19.1, and Rust/Cargo 1.98.1. The version
-  pins are recorded in `.python-version`, `.node-version`, `.npm-version`, and
+- Python 3.12, uv 0.12.21 or newer including the 0.13.x line, Node.js 24.22.3 with npm 11.19.1,
+  and Rust/Cargo 1.98.1. uv is a minimum-version host tool, not an exact pin: the locks were
+  prepared and validated with 0.12.21 and use lock `revision = 3`, which 0.12.21 and later uv
+  releases both read. The exact-version pins are recorded in `.python-version`, `.node-version`,
+  `.npm-version`, and
   `rust-toolchain.toml`;
   `ui/web/package-lock.json` and `ui/Cargo.lock` pin their dependencies.
 - Tauri CLI 2.11.5, installed from its locked Cargo sources.

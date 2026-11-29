@@ -64,7 +64,8 @@
 
 ## 源码构建
 
-请在目标操作系统上构建。下面的步骤从只有 Python 的机器开始，一步步把环境准备到可以构建。配置需要 uv、
+请在目标操作系统上构建。下面的步骤从只有 Python 的机器开始，一步步把环境准备到可以构建。配置需要
+uv 0.12.21 或更新版本（包含 0.13.x）、
 Node.js 和 npm（版本见 `.node-version` 和 `.npm-version`）、`rust-toolchain.toml` 指定版本的 Rust，
 以及 Tauri CLI。`scripts/install_node.py` 会从官方安装包装上固定版本的 Node.js 和 npm，不需要 Node
 版本管理器；当前终端找不到 `npm` 时，配置脚本会自动运行它。配置脚本和构建启动器都会校对这些版本，

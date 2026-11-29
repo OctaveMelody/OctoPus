@@ -41,7 +41,9 @@ Linux 和 macOS 使用 `python3 scripts/setup.py`，Windows 使用 `py scripts\s
   `ui/web/package-lock.json`。
 - Rust 1.98.1（`rust-toolchain.toml`），Cargo 锁定文件为 `ui/Cargo.lock`。
 - Tauri CLI 2.11.5：`cargo install tauri-cli --version 2.11.5 --locked`。
-- 准备和验证这些锁定文件时使用 uv 0.12.21；uv 属于主机环境工具。
+- uv 0.12.21 或更新版本（包含 0.13.x）；uv 属于主机环境工具，只要求最低版本而不是精确锁定。
+  这些锁定文件由 uv 0.12.21 准备并验证，锁定文件为 `revision = 3`，uv 0.12.21 及之后的版本都能
+  读取，因此使用 0.13.x 等较新版本的 uv 执行 `uv sync --locked` 会解析出相同的锁定版本。
 
 请安装主机工具并将它们加入 PATH。全新克隆包含构建脚本和依赖锁定文件。配置脚本会创建
 `.venv` 和 `ui/web/node_modules`，构建时会生成 `build/` 和 `dist/`。这些目录均由 Git 忽略。

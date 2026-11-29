@@ -74,7 +74,8 @@ directory. The app requires WebView2.
 ## Build from source
 
 Build on the target operating system. The steps below start from a machine that has only Python,
-and end with the environment ready to build. Setup needs uv, Node.js and npm at the versions in
+and end with the environment ready to build. Setup needs uv 0.12.21 or newer (the 0.13.x line is
+accepted), Node.js and npm at the versions in
 `.node-version` and `.npm-version`, Rust at the version in `rust-toolchain.toml`, and Tauri CLI.
 `scripts/install_node.py` installs Node.js and npm from the official archive, so no Node version
 manager is required; setup runs it when `npm` is missing. Setup and the build launcher check these
