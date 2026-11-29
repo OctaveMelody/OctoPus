@@ -122,6 +122,11 @@ git clone https://github.com/OctaveMelody/OctoPus; cd OctoPus
 # Rust; rustup installs the pinned toolchain on first use.
 winget install Rustlang.Rustup
 
+# If winget is unavailable, run the official rustup installer instead; accept the
+# defaults. This does not replace the separate C++ Build Tools prerequisite.
+Invoke-WebRequest -Uri https://win.rustup.rs/x86_64 -OutFile rustup-init.exe
+.\rustup-init.exe
+
 # Node.js and npm at the pinned versions. Python is the only prerequisite.
 py scripts\install_node.py
 
