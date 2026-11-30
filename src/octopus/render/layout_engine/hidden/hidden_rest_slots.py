@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from fractions import Fraction
+from itertools import accumulate, pairwise
 
 from ....normalization.types import MusicEvent, SystemModel, VoiceModel
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ...core.layout_widths import REST_WIDTH
 from ..beat_grid_engine.analysis import singleton_exact_beat_columns
+from ..streams import first_meter, meter_beat_duration
 from ..visibility import (
     is_bz_placeholder_event as _is_bz_placeholder_event,
 )
@@ -30,6 +32,7 @@ def reconcile_hidden_rest_slots(
     tail_barlines: list[LayoutEvent],
     *,
     system: SystemModel | None = None,
+    time_sig: str = "",
 ) -> None:
     row_events: dict[tuple[int, int, int], list[LayoutEvent]] = {}
     for item in [*laid_out, *tail_barlines]:
@@ -45,7 +48,7 @@ def reconcile_hidden_rest_slots(
             if item.event.kind != MusicTokenKind.BARLINE:
                 index += 1
                 continue
-            if not _needs_hidden_rest_before_barline(row, index, system):
+            if not _needs_hidden_rest_before_barline(row, index, system, time_sig=time_sig):
                 index += 1
                 continue
 
@@ -78,6 +81,8 @@ def _needs_hidden_rest_before_barline(
     row: list[LayoutEvent],
     barline_index: int,
     system: SystemModel | None = None,
+    *,
+    time_sig: str = "",
 ) -> bool:
     previous = row[barline_index - 1]
     if previous.event.kind == MusicTokenKind.HIDDEN_REST:
@@ -85,7 +90,7 @@ def _needs_hidden_rest_before_barline(
     if _is_bz_placeholder_event(previous.event):
         return False
     if system is not None and _needs_hidden_rest_for_sustain_alignment(
-        system, row, barline_index
+        system, row, barline_index, time_sig=time_sig
     ):
         return True
     return _hidden_rest_slot_signature(row, barline_index) in _HIDDEN_REST_ROW_SIGNATURES
@@ -95,6 +100,8 @@ def _needs_hidden_rest_for_sustain_alignment(
     system: SystemModel,
     row: list[LayoutEvent],
     barline_index: int,
+    *,
+    time_sig: str = "",
 ) -> bool:
     target = row[barline_index]
     if target.event.index < 0:
@@ -210,7 +217,7 @@ def _needs_hidden_rest_for_sustain_alignment(
                 return False
         return True
     return measure_index > 0 and any(
-        _held_notes_align_against_syncopated_opening(current_events, events)
+        _held_notes_align_against_syncopated_opening(current_events, events, time_sig)
         or _has_terminal_held_prefix_and_slashed_sibling_tail(
             current_events,
             events,
@@ -221,9 +228,11 @@ def _needs_hidden_rest_for_sustain_alignment(
 
 
 def _held_notes_align_against_syncopated_opening(
-    current_events: tuple[MusicEvent, ...], sibling_events: tuple[MusicEvent, ...],
+    current_events: tuple[MusicEvent, ...],
+    sibling_events: tuple[MusicEvent, ...],
+    time_sig: str,
 ) -> bool:
-    """Reserve the sibling's extra slot when both rows end on a two-beat hold."""
+    """Reserve a sibling's extra slot before the barline when the closing hold aligns."""
     def rhythm(events: tuple[MusicEvent, ...]) -> tuple[tuple[MusicTokenKind, Fraction], ...]:
         return tuple(
             (event.kind, duration)
@@ -231,11 +240,50 @@ def _held_notes_align_against_syncopated_opening(
             if (duration := event_duration_fraction(event)) > 0
         )
 
+    current = rhythm(current_events)
+    sibling = rhythm(sibling_events)
     note, hold = MusicTokenKind.NOTE, MusicTokenKind.EXTENSION
-    half = Fraction(1, 2)
-    # The sibling splits the initial two beats around an offbeat quarter note.
-    return rhythm(current_events) == ((note, 1), (hold, 1), (note, 1), (hold, 1)) and (
-        rhythm(sibling_events) == ((note, half), (note, 1), (note, half), (note, 1), (hold, 1))
+    if not current or not sibling or any(
+        kind not in {note, hold} for kind, _duration in (*current, *sibling)
+    ):
+        return False
+
+    current_attacks = [index for index, (kind, _duration) in enumerate(current) if kind == note]
+    sibling_attacks = [index for index, (kind, _duration) in enumerate(sibling) if kind == note]
+    if (
+        len(current_attacks) != 2
+        or current_attacks[0] != 0
+        or current_attacks[1] < 2
+        or current[-1][0] != hold
+        or not sibling_attacks
+        or sibling[-1][0] != hold
+    ):
+        return False
+
+    current_close = current_attacks[1]
+    sibling_close = sibling_attacks[-1]
+    sibling_opening = sibling[:sibling_close]
+    if len(sibling_opening) != current_close + 1 or any(
+        kind != note for kind, _duration in sibling_opening
+    ):
+        return False
+
+    # Written durations are in quarter-note units in both simple and compound meter.
+    meter = first_meter(time_sig) if time_sig else (4, 4)
+    if meter is None or min(meter) <= 0:
+        return False
+    measure_length = Fraction(4 * meter[0], meter[1])
+    beat = meter_beat_duration(time_sig)
+    opening = sum((duration for _kind, duration in current[:current_close]), Fraction())
+    sibling_ends = tuple(accumulate(duration for _kind, duration in sibling_opening))
+    current_held_end = sum((duration for _kind, duration in current[current_close:]), opening)
+    sibling_held_end = sum((duration for _kind, duration in sibling[sibling_close:]), opening)
+    # The crossing belongs to an interior attack, with a note on either side.
+    return (
+        sibling_ends[-1] == opening
+        and current[current_close][1] == sibling[sibling_close][1]
+        and current_held_end == sibling_held_end == measure_length
+        and any(start < beat < end for start, end in pairwise(sibling_ends[:-1]))
     )
 
 
