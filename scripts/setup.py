@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -16,6 +17,8 @@ from build_support import (  # noqa: E402
     find_executable,
     tool_search_path,
 )
+
+MIN_UV_VERSION = (0, 12, 21)
 
 
 def main() -> None:
@@ -33,6 +36,14 @@ def main() -> None:
             "If uv is missing, run 'bash scripts/install-uv.sh' first."
         )
         raise RuntimeError(f"uv was not found on PATH. {hint} Rerun this setup script.")
+    reported_uv = subprocess.check_output([uv, "--version"], text=True).strip()
+    version = re.match(r"uv (\d+)\.(\d+)\.(\d+)(?:\s|$)", reported_uv)
+    if version is None or tuple(map(int, version.groups())) < MIN_UV_VERSION:
+        minimum = ".".join(map(str, MIN_UV_VERSION))
+        raise RuntimeError(
+            f"Setup requires uv {minimum} or newer, found {reported_uv!r}. "
+            "Upgrade uv and rerun this setup script."
+        )
     tools: list[str | None] = [uv]
     npm = node = cargo = ""
     if not args.runtime_only:
@@ -61,7 +72,8 @@ def main() -> None:
         tools.extend((node, npm, cargo))
     environment = environment_with_tools(dict(os.environ), tools)
     if not args.runtime_only:
-        expected_node = (ROOT / ".node-version").read_text(encoding="utf-8").strip()
+        node_pin = (ROOT / ".node-version").read_text(encoding="utf-8")
+        expected_node = node_pin.strip().removeprefix("v")
         actual_node = subprocess.check_output(
             [node, "--version"], text=True, env=environment
         ).strip().removeprefix("v")

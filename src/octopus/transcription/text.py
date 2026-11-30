@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -86,8 +85,6 @@ def _cached_ocr_engine() -> object | None:
         if _ACTIVE_OCR_ENGINE is not None:
             return _ACTIVE_OCR_ENGINE
 
-        # ONNX Runtime initializes telemetry on import and can write into the working directory.
-        os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
         try:
             from rapidocr import RapidOCR
         except ImportError:

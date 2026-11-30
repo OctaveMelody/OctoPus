@@ -97,7 +97,8 @@ Build natively on Windows 10 or later, x64. Do not cross-compile the Python work
   `ui/web/package-lock.json` and `ui/Cargo.lock` pin their dependencies.
 - Tauri CLI 2.11.5, installed from its locked Cargo sources.
 
-The build launcher checks the pinned versions. `scripts/setup.py` installs Node.js and npm at the
+The build launcher checks the native toolchain versions. Setup checks the minimum uv version.
+`scripts/setup.py` installs Node.js and npm at the
 pinned versions when `npm` is missing, using `scripts/install_node.py`, which needs only Python and
 no Node version manager. Run these commands manually only when diagnosing a host setup:
 

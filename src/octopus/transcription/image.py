@@ -19,6 +19,7 @@ from .glyphs import (
     MAX_DIGIT_HEIGHT,
     MIN_DIGIT_VECTOR_SUPPORT,
     MIN_NOTE_DIGIT_HEIGHT,
+    MIN_PAGE_DIGIT_SUPPORT,
     DigitMatch,
     classify_accidental,
     classify_digit,
@@ -30,6 +31,7 @@ from .glyphs import (
     page_digit_templates,
     supported_digit_shapes,
 )
+from .headers import printed_key_component_span
 from .marks import (
     has_parallel_duration_tiers,
     has_shared_duration_tiers,
@@ -1886,6 +1888,29 @@ def _row_shape_supported(
     )
 
 
+def _short_row_below_printed_key(
+    group: list[tuple[Component, DigitMatch]], row: MusicRow, gray: Image.Image,
+    components: list[Component], digit_height: int,
+) -> bool:
+    if len(group) < 3 or row.barlines or any(
+        from_ocr or confidence < MIN_PAGE_DIGIT_SUPPORT for _, (_, confidence, from_ocr) in group
+    ):
+        return False
+    if any(
+        not digit_height <= right.box[0] - left.box[0] <= 4 * digit_height
+        for (left, _), (right, _) in zip(group, group[1:], strict=False)
+    ):
+        return False
+    left, top, _, _ = row.box
+    header = [
+        component for component in components
+        if left - 2 * digit_height <= component.box[0] <= left + 5 * digit_height
+        and top - 6 * digit_height <= component.box[1]
+        and component.box[3] < top - 8
+    ]
+    return printed_key_component_span(gray, header) is not None
+
+
 def _recognize_working_rows(
     prepared: _PreparedImage,
 ) -> tuple[PageObservation, int] | None:
@@ -1988,6 +2013,14 @@ def _recognize_working_rows(
         for index, (group, row, shape_supported) in enumerate(row_records)
         if shape_supported and (not all(match[2] for _, match in group) or row.barlines)
     }
+    if not accepted:
+        # A nearby Jianpu key can establish a compact first row with no closing bar.
+        for index, (group, row, shape_supported) in enumerate(row_records):
+            if not shape_supported and _short_row_below_printed_key(
+                group, row, gray, components, digit_height,
+            ):
+                accepted[index] = row
+                break
     ordinary_rows = list(accepted.values())
     tolerance = max(2, round(digit_height * 0.25))
     for index, (group, row, shape_supported) in enumerate(row_records):

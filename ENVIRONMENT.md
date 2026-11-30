@@ -65,8 +65,9 @@ On Linux or macOS, `bash scripts/install-uv.sh` is an optional way to install uv
 ignored local directory that the script creates. After that installation, run
 `source scripts/env.sh` to put uv on PATH in your current Bash shell.
 
-`python3 scripts/install_node.py` installs the pinned Node.js and npm the same way and needs only
-Python: no version manager, no curl and no tar. `scripts/setup.py` runs it when `npm` is missing.
+`python3 scripts/install_node.py` installs the pinned Node.js and npm using only Python. It
+verifies the archive against the SHA-256 checksum published alongside it on nodejs.org.
+`scripts/setup.py` runs the installer when Node.js or npm is missing.
 Details are in [the source build steps](README.md#build-from-source). Install Rust separately.
 
 ## Windows host tools
@@ -181,8 +182,8 @@ other variants unless the user explicitly asks for them. Run `python3 scripts/bu
 Linux/macOS or `py scripts/build_portable.py` on Windows. Use `--bundles appimage` on Linux,
 `--bundles nsis` on Windows, or `--bundles dmg` on macOS only when a package is explicitly needed.
 To build only a Windows installer while retaining portable-tree smoke checks, add
-`--no-portable-zip`. GitHub Actions provides independent manual workflows for macOS DMG, Windows
-installer, Windows portable ZIP, and Linux AppImage builds, plus an all-in-one workflow that also
+`--no-portable-zip`. GitHub Actions provides manual workflows for macOS DMG, Windows packages,
+and Linux AppImage builds, plus an all-in-one workflow that also
 runs for published releases. Every manual workflow accepts an optional `source_ref` branch, tag, or
 commit. Each run resolves one immutable source commit and passes it to every selected package job.
 Published-release events build the event's tag; manual runs with an empty `source_ref` fall back to

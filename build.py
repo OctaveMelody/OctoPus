@@ -328,7 +328,7 @@ def _toolchain_environment() -> tuple[dict[str, str], dict[str, str]]:
             f"{actual_python}. Run scripts/build_portable.py to use the repository environment."
         )
 
-    expected_node = (ROOT / ".node-version").read_text(encoding="utf-8").strip()
+    expected_node = (ROOT / ".node-version").read_text(encoding="utf-8").strip().removeprefix("v")
     actual_node = subprocess.check_output(
         [commands["node"], "--version"], text=True, env=environment
     ).strip().removeprefix("v")

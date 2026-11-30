@@ -52,8 +52,9 @@ Linux 和 macOS 使用 `python3 scripts/setup.py`，Windows 使用 `py scripts\s
 忽略的本地目录并安装 uv。安装后，在当前 Bash 终端运行 `source scripts/env.sh`，
 即可将 uv 加入 PATH。
 
-`python3 scripts/install_node.py` 用同样的方式安装固定版本的 Node.js 和 npm，只需要 Python，
-不需要 nvm 这类版本管理器，也不用 curl 或 tar。`scripts/setup.py` 找不到 npm 时会自动调用它。
+`python3 scripts/install_node.py` 只需 Python 即可安装固定版本的 Node.js 和 npm。
+脚本依据 nodejs.org 随压缩包发布的 SHA-256 校验值验证下载内容。
+`scripts/setup.py` 找不到 Node.js 或 npm 时会自动调用它。
 具体步骤见[源码构建说明](README.zh-CN.md#源码构建)。Rust 需另行安装。
 
 ## Windows 构建工具

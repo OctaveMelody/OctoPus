@@ -7,6 +7,7 @@ _octopus_activate_build_tools() {
   tools="$(cd -- "$tools" && pwd)" || return
 
   node_pin="$(<"$repository/.node-version")"
+  node_pin="${node_pin#v}"
   for node_dir in "$tools/node-v$node_pin"-*; do
     if [[ -d "$node_dir/bin" ]]; then
       node_bin="$node_dir/bin"

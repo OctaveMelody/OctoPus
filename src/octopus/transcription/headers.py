@@ -10,7 +10,6 @@ from typing import cast
 from PIL import Image
 
 from .components import Box, Component, connected_components
-from .image import _read_page, _score_components
 from .text import TextSpan, image_digit
 
 _KEY = re.compile(r"1\s*[=＝]\s*([b♭#♯$]?)([A-Ga-g])\s*([#♯$♭]?)")
@@ -75,9 +74,18 @@ def printed_key_span(
     path: Path, first_music_top: int, excluded_regions: tuple[Box, ...] = (),
 ) -> TextSpan | None:
     """Read an isolated 1=letter key anchored by its two equal-sign strokes."""
+    from .image import _read_page, _score_components
+
     gray = _read_page(path)
     components = [component for component in _score_components(gray, excluded_regions)
                   if component.box[3] < first_music_top - 8]
+    return printed_key_component_span(gray, components)
+
+
+def printed_key_component_span(
+    gray: Image.Image, components: list[Component],
+) -> TextSpan | None:
+    """Read a printed key from components already isolated by the caller."""
     strokes = [component for component in components
                if 6 <= component.width <= max(40, gray.width * 0.04)
                and component.height <= max(4, component.width * 0.25)]
@@ -201,6 +209,8 @@ def stacked_meter_span(
     path: Path, spans: tuple[TextSpan, ...], first_music_top: int
 ) -> TextSpan | None:
     """Recover a printed fraction beside the key when whole-page OCR merged its digits."""
+    from .image import _read_page
+
     key = next((span for span in spans if _KEY.search(span.text)), None)
     if key is None:
         return None
