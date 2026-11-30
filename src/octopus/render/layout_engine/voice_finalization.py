@@ -239,8 +239,18 @@ def _finalize_layout_voice(
         hidden_events,
     )
     layout.events.extend(tail_barlines)
+    system_start = system.source_span.start.line if system.source_span is not None else None
+    time_sig = next(
+        (
+            header.value
+            for header in reversed(model.headers)
+            if header.prefix == "P"
+            and (system_start is None or header.span.start.line < system_start)
+        ),
+        "",
+    )
     reconcile_hidden_rest_slots(
-        layout.events, laid_out, tail_barlines, system=system, time_sig=layout.header.time_sig,
+        layout.events, laid_out, tail_barlines, system=system, time_sig=time_sig,
     )
     if len(system.voices) == 1:
         max_voice_y = max(max_voice_y, voice_y)

@@ -32,7 +32,7 @@ def reconcile_hidden_rest_slots(
     tail_barlines: list[LayoutEvent],
     *,
     system: SystemModel | None = None,
-    time_sig: str = "",
+    time_sig: str,
 ) -> None:
     row_events: dict[tuple[int, int, int], list[LayoutEvent]] = {}
     for item in [*laid_out, *tail_barlines]:
@@ -82,7 +82,7 @@ def _needs_hidden_rest_before_barline(
     barline_index: int,
     system: SystemModel | None = None,
     *,
-    time_sig: str = "",
+    time_sig: str,
 ) -> bool:
     previous = row[barline_index - 1]
     if previous.event.kind == MusicTokenKind.HIDDEN_REST:
@@ -101,7 +101,7 @@ def _needs_hidden_rest_for_sustain_alignment(
     row: list[LayoutEvent],
     barline_index: int,
     *,
-    time_sig: str = "",
+    time_sig: str,
 ) -> bool:
     target = row[barline_index]
     if target.event.index < 0:
@@ -263,6 +263,7 @@ def _held_notes_align_against_syncopated_opening(
     current_close = current_attacks[1]
     sibling_close = sibling_attacks[-1]
     sibling_opening = sibling[:sibling_close]
+    # Reconciliation adds one written slot, so the openings must differ by one slot.
     if len(sibling_opening) != current_close + 1 or any(
         kind != note for kind, _duration in sibling_opening
     ):
