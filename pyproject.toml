@@ -61,6 +61,7 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "UP", "B"]
+# Keep existing type alias and generic syntax after raising the runtime minimum.
 ignore = ["UP040", "UP047"]
 
 [tool.mypy]

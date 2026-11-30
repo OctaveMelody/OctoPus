@@ -47,6 +47,10 @@ worker.
   models. CPU execution retains 2 intra-op / 1 inter-op threads. The three verified models
   are bundled offline; [model documentation](docs/OCR_MODELS.md) links checksums, attribution
   and preparation workflow.
+
+  If your Linux application imports `onnxruntime` before `octopus.transcription`, set
+  `ORT_DISABLE_TELEMETRY=1` before the ONNX Runtime import.
+  OctoPus sets the default when its transcription package loads.
 - Worker freezing: `desktop-build` extra, PyInstaller 6.22.3.
 - Node.js 24.22.3 (`.node-version`), npm 11.19.1 (`.npm-version`); frontend
   `ui/web/package-lock.json`.

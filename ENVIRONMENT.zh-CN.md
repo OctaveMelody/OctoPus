@@ -36,6 +36,9 @@ Linux 和 macOS 使用 `python3 scripts/setup.py`，Windows 使用 `py scripts\s
 - OCR：`transcription` 可选依赖组提供唯一的本地离线 RapidOCR + ONNX 引擎，使用
   `rapidocr==3.10.0` 和 `onnxruntime==1.30.0`。工作进程和界面直接使用该引擎，不提供
   后端切换设置。
+
+  在 Linux 上，如果集成章鱼简谱的应用先导入 `onnxruntime`，请在该次导入前设置
+  `ORT_DISABLE_TELEMETRY=1`。章鱼简谱会在加载 `octopus.transcription` 时设置默认值。
 - 引擎冻结打包：`desktop-build` 可选依赖组，PyInstaller 6.22.3。
 - Node.js 24.22.3（`.node-version`）、npm 11.19.1（`.npm-version`）；前端锁定文件为
   `ui/web/package-lock.json`。
