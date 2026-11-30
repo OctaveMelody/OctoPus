@@ -10,7 +10,7 @@ from statistics import median
 from .components import Box
 from .decorations import decoration_token, score_text_kind
 from .headers import HeaderResult, extract_headers
-from .lyrics import _is_lyric_text, extract_lyrics
+from .lyrics import SCORE_NAVIGATION_TEXT, _is_lyric_text, extract_lyrics
 from .margins import filter_document_margins
 from .marks import row_sustains
 from .observations import MusicRow, PageObservation
@@ -21,9 +21,6 @@ _KEY_TEXT = re.compile(r"1\s*[=＝]\s*([b♭#♯$]?)([A-Ga-g])\s*([#♯$♭]?)")
 _METER_TEXT = re.compile(r"(?<!\d)(\d{1,2})\s*[/／]\s*(\d{1,2})(?!\d)")
 _TEMPO_TEXT = re.compile(r"(?:[A-Za-z]|[♩♪𝅘𝅥𝅘𝅥𝅮])?\s*[=＝:]\s*(\d{2,3})(?!\d)")
 _LOCAL_KEY_TEXT = re.compile(r"转\s*1\s*[=＝]", re.IGNORECASE)
-_SCORE_DIRECTION_TEXT = re.compile(
-    r"(?<![A-Za-z])D\s*[.．]?\s*[SC]\s*[.．]?(?![A-Za-z])", re.IGNORECASE,
-)
 _DYNAMIC_TEXT = frozenset({"pp", "p", "mp", "mf", "f", "ff", "fff", "cresc",
                            "dim", "sf", "fp", "sfp", "tempo", "rit"})
 _HEADER_INSTRUCTION_CUES = re.compile(r"反复|重复|歌词|只|仅|请")
@@ -567,7 +564,7 @@ def _text_ownership_issues(page: PageObservation, page_number: int) -> list[Issu
             and span.box[3] >= row.box[1] - max(48, row.box[3] - row.box[1]) * 1.25
             for row in page.rows
         )
-        if span.confidence >= 0.75 and nearby and _SCORE_DIRECTION_TEXT.search(span.text):
+        if span.confidence >= 0.75 and nearby and SCORE_NAVIGATION_TEXT.search(span.text):
             issues.append(Issue(
                 "score_direction_unresolved", page_number,
                 "Residual D.S./D.C. text is near music but has no accepted terminal-barline owner; "

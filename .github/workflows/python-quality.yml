@@ -21,18 +21,9 @@ jobs:
       - run: uv sync --locked --group quality --extra transcription --extra pixel
       - run: uv run --locked --group quality --extra transcription --extra pixel ruff check src ui/engine tools
       - run: uv run --locked --group quality --extra transcription --extra pixel mypy src ui/engine
-      - name: Type-check production tools against Python 3.11
-        run: uv run --locked --group quality --extra transcription --extra pixel mypy --python-version 3.11 tools
-
-  python-311-runtime:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
-        with:
-          python-version: "3.11"
-      - run: uv sync --locked --python 3.11 --no-dev --extra transcription
+      - name: Type-check production tools
+        run: uv run --locked --group quality --extra transcription --extra pixel mypy tools
       - name: Exercise source rendering and load the worker dependencies
         run: |
-          uv run --no-sync --python 3.11 octopus render samples/jps_files/Symbols.jps --out-dir build/python-311-smoke
-          uv run --no-sync --python 3.11 python -c 'import ui.engine.__main__; import cv2; import onnxruntime'
+          uv run --no-sync octopus render samples/jps_files/Symbols.jps --out-dir build/python-runtime-smoke
+          uv run --no-sync python -c 'import ui.engine.__main__; import cv2; import onnxruntime'

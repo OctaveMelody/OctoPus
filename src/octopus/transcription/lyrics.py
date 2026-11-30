@@ -16,6 +16,9 @@ _DYNAMICS = {
     "d.s", "d.c", "d.s. fine", "d.c. fine",
 }
 _CJK_CHARACTERS = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+SCORE_NAVIGATION_TEXT = re.compile(
+    r"(?<![A-Za-z])D\s*[.．]?\s*[SC]\s*[.．]?(?![A-Za-z])", re.IGNORECASE,
+)
 _PERFORMER = re.compile(r"[（(]\s*([女男合](?:\s*声)?)\s*[）)]")
 _ANNOTATION = re.compile(r"[（(]\s*[女男合](?:\s*声)?\s*[）)]|[①-⑳]|(?<!\d)\d+[.．](?!\d)")
 _ROMAN_VERSE = re.compile(
@@ -54,9 +57,16 @@ def _is_lyric_punctuation(value: str) -> bool:
 
 
 def _lyric_units(span: TextSpan) -> list[tuple[str, float]]:
-    text = span.text.strip()
+    source_text = span.text.strip()
+    text = source_text
     if not text:
         return []
+    direction = SCORE_NAVIGATION_TEXT.search(text)
+    if (direction is not None and not text[direction.end():].strip()
+            and _CJK_CHARACTERS.search(text[:direction.start()])):
+        # Keep the lyrics before an unresolved score direction. The original span remains
+        # available to the ownership review, and its full width still locates the lyric glyphs.
+        text = text[:direction.start()].rstrip()
     if any("\u3400" <= character <= "\u9fff" for character in text) or _ANNOTATION.fullmatch(text):
         units: list[tuple[str, float]] = []
         width = span.box[2] - span.box[0]
@@ -67,8 +77,8 @@ def _lyric_units(span: TextSpan) -> list[tuple[str, float]]:
             label = _PERFORMER.fullmatch(word)
             x = (
                 sum(span.character_centers[match.start():match.end()]) / len(word)
-                if len(span.character_centers) == len(text)
-                else span.box[0] + width * (match.start() + len(word) / 2) / len(text)
+                if len(span.character_centers) == len(source_text)
+                else span.box[0] + width * (match.start() + len(word) / 2) / len(source_text)
             )
             if label:
                 performer = "".join(label.group(1).split())
@@ -119,6 +129,8 @@ def _deduplicate_overlapping_glyphs(spans: list[TextSpan]) -> tuple[TextSpan, ..
     """Keep the clearer reading of the same ink across lyric baselines."""
     selected: list[TextSpan | None] = [None] * len(spans)
     occupied: list[tuple[Box, int, TextSpan, str]] = []
+    shared = [(span.text, span.box) for span in spans
+              if span.lyric_baselines and len(span.text) == 1]
     ambiguous = _multibaseline_glyphs(spans)
     order = sorted(range(len(spans)), key=lambda index: (
         -spans[index].confidence, spans[index].box, spans[index].text, index,
@@ -137,6 +149,12 @@ def _deduplicate_overlapping_glyphs(spans: list[TextSpan]) -> tuple[TextSpan, ..
                 kept.append(index)
                 continue
             if (span_index, index) in ambiguous:
+                continue
+            # A brace owns this glyph on both baselines. Remove any duplicate OCR reading.
+            if not span.lyric_baselines and any(
+                span.text[index] == character and _glyph_boxes_overlap(box, shared_box)
+                for character, shared_box in shared
+            ):
                 continue
             center_y = (top + bottom) / 2
             duplicate = any(

@@ -31,7 +31,7 @@ Linux 和 macOS 使用 `python3 scripts/setup.py`，Windows 使用 `py scripts\s
 
 ## 锁定依赖
 
-- 原生引擎构建使用 Python 3.12（`.python-version`）；Python 源码支持 3.11+。
+- 需要 Python 3.12 或更新版本。原生引擎构建和 CI 使用 `.python-version` 指定的版本。
 - Python 运行与导出依赖：`pyproject.toml` 和 `uv.lock`。
 - OCR：`transcription` 可选依赖组提供唯一的本地离线 RapidOCR + ONNX 引擎，使用
   `rapidocr==3.10.0` 和 `onnxruntime==1.30.0`。工作进程和界面直接使用该引擎，不提供

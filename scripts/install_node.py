@@ -105,24 +105,6 @@ def verify_digest(archive: Path, expected: str) -> None:
         )
 
 
-def extract_tar_without_filter(bundle: tarfile.TarFile, root: Path) -> None:
-    """Reject archive members that would write outside the extraction directory."""
-    resolved_root = root.resolve()
-    for member in bundle.getmembers():
-        name = Path(member.name)
-        if name.is_absolute() or ".." in name.parts:
-            raise RuntimeError(f"Unsafe path in the Node.js archive: {member.name}")
-        if member.issym() or member.islnk():
-            link = Path(member.linkname)
-            if link.is_absolute():
-                raise RuntimeError(f"Unsafe link in the Node.js archive: {member.name}")
-            anchor = root / name.parent if member.issym() else root
-            target = os.path.normpath(anchor / link)
-            if not Path(target).is_relative_to(resolved_root):
-                raise RuntimeError(f"Unsafe link in the Node.js archive: {member.name}")
-    bundle.extractall(root)
-
-
 def extract(archive: Path, staging: Path, extension: str) -> Path:
     root = staging / "unpacked"
     root.mkdir(parents=True)
@@ -138,10 +120,7 @@ def extract(archive: Path, staging: Path, extension: str) -> Path:
             package.extractall(root)
     else:
         with tarfile.open(archive, mode="r:*") as bundle:
-            if hasattr(tarfile, "data_filter"):
-                bundle.extractall(root, filter="data")
-            else:  # Python 3.11.0-3.11.3 have no extraction filters.
-                extract_tar_without_filter(bundle, root)
+            bundle.extractall(root, filter="data")
     unpacked = [path for path in root.iterdir() if path.is_dir()]
     if len(unpacked) != 1:
         raise RuntimeError(f"Unexpected Node.js archive layout under {root}.")

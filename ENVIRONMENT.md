@@ -37,7 +37,7 @@ worker.
 
 ## Locked dependencies
 
-- Python 3.12 for native worker builds (`.python-version`); Python source supports 3.11+.
+- Python 3.12 or newer. Native worker builds and CI use the version in `.python-version`.
 - Python runtime/export dependencies: `pyproject.toml` and `uv.lock`.
 - OCR: the `transcription` extra pins `rapidocr==3.10.0`, `onnxruntime==1.30.0` and
   `opencv-python-headless==5.0.0.93`. Headless OpenCV still provides `cv2`; it omits GUI

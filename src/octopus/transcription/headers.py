@@ -10,6 +10,7 @@ from typing import cast
 from PIL import Image
 
 from .components import Box, Component, connected_components
+from .glyphs import classify_accidental
 from .text import TextSpan, image_digit
 
 _KEY = re.compile(r"1\s*[=＝]\s*([b♭#♯$]?)([A-Ga-g])\s*([#♯$♭]?)")
@@ -121,7 +122,8 @@ def printed_key_component_span(
                         and (upper.box[2] <= (sign.box[0] + sign.box[2]) / 2
                              < (letter.box[0] + letter.box[2]) / 2
                              or 0 <= sign.box[0] - letter.box[2] <= height * 0.6)
-                        and (reading := image_digit(gray, sign.box, "b♭#♯$")) is not None
+                        and (reading := _printed_key_accidental(gray, sign, upper, letter))
+                        is not None
                     ]
                     if letter.box[0] - upper.box[2] > height * 0.7 and len(signs) != 1:
                         continue
@@ -139,6 +141,20 @@ def printed_key_component_span(
                          max(mark.box[2] for mark in owned), max(mark.box[3] for mark in owned)),
                         confidence,
                     )
+    return None
+
+
+def _printed_key_accidental(
+    gray: Image.Image, sign: Component, equal: Component, letter: Component,
+) -> tuple[str, float] | None:
+    reading = image_digit(gray, sign.box, "b♭#♯$")
+    if reading is not None:
+        return reading
+    # A raised sign between the equals and letter can be too narrow for isolated OCR.
+    if equal.box[2] <= sign.box[0] and sign.box[2] <= letter.box[0] and sign.box[1] < letter.box[1]:
+        symbol = classify_accidental(gray, sign)
+        if symbol in {"#", "$"}:
+            return symbol, 0.9
     return None
 
 
