@@ -18,8 +18,8 @@ from xml.etree import ElementTree
 from PIL import Image, ImageOps
 
 from .components import Box, Component, connected_components, normalize_recognition_contrast
-from .marks import vertical_bend
 from .ocr_profiles import rapidocr_params
+from .raster import vertical_bend
 
 _XHTML = "{http://www.w3.org/1999/xhtml}"
 MIN_TEXT_SPAN_CONFIDENCE = 0.72

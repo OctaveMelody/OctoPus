@@ -114,6 +114,7 @@ def _include_aligned_lyricless_voice_authorities(
                     ]
                 ]
             ) and all_voice_rhythms_distinct
+            # Compare each row's opening slot even when that slot is hidden.
             uses_mixed_note_origins = any(
                 item.x != system_note_start_x
                 for item in system_layout_events

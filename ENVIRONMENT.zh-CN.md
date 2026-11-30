@@ -183,6 +183,10 @@ Windows ZIP 发布会重试临时文件共享锁；重试仍失败时，恢复�
 `1.0.0`。发布时应有意更新 `VERSION`；Git 标签和当前时间不会改变应用版本。`build.py`
 会校验该值并注入 Tauri 和前端；`package.json` 和源码中的字面值不是应用版本来源。
 
+修改 `VERSION` 时，请同步更新 Python 软件包和运行时版本（`pyproject.toml` 和
+`src/octopus/__init__.py`），以及桌面应用的 Rust crate 版本（`ui/web/src-tauri/Cargo.toml`），
+并刷新两个锁定文件。打包前，构建脚本会检查这三处声明是否与 `VERSION` 一致。
+
 更新检查器会将该 SemVer 值与 GitHub 最新正式版比较。SemVer 预发布标识区分大小写：
 `1.0.0-RC3` 的排序低于 `1.0.0-beta3`。发布此版本前，请确认现有 `beta3` 版本已标记为
 预发布版，或选择一个符合预期发布顺序的标识。

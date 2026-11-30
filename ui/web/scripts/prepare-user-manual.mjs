@@ -6,7 +6,17 @@ import { fileURLToPath } from "node:url";
 
 const repositoryRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const docsRoot = path.join(repositoryRoot, "docs");
-const frontendAssets = path.join(repositoryRoot, "build", "pdfjs-assets", "docs");
+const args = process.argv.slice(2);
+if (args.length && (args.length !== 2 || args[0] !== "--output" || !args[1])) {
+  throw new Error("Usage: prepare-user-manual.mjs [--output <docs directory>]");
+}
+const frontendAssets = args.length
+  ? path.resolve(args[1])
+  : path.join(repositoryRoot, "build", "pdfjs-assets", "docs");
+const developmentStaging = path.join("node_modules", ".cache", "octopus", "docs");
+if (args.length && !frontendAssets.endsWith(path.sep + developmentStaging)) {
+  throw new Error("Manual output must be a development frontend staging directory.");
+}
 
 rmSync(frontendAssets, { recursive: true, force: true });
 mkdirSync(frontendAssets, { recursive: true });

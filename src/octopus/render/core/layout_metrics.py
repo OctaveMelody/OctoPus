@@ -103,7 +103,7 @@ def page_metrics(model: ScoreModel) -> PageMetrics:
         margin_left=margin_left,
         margin_right=margin_right,
         body_margin_top=body_margin_top,
-        title_font=str(page_config.get("biaoti_font", "Microsoft YaHei")),
+        title_font=str(page_config.get("biaoti_font", DEFAULT_SCORE_TEXT_FONT)),
         note_font={"regular": "a", "italic": "c", "bold": "b"}.get(
             str(page_config.get("shuzi_font", "b")).casefold(),
             str(page_config.get("shuzi_font", "b")),
@@ -121,7 +121,7 @@ def page_metrics(model: ScoreModel) -> PageMetrics:
         subtitle_font=str(
             page_config.get(
                 "fubiaoti_font",
-                page_config.get("biaoti_font", "Microsoft YaHei"),
+                page_config.get("biaoti_font", DEFAULT_SCORE_TEXT_FONT),
             )
         ),
         note_size=_config_int(

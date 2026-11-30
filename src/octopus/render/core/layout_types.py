@@ -35,7 +35,7 @@ class PageMetrics:
     margin_left: int = 60
     margin_right: int = 60
     body_margin_top: int = 40
-    title_font: str = "Microsoft YaHei"
+    title_font: str = DEFAULT_SCORE_TEXT_FONT
     note_font: str = "b"
     lyric_font: str = DEFAULT_SCORE_TEXT_FONT
     title_size: int = 36

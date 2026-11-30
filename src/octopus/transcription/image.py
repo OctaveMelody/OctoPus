@@ -10,8 +10,9 @@ from pathlib import Path
 from statistics import linear_regression, median
 from typing import NamedTuple, cast
 
-from PIL import Image, ImageOps
+from PIL import Image
 
+from . import raster
 from .accompaniment import bracketed_row_centers, compact_accompaniment_owner
 from .components import Box, Component, connected_components, normalize_recognition_contrast
 from .decorations import attached_mordents, row_hairpins, symbol_decorations
@@ -39,11 +40,13 @@ from .marks import (
     recover_faint_duration_tier,
     row_parentheses,
     row_sustains,
-    vertical_bend,
 )
 from .observations import BzOverlay, MusicRow, Note, PageObservation
 from .ornaments import EndingSegment, row_endings, row_graces, voice_components
 from .pitch_marks import MarkRejection, PitchMarkCandidate
+from .raster import read_page as _read_page
+from .raster import score_components as _score_components
+from .raster import vertical_bend
 from .slurs import curve_core_parts, ending_box_curve, row_slurs
 from .text import image_digit, music_characters, page_digit_ocr_cache
 from .tuplets import row_tuplets
@@ -54,7 +57,6 @@ from .voices import (
     recognize_voice_groups,
 )
 
-MAX_PAGE_PIXELS = 40_000_000
 MIN_WORKING_GLYPH_HEIGHT = 24
 # Leave room below the classifier gate for resize and component-boundary variation.
 MAX_WORKING_GLYPH_HEIGHT = MAX_DIGIT_HEIGHT - 2
@@ -149,7 +151,7 @@ def _qr_regions(gray: Image.Image) -> tuple[Box, ...]:
     detector = cv2.QRCodeDetector()
     payload, corners, _ = detector.detectAndDecode(np.asarray(gray))
     scale = 1
-    if not payload and gray.width * gray.height * 4 <= MAX_PAGE_PIXELS:
+    if not payload and gray.width * gray.height * 4 <= raster.MAX_PAGE_PIXELS:
         # Low-resolution QR modules need crisp enlargement, just like small score digits.
         enlarged = gray.resize((gray.width * 2, gray.height * 2), Image.Resampling.NEAREST)
         payload, corners, _ = detector.detectAndDecode(np.asarray(enlarged))
@@ -163,19 +165,6 @@ def _qr_regions(gray: Image.Image) -> tuple[Box, ...]:
         min(gray.width, ceil(float(points[:, 0].max())) + 1),
         min(gray.height, ceil(float(points[:, 1].max())) + 1),
     ),)
-
-
-def _score_components(
-    gray: Image.Image, excluded: tuple[Box, ...],
-) -> list[Component]:
-    return [
-        component for component in connected_components(gray)
-        if not any(
-            left <= (component.box[0] + component.box[2]) / 2 <= right
-            and top <= component.center_y <= bottom
-            for left, top, right, bottom in excluded
-        )
-    ]
 
 
 def _has_supported_digit_row(gray: Image.Image, components: list[Component]) -> bool:
@@ -238,7 +227,7 @@ def _working_scale(components: list[Component], width: int, height: int,
         glyph_height, count = shapes.most_common(1)[0]
         if count >= 12 and glyph_height < MIN_NOTE_DIGIT_HEIGHT:
             scale = min(4, ceil(MIN_WORKING_GLYPH_HEIGHT / glyph_height))
-            while width * height * scale * scale > MAX_PAGE_PIXELS:
+            while width * height * scale * scale > raster.MAX_PAGE_PIXELS:
                 scale -= 1
             if scale > 1:
                 return float(scale)
@@ -316,16 +305,6 @@ def _source_coordinates(page: PageObservation,
             transform.to_source_box(box) for box in page.excluded_regions
         ),
     )
-
-
-def _read_page(path: Path) -> Image.Image:
-    with Image.open(path) as source:
-        if source.width * source.height > MAX_PAGE_PIXELS:
-            raise ValueError("image exceeds the 40-million-pixel page limit")
-        oriented = ImageOps.exif_transpose(source).convert("RGBA")
-    white = Image.new("RGBA", oriented.size, "white")
-    white.alpha_composite(oriented)
-    return white.convert("L")
 
 
 def _short_measure_bars(

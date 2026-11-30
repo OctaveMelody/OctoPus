@@ -210,12 +210,32 @@ def _needs_hidden_rest_for_sustain_alignment(
                 return False
         return True
     return measure_index > 0 and any(
-        _has_terminal_held_prefix_and_slashed_sibling_tail(
+        _held_notes_align_against_syncopated_opening(current_events, events)
+        or _has_terminal_held_prefix_and_slashed_sibling_tail(
             current_events,
             events,
             previous_durations,
         )
         for events in maximum_siblings
+    )
+
+
+def _held_notes_align_against_syncopated_opening(
+    current_events: tuple[MusicEvent, ...], sibling_events: tuple[MusicEvent, ...],
+) -> bool:
+    """Reserve the sibling's extra slot when both rows end on a two-beat hold."""
+    def rhythm(events: tuple[MusicEvent, ...]) -> tuple[tuple[MusicTokenKind, Fraction], ...]:
+        return tuple(
+            (event.kind, duration)
+            for event in events
+            if (duration := event_duration_fraction(event)) > 0
+        )
+
+    note, hold = MusicTokenKind.NOTE, MusicTokenKind.EXTENSION
+    half = Fraction(1, 2)
+    # The sibling splits the initial two beats around an offbeat quarter note.
+    return rhythm(current_events) == ((note, 1), (hold, 1), (note, 1), (hold, 1)) and (
+        rhythm(sibling_events) == ((note, half), (note, 1), (note, half), (note, 1), (hold, 1))
     )
 
 

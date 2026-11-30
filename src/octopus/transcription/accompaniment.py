@@ -7,7 +7,8 @@ from statistics import median
 from PIL import Image
 
 from .components import Box, Component
-from .marks import row_parentheses, vertical_bend
+from .marks import row_parentheses
+from .raster import vertical_bend
 from .voices import VoiceGroup
 
 

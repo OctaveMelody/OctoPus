@@ -11,6 +11,7 @@ from PIL import Image
 
 from .components import Box, Component, connected_components
 from .glyphs import classify_accidental
+from .raster import read_page, score_components
 from .text import TextSpan, image_digit
 
 _KEY = re.compile(r"1\s*[=＝]\s*([b♭#♯$]?)([A-Ga-g])\s*([#♯$♭]?)")
@@ -75,10 +76,8 @@ def printed_key_span(
     path: Path, first_music_top: int, excluded_regions: tuple[Box, ...] = (),
 ) -> TextSpan | None:
     """Read an isolated 1=letter key anchored by its two equal-sign strokes."""
-    from .image import _read_page, _score_components
-
-    gray = _read_page(path)
-    components = [component for component in _score_components(gray, excluded_regions)
+    gray = read_page(path)
+    components = [component for component in score_components(gray, excluded_regions)
                   if component.box[3] < first_music_top - 8]
     return printed_key_component_span(gray, components)
 
@@ -225,12 +224,10 @@ def stacked_meter_span(
     path: Path, spans: tuple[TextSpan, ...], first_music_top: int
 ) -> TextSpan | None:
     """Recover a printed fraction beside the key when whole-page OCR merged its digits."""
-    from .image import _read_page
-
     key = next((span for span in spans if _KEY.search(span.text)), None)
     if key is None:
         return None
-    gray = _read_page(path)
+    gray = read_page(path)
     components = [
         component for component in connected_components(gray)
         if key.box[2] - key.height * 0.7 <= component.box[0] <= key.box[2] + key.height * 1.7

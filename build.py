@@ -8,6 +8,7 @@ import json
 import os
 import platform
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -59,6 +60,20 @@ def build_metadata(root: Path = ROOT) -> tuple[str, str, str]:
     sha = git("rev-parse", "--short", "HEAD")
     build_number = git("rev-list", "--count", commit)
     return version, build_number, sha
+
+
+def check_release_versions(version: str, root: Path) -> None:
+    """Keep source package versions aligned with the desktop product version."""
+    python = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    cargo = tomllib.loads((root / "ui/web/src-tauri/Cargo.toml").read_text(encoding="utf-8"))
+    runtime = runpy.run_path(str(root / "src/octopus/__init__.py"))
+    for source, configured in (
+        ("pyproject.toml", python["project"]["version"]),
+        ("ui/web/src-tauri/Cargo.toml", cargo["package"]["version"]),
+        ("src/octopus/__init__.py", runtime["__version__"]),
+    ):
+        if configured != version:
+            raise ValueError(f"{source} declares {configured}; VERSION declares {version}")
 
 
 def _tauri_build_command(bundles: str | None) -> list[str]:
@@ -591,6 +606,7 @@ def main() -> None:
     except RuntimeError as error:
         parser.error(str(error))
     version, build_number, build_commit = build_metadata()
+    check_release_versions(version, ROOT)
 
     appimage_package = platform.system() == "Linux" and requested_bundles == {"appimage"}
     source_digest = _appimage_source_digest() if appimage_package else ""

@@ -478,13 +478,18 @@ def apply_svg_fonts(svg: str, sources: dict[str, str] | None = None) -> str:
     return _TEXT_ELEMENT.sub(fallback_text, mapped)
 
 
-@lru_cache(maxsize=1)
 def bundled_fonts() -> tuple[tuple[str, str, str, Path], ...]:
     if not _bundled_fonts_enabled():
         return ()
+    executable = sys.executable if getattr(sys, "frozen", False) else None
+    return _verified_bundled_fonts(executable)
+
+
+@lru_cache(maxsize=2)
+def _verified_bundled_fonts(executable: str | None) -> tuple[tuple[str, str, str, Path], ...]:
     root = (
-        Path(sys.executable).resolve().parent.parent / "fonts"
-        if getattr(sys, "frozen", False)
+        Path(executable).resolve().parent.parent / "fonts"
+        if executable is not None
         else Path(str(files(font_assets)))
     )
     manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
@@ -497,8 +502,12 @@ def bundled_fonts() -> tuple[tuple[str, str, str, Path], ...]:
     return tuple(result)
 
 
-@lru_cache(maxsize=1)
 def font_coverage(include_system: bool = False) -> dict[str, frozenset[int]]:
+    return _font_coverage(include_system, release_profile())
+
+
+@lru_cache(maxsize=4)
+def _font_coverage(include_system: bool, release: bool) -> dict[str, frozenset[int]]:
     faces = bundled_fonts()
     coverage: dict[str, frozenset[int]] = {}
     if faces:
@@ -510,7 +519,7 @@ def font_coverage(include_system: bool = False) -> dict[str, frozenset[int]]:
                 for family, ranges in manifest["coverage"].items()
             }
         )
-    if release_profile() or include_system:
+    if release or include_system:
         for family, path in selected_system_fonts():
             if path.is_file():
                 face = font_face(path, family)
@@ -521,7 +530,7 @@ def font_coverage(include_system: bool = False) -> dict[str, frozenset[int]]:
 
 @lru_cache(maxsize=32)
 def _regular_pillow_font(
-    family: str, size: int,
+    family: str, size: int, _release_profile: bool,
 ) -> tuple[ImageFont.FreeTypeFont, frozenset[int]] | None:
     from PIL import ImageFont  # Measure text only; core SVG rendering stays Pillow-free.
 
@@ -546,12 +555,13 @@ def regular_text_width(
     """Measure the ink and advance of short score text using the active families."""
     resolved_family = release_family(family, sources)
     map_role = family.casefold() in {*_FONT_ROLES, "heiti"}
-    primary = resolved_family if release_profile() or sources is not None or map_role else family
+    release = release_profile()
+    primary = resolved_family if release or sources is not None or map_role else family
     for candidate in (
         primary, "Noto Sans SC", "Noto Serif SC", resolved_family,
         *(name for name, _ in selected_system_fonts()),
     ):
-        resolved = _regular_pillow_font(candidate, size)
+        resolved = _regular_pillow_font(candidate, size, release)
         if resolved is not None:
             font, coverage = resolved
             if all(char.isspace() or ord(char) in coverage for char in text):

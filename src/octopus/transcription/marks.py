@@ -10,28 +10,14 @@ from PIL import Image
 
 from . import slurs
 from .components import Box, Component, connected_components
+from .glyphs import classify_accidental
 from .pitch_marks import MarkRejection, PitchMarkCandidate
+from .raster import vertical_bend
 
 curve_core_parts = slurs.curve_core_parts
 row_slurs = slurs.row_slurs
 _left_curve_rise = slurs._left_curve_rise
 _faint_curve_bridges = slurs._faint_curve_bridges
-
-
-def vertical_bend(component: Component, gray: Image.Image) -> float | None:
-    """Measure a vertical stroke's middle against its two ends, preserving scan tilt."""
-    pixels = gray.load()
-    assert pixels is not None
-    left, top, right, _ = component.box
-    centers = []
-    for start, end in ((0.0, 0.2), (0.4, 0.6), (0.8, 1.0)):
-        xs = [x for y in range(top + round(component.height * start),
-                              top + round(component.height * end))
-              for x in range(left, right) if cast(int, pixels[x, y]) < 160]
-        if not xs:
-            return None
-        centers.append(sum(xs) / len(xs))
-    return centers[1] - (centers[0] + centers[2]) / 2
 
 
 # The band past the acceptance window in which a rejected octave dot is still plausible as a mark,
@@ -72,8 +58,6 @@ def _accidental_before_note(
     notes: tuple[Box, ...], component: Component, height: float, gray: Image.Image,
 ) -> bool:
     """Keep a note's prefix accidental from becoming a closing accompaniment bracket."""
-    from .glyphs import classify_accidental
-
     accidental = classify_accidental(gray, component)
     if accidental is None:
         return False

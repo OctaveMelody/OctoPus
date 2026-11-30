@@ -256,6 +256,11 @@ intentionally for a release. Git tags and the clock do not change the app versio
 validates this value and injects it into Tauri and the frontend, so `package.json` and source
 literals are not the app version source.
 
+When changing `VERSION`, also update the Python package and runtime versions
+(`pyproject.toml` and `src/octopus/__init__.py`) and the desktop crate version
+(`ui/web/src-tauri/Cargo.toml`). Refresh both lockfiles. The build checks the three
+declared versions against `VERSION` before packaging.
+
 The update checker compares this SemVer value with GitHub's latest stable release. SemVer
 prerelease identifiers are case-sensitive: `1.0.0-RC3` sorts before `1.0.0-beta3`. Before
 publishing this version, verify that the existing `beta3` release is marked as a prerelease, or
