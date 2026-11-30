@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import os
 import platform
 import re
-import runpy
 import shutil
 import subprocess
 import sys
@@ -66,11 +66,25 @@ def check_release_versions(version: str, root: Path) -> None:
     """Keep source package versions aligned with the desktop product version."""
     python = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     cargo = tomllib.loads((root / "ui/web/src-tauri/Cargo.toml").read_text(encoding="utf-8"))
-    runtime = runpy.run_path(str(root / "src/octopus/__init__.py"))
+    runtime_path = root / "src/octopus/__init__.py"
+    assignments = []
+    for statement in ast.parse(runtime_path.read_text(encoding="utf-8")).body:
+        if isinstance(statement, ast.Assign):
+            targets, value = statement.targets, statement.value
+        elif isinstance(statement, ast.AnnAssign):
+            targets, value = [statement.target], statement.value
+        else:
+            continue
+        if any(isinstance(target, ast.Name) and target.id == "__version__" for target in targets):
+            assignments.append(value)
+    if len(assignments) != 1 or not (
+        isinstance(value := assignments[0], ast.Constant) and isinstance(value.value, str)
+    ):
+        raise ValueError("src/octopus/__init__.py must declare one literal __version__ string")
     for source, configured in (
         ("pyproject.toml", python["project"]["version"]),
         ("ui/web/src-tauri/Cargo.toml", cargo["package"]["version"]),
-        ("src/octopus/__init__.py", runtime["__version__"]),
+        ("src/octopus/__init__.py", value.value),
     ):
         if configured != version:
             raise ValueError(f"{source} declares {configured}; VERSION declares {version}")
