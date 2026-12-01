@@ -37,14 +37,16 @@ def layout_page(model: ScoreModel, page_index: int) -> LayoutPage:
 
     page_model = model.pages[page_index]
     default_meter = opening_meter(model)
-    meter_by_system = {
-        index: (
-            meter_before_line(model, system.music_line_numbers[0])
-            if system.music_line_numbers
-            else default_meter
-        )
-        for index, system in enumerate(page_model.systems, start=1)
-    }
+    meter_by_system = {}
+    for index, system in enumerate(page_model.systems, start=1):
+        if system.music_line_numbers:
+            line = system.music_line_numbers[0]
+        elif system.source_span is not None:
+            line = system.source_span.start.line
+        else:
+            meter_by_system[index] = default_meter
+            continue
+        meter_by_system[index] = meter_before_line(model, line)
     page_meter = next(
         (
             meter_by_system[index][1]

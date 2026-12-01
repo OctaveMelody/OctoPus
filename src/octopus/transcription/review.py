@@ -384,17 +384,15 @@ def musical_consistency_findings(
     blocks/tuplets/hidden rests are skipped. Grace groups contribute no main-stream time.
     """
     document = parse_code(code)
-    initial_meter = next((
-        _meter(line.value) for line in document.lines
-        if isinstance(line, HeaderLine) and line.prefix == "P"
-    ), None)
     by_line = {binding.source_line: binding for binding in bindings}
     by_location = {(binding.page, binding.row): binding for binding in bindings}
     completed_by_voice: dict[int, int] = {}
     measures_by_row: dict[tuple[int, int], tuple[_Measure, ...]] = {}
     lines_by_row: dict[tuple[int, int], MusicLine] = {}
-    active_meter = initial_meter
+    active_meter: tuple[int, int] | None = None
     for line in document.lines:
+        if isinstance(line, HeaderLine) and line.prefix == "P":
+            active_meter = _meter(line.value)
         if not isinstance(line, MusicLine):
             continue
         binding = by_line.get(line.span.start.line)

@@ -232,7 +232,7 @@ def _held_notes_align_against_syncopated_opening(
     sibling_events: tuple[MusicEvent, ...],
     time_sig: str,
 ) -> bool:
-    """Reserve a sibling's extra slot before the barline when the closing hold aligns."""
+    """Reserve an extra slot for a first-beat crossing with aligned closing holds."""
     def rhythm(events: tuple[MusicEvent, ...]) -> tuple[tuple[MusicTokenKind, Fraction], ...]:
         return tuple(
             (event.kind, duration)
@@ -279,7 +279,7 @@ def _held_notes_align_against_syncopated_opening(
     sibling_ends = tuple(accumulate(duration for _kind, duration in sibling_opening))
     current_held_end = sum((duration for _kind, duration in current[current_close:]), opening)
     sibling_held_end = sum((duration for _kind, duration in sibling[sibling_close:]), opening)
-    # The crossing belongs to an interior attack, with a note on either side.
+    # Only an interior note crossing the first beat boundary qualifies.
     return (
         sibling_ends[-1] == opening
         and current[current_close][1] == sibling[sibling_close][1]
