@@ -740,7 +740,7 @@ if mode.startswith("child-"):
         [sys.executable, "-u", "-c", "import time; print('ready'); time.sleep(60)"],
         stdout=subprocess.PIPE,
     )
-    if descendant.stdout.readline() != b"ready\n":
+    if descendant.stdout.readline().rstrip(b"\r\n") != b"ready":
         raise RuntimeError("descendant did not start")
     descendant.stdout.close()
 mode = mode.removeprefix("child-")
