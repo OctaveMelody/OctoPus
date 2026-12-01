@@ -70,6 +70,7 @@ C: 凄雨冷风中 @多少繁华如梦  曾经万紫千红   @随风吹落</code
 Q: |/[+/&quot;1,2&quot; 1 2 3 4 | 5 6 7 1&#x27; |]</code></pre>
 <p>For a meter change, put <code>"p:3/4"</code> after the barline. This prints the local time signature and updates automatic grouping for the following notes in that voice. Changing to 6/8, 9/8 or 12/8 selects dotted-quarter groups; changing to 3/4 or 4/4 restores quarter-note groups. Use ~ or ^ for any intentional override.</p>
 <pre><code>Q: 1 2 3 4 |&quot;p:3/4&quot; 5 6 7 |</code></pre>
+<p>A separate <code>P:</code> line after a music row starts a new system and sets the meter for the following music. The opening signature stays in the score header. To print a change at a barline, use the inline form above.</p>
 <h3>Place each ending on barlines</h3>
 <p>An ending opens with [ attached to a barline and closes with ] attached to a later barline. The quoted label belongs to the barline, not to a note. For a beginning at the left of a music row, use |/[&quot;1&quot;. Use [+, [++ and further + to raise the line above nearby slurs. An open-edge form can use / on the bracket syntax; library scores also use a closing |]/ to omit the right corner. Copy a complete opening/closing pair and inspect it rather than moving brackets alone.</p>
 <h3>Cross-row endings and local meter</h3>

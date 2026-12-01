@@ -73,37 +73,30 @@ directory. The app requires WebView2.
 
 ## Build from source
 
-Build on the target operating system. The steps below start from a machine that has only Python,
-and end with the environment ready to build. Setup needs uv 0.12.21 or newer (the 0.13.x line is
-accepted), Node.js and npm at the versions in
-`.node-version` and `.npm-version`, Rust at the version in `rust-toolchain.toml`, and Tauri CLI.
-`scripts/install_node.py` installs Node.js and npm from the official archive, so no Node version
-manager is required; setup runs it when `npm` is missing. Setup and the build launcher check these
-versions and name any tool that is missing. Version reasons and extra options are in the
-[environment instructions](ENVIRONMENT.md).
+Build on the target operating system. Start with Git and Python 3.12 or newer available on PATH.
+Setup needs uv 0.12.21 or newer, Node.js and npm at the versions in `.node-version` and
+`.npm-version`, Rust at the version in `rust-toolchain.toml`, and Tauri CLI. The
+`scripts/install_node.py` helper installs Node.js and npm from the official archive. Setup runs
+it if either tool is missing. See the [environment instructions](ENVIRONMENT.md) for version
+requirements and build options.
 
 ### Setup on Linux and macOS
 
-On Linux, install the [host packages](ENVIRONMENT.md#linux-host-packages); on macOS, install the
-Xcode command line tools. Then run these steps in order.
+On Linux, install the [host packages](ENVIRONMENT.md#linux-host-packages). On macOS, install the
+Xcode command line tools. Then run these steps in Bash.
 
 ```sh
 # Clone with full history; a shallow clone cannot produce the build number.
 git clone https://github.com/OctaveMelody/OctoPus.git && cd OctoPus
 
-# Debian/Ubuntu host packages.
-sudo apt-get update && sudo apt-get install -y build-essential pkg-config \
-  libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev poppler-utils
-
 # Rust; rustup installs the pinned toolchain on first use.
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 source "$HOME/.cargo/env"
 
-# Node.js and npm at the pinned versions. Python 3 is the only prerequisite; no nvm,
-# curl or tar is used.
+# Install the pinned Node.js and npm.
 python3 scripts/install_node.py
 
-# Tauri CLI, then uv into the ignored .tools/ directory and on PATH for this shell.
+# Install Tauri CLI and uv, then load the local tools in this shell.
 cargo install tauri-cli --version 2.11.5 --locked
 bash scripts/install-uv.sh && source scripts/env.sh
 
@@ -113,30 +106,29 @@ python3 scripts/setup.py
 
 ### Setup on Windows
 
-Install the [Windows build prerequisites](ENVIRONMENT.md#windows-host-tools): the Microsoft C++
-Build Tools and the WebView2 runtime. Then run the following in PowerShell.
+Install the Microsoft C++ Build Tools and the WebView2 runtime, then install rustup and uv
+from PowerShell. See the [Windows build prerequisites](ENVIRONMENT.md#windows-host-tools).
 
 ```powershell
-# Clone with full history; a shallow clone cannot produce the build number.
-git clone https://github.com/OctaveMelody/OctoPus; cd OctoPus
-
-# Rust; rustup installs the pinned toolchain on first use.
 winget install Rustlang.Rustup
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
 
-# If winget is unavailable, run the official rustup installer instead; accept the
-# defaults. This does not replace the separate C++ Build Tools prerequisite.
+If winget is unavailable, use the standalone rustup installer in place of the winget command.
+
+```powershell
 Invoke-WebRequest -Uri https://win.rustup.rs/x86_64 -OutFile rustup-init.exe
 .\rustup-init.exe
+```
 
-# Node.js and npm at the pinned versions. Python is the only prerequisite.
+Open a new PowerShell so the rustup and uv PATH changes apply. A full Git clone is required
+to compute the build number.
+
+```powershell
+git clone https://github.com/OctaveMelody/OctoPus
+Set-Location OctoPus
 py scripts\install_node.py
-
-# Tauri CLI, then uv. The Bash scripts are not used on Windows.
 cargo install tauri-cli --version 2.11.5 --locked
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-
-# Open a new PowerShell so the rustup and uv PATH changes apply, then create .venv,
-# prepare the OCR models and install the locked frontend dependencies.
 py scripts\setup.py
 ```
 

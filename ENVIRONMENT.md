@@ -29,7 +29,7 @@ Production setup uses `python3 scripts/setup.py` on Linux and macOS or `py scrip
 Windows. Setup downloads and verifies the pinned OCR models in the ignored
 `build/ocr-model-cache` directory; a valid existing cache is reused offline. Setup needs access to
 the official model host when one or more files are missing. Set `OCTOPUS_OCR_MODEL_DIR` to prepare
-the cache elsewhere. Then run `python3 scripts/build_portable.py` on Linux or
+the cache elsewhere. Then run `python3 scripts/build_portable.py` on Linux/macOS or
 `py scripts/build_portable.py` on Windows. The launcher locates the repository and its production
 virtual environment, so it also works when called by full path from another working directory.
 This keeps source-side package checks aligned with the dependencies collected into the frozen
@@ -241,10 +241,10 @@ that AppDir and the original directory is absolute and still exists. Portable an
 resolve relative paths from their process working directory.
 
 Published files use `OctoPus_{version}_{arch}_{os}_{purpose}.{ext}` with `x64` or `arm64` and
-`win64` or `linux`. Linux AppImages omit the purpose suffix, for example
-`OctoPus_1.0.0-RC3_x64_linux.AppImage`. Windows builds create a portable ZIP such as
-`OctoPus_1.0.0-RC3_x64_win64_portable.zip`; `--bundles nsis` also creates a setup executable such
-as `OctoPus_1.0.0-RC3_x64_win64_setup.exe`. The installer-only workflow adds
+`win64`, `linux`, or `macos`. AppImages and DMGs omit the purpose suffix. Examples are
+`OctoPus_1.0.0_x64_linux.AppImage` and `OctoPus_1.0.0_arm64_macos.dmg`. Windows builds create a portable ZIP such as
+`OctoPus_1.0.0_x64_win64_portable.zip`; `--bundles nsis` also creates a setup executable such
+as `OctoPus_1.0.0_x64_win64_setup.exe`. The installer-only workflow adds
 `--no-portable-zip`, so it uploads only the setup executable. The checked
 `dist/<target-triple>/portable/` tree is a local launch and smoke-test artifact, not a Linux
 release package. Windows ZIP publication retries transient sharing locks. If it still fails, the previous portable
@@ -261,10 +261,8 @@ When changing `VERSION`, also update the Python package and runtime versions
 (`ui/web/src-tauri/Cargo.toml`). Refresh both lockfiles. The build checks the three
 declared versions against `VERSION` before packaging.
 
-The update checker compares this SemVer value with GitHub's latest stable release. SemVer
-prerelease identifiers are case-sensitive: `1.0.0-RC3` sorts before `1.0.0-beta3`. Before
-publishing this version, verify that the existing `beta3` release is marked as a prerelease, or
-choose an identifier whose SemVer ordering matches the intended release sequence.
+The update checker compares this SemVer value with GitHub's latest stable release. Pre-release
+identifiers are case-sensitive. Check their SemVer ordering when choosing a pre-release version.
 
 The numeric build number is the count of commits reachable from the `HEAD` of the OctoPus
 product repository (`git rev-list --count HEAD`). The short SHA shown alongside it identifies
@@ -290,7 +288,7 @@ intentionally with `uv lock`/npm/Cargo and validate the resulting change.
 
 To run the same format, dependency, model-preparation, package, Clippy, Rust test and smoke checks
 used by GitHub Actions locally, run `python scripts/ci/build_package.py --package <package>` on the
-matching native host. This command stays local and does not access GitHub. Package names,
+matching native host. The checks run locally without dispatching a GitHub Actions run. Package names,
 prerequisites, local commands and the Windows installer smoke limit are
 in [the native CI guide](scripts/ci/README.md). The reusable package workflow calls this same
 runner. Local runs apply `cargo fmt --all` before building; GitHub Actions checks formatting without

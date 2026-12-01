@@ -23,7 +23,7 @@
 
 - **Windows：** 下载安装程序 `OctoPus_<版本>_x64_win64_setup.exe`，或便携 ZIP
   `OctoPus_<版本>_x64_win64_portable.zip`。Windows 需要 WebView2；多数系统已安装。PDF 转录
-  还需要在 PATH 中安装 Poppler 工具，详见[环境说明](ENVIRONMENT.zh-CN.md)。
+  还需要将 Poppler 工具加入 PATH，详见[环境说明](ENVIRONMENT.zh-CN.md#pdf-转录工具)。
 - **macOS 26 或更高版本（Apple Silicon）：** 下载并打开 `OctoPus_<版本>_arm64_macos.dmg`，将
   **章鱼简谱**拖入「应用程序」文件夹。该应用尚未使用 Apple Developer ID 签名或公证，因此首次启动时，Gatekeeper
   可能会阻止打开并显示应用已损坏的警告。将应用复制到「应用程序」后，打开「终端」并运行：
@@ -64,34 +64,29 @@
 
 ## 源码构建
 
-请在目标操作系统上构建。下面的步骤从只有 Python 的机器开始，一步步把环境准备到可以构建。配置需要
-uv 0.12.21 或更新版本（包含 0.13.x）、
-Node.js 和 npm（版本见 `.node-version` 和 `.npm-version`）、`rust-toolchain.toml` 指定版本的 Rust，
-以及 Tauri CLI。`scripts/install_node.py` 会从官方安装包装上固定版本的 Node.js 和 npm，不需要 Node
-版本管理器；当前终端找不到 `npm` 时，配置脚本会自动运行它。配置脚本和构建启动器都会校对这些版本，
-并指出缺少的工具。版本原因和其他选项见[环境说明](ENVIRONMENT.zh-CN.md)。
+请在目标操作系统上构建，并先将 Git 和 Python 3.12 或更新版本加入 PATH。配置还需要
+uv 0.12.21 或更新版本、Node.js 和 npm（版本见 `.node-version` 和 `.npm-version`）、
+`rust-toolchain.toml` 指定版本的 Rust，以及 Tauri CLI。`scripts/install_node.py` 会从官方安装包
+安装 Node.js 和 npm。找不到其中任一工具时，配置脚本会自动运行它。版本要求和构建选项见
+[环境说明](ENVIRONMENT.zh-CN.md)。
 
 ### 在 Linux 和 macOS 上配置
 
 Linux 请先安装[系统依赖包](ENVIRONMENT.zh-CN.md#linux-系统依赖包)；macOS 请先安装 Xcode 命令行工具。
-然后按顺序执行下面的命令。
+然后在 Bash 中按顺序执行下面的命令。
 
 ```sh
 # 请完整克隆历史；浅克隆无法生成构建号。
 git clone https://github.com/OctaveMelody/OctoPus.git && cd OctoPus
 
-# Debian/Ubuntu 系统依赖包。
-sudo apt-get update && sudo apt-get install -y build-essential pkg-config \
-  libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev poppler-utils
-
 # Rust；首次使用时 rustup 会安装固定版本的工具链。
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 source "$HOME/.cargo/env"
 
-# 按固定版本安装 Node.js 和 npm。只需要 Python 3，不用 nvm、curl 或 tar。
+# 安装固定版本的 Node.js 和 npm。
 python3 scripts/install_node.py
 
-# 先装 Tauri CLI，再把 uv 装进由 Git 忽略的 .tools/ 目录，并加入当前终端的 PATH。
+# 安装 Tauri CLI 和 uv，再将本地工具加入当前终端的 PATH。
 cargo install tauri-cli --version 2.11.5 --locked
 bash scripts/install-uv.sh && source scripts/env.sh
 
@@ -101,25 +96,28 @@ python3 scripts/setup.py
 
 ### 在 Windows 上配置
 
-安装 [Windows 构建工具](ENVIRONMENT.zh-CN.md#windows-构建工具)，包括 Microsoft C++ 生成工具和
-WebView2 运行时。然后在 PowerShell 中按顺序运行下面的命令。
+安装 Microsoft C++ 生成工具和 WebView2 运行时，然后在 PowerShell 中安装 rustup 和 uv。
+详见 [Windows 构建工具](ENVIRONMENT.zh-CN.md#windows-构建工具)。
 
 ```powershell
-# 请完整克隆历史；浅克隆无法生成构建号。
-git clone https://github.com/OctaveMelody/OctoPus; cd OctoPus
-
-# Rust；首次使用时 rustup 会安装固定版本的工具链。
 winget install Rustlang.Rustup
-
-# 按固定版本安装 Node.js 和 npm。只需要 Python。
-py scripts\install_node.py
-
-# 先装 Tauri CLI，再装 uv。Windows 不使用 Bash 脚本。
-cargo install tauri-cli --version 2.11.5 --locked
 powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
 
-# 重新打开 PowerShell，让 rustup 和 uv 的 PATH 生效，然后创建 .venv、准备 OCR 模型，
-# 并按锁定文件安装前端依赖。
+如果没有 winget，可用独立的 rustup 安装程序代替上面的 winget 命令。
+
+```powershell
+Invoke-WebRequest -Uri https://win.rustup.rs/x86_64 -OutFile rustup-init.exe
+.\rustup-init.exe
+```
+
+重新打开 PowerShell，让 rustup 和 uv 的 PATH 变更生效。计算构建号需要完整的 Git 历史。
+
+```powershell
+git clone https://github.com/OctaveMelody/OctoPus
+Set-Location OctoPus
+py scripts\install_node.py
+cargo install tauri-cli --version 2.11.5 --locked
 py scripts\setup.py
 ```
 

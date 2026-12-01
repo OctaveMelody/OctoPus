@@ -25,7 +25,9 @@ uv export --locked --extra transcription --no-emit-project --output-file /tmp/oc
 参见 [uv 项目结构](https://docs.astral.sh/uv/guides/projects/)。
 
 Linux 和 macOS 使用 `python3 scripts/setup.py`，Windows 使用 `py scripts\setup.py` 准备生产环境。准备
-完成后，Linux 和 macOS 运行 `python3 scripts/build_portable.py`，Windows 运行
+期间会下载并校验固定版本的 OCR 模型，默认缓存在 Git 忽略的 `build/ocr-model-cache` 中。
+已有的有效模型可离线复用。缺少模型时，配置脚本需要访问官方模型来源。可设置
+`OCTOPUS_OCR_MODEL_DIR` 来指定其他缓存目录。准备完成后，Linux 和 macOS 运行 `python3 scripts/build_portable.py`，Windows 运行
 `py scripts/build_portable.py`。启动器会自行定位仓库和生产虚拟环境，也可在其他工作目录通过
 完整脚本路径调用。这样源码侧检查与冻结引擎收集的依赖保持一致。
 
@@ -33,9 +35,12 @@ Linux 和 macOS 使用 `python3 scripts/setup.py`，Windows 使用 `py scripts\s
 
 - 需要 Python 3.12 或更新版本。原生引擎构建和 CI 使用 `.python-version` 指定的版本。
 - Python 运行与导出依赖：`pyproject.toml` 和 `uv.lock`。
-- OCR：`transcription` 可选依赖组提供唯一的本地离线 RapidOCR + ONNX 引擎，使用
-  `rapidocr==3.10.0` 和 `onnxruntime==1.30.0`。工作进程和界面直接使用该引擎，不提供
-  后端切换设置。
+- OCR：`transcription` 可选依赖组锁定 `rapidocr==3.10.0`、`onnxruntime==1.30.0` 和
+  `opencv-python-headless==5.0.0.93`。无界面版 OpenCV 仍提供 `cv2`，请勿同时安装常规版
+  或 contrib 版。唯一的默认方案使用 PP-OCRv6 Small 进行检测和识别，使用 PP-OCRv4 Mobile
+  判断文字方向。多语种模型同时支持中英文。CPU 推理使用 2 个算子内线程和 1 个算子间线程。
+  应用随包提供三个经过校验的模型，可离线运行。校验值、许可和准备步骤见
+  [模型说明](docs/OCR_MODELS.md)。
 
   在 Linux 上，如果集成章鱼简谱的应用先导入 `onnxruntime`，请在该次导入前设置
   `ORT_DISABLE_TELEMETRY=1`。章鱼简谱会在加载 `octopus.transcription` 时设置默认值。
@@ -77,16 +82,18 @@ sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-
   libayatana-appindicator3-dev librsvg2-dev poppler-utils
 ```
 
-各平台的 PDF 转录都需要在 PATH 中提供 Poppler 的 `pdfinfo`、`pdftotext` 和 `pdftoppm`。
-Windows 安装包不包含这些工具；请安装可信的 Poppler 发行版，将其 `bin` 目录加入 PATH，
-然后重新启动章鱼简谱。
-
 通过 Debian 包安装后，应用使用包管理器安装的 GTK/WebKit 运行库及 `poppler-utils`；
 内置 Python 引擎无需另行安装 Python。请保留相邻的 engine/examples/docs 资源。
 Linux 生产包包含经过验证的乐谱字体集。Windows/macOS 桌面版不包含 13 种程序乐谱字体，
 而是使用已安装的操作系统字体及兼容的已安装替代字体。离线手册另带少量 Noto Sans SC 子集。
 开发仓库中的权威参考语料对比需要安装 Microsoft YaHei、SimHei、SimSun 和 Arial。
 替换字体会改变渲染结果，不能据此证明与参考输出一致。
+
+## PDF 转录工具
+
+各平台的 PDF 转录都需要将 Poppler 的 `pdfinfo`、`pdftotext` 和 `pdftoppm` 加入 PATH。
+Windows 安装包不包含这些工具。请安装可信的 Poppler 发行版，将其 `bin` 目录加入 PATH，
+然后重新启动章鱼简谱。
 
 ## 环境准备与源码运行
 
@@ -138,21 +145,34 @@ uv run --locked octopus batch-export scores --out-dir images --format png --dpi 
 
 桌面工作进程的 JSON 请求上限为 52 MiB，可容纳 8 MiB JPS 源文件转义后的请求。响应上限为 64 MiB。
 
+桌面协议 2.0.0 的转录请求仅接受由应用管理的参考文件路径。请求和结果均无 OCR 模式字段。
+工作进程会拒绝旧协议和旧的模式字段。新建和追加转录时，每张 PDF 页面和每个裁剪区域都使用
+默认方案。JPS 不保存方案信息，转录草稿仍需对照原稿复核。
+
 构建前设置 `VITE_UPDATE_CHECK_ENABLED=false` 可隐藏“帮助 → 检查更新”。默认仍显示此项；
 该开关只改变菜单，不移除更新代码，也不改变版本号。
 
 ## 构建安装包
 
-未明确指定类型的构建请求仅构建生产版，包括便携版可执行程序。只有明确要求时才构建
-开发版可执行程序；开发版构建说明保留在支持仓库中。
+默认在本机执行构建和检查。只有明确要求时才使用 GitHub API、`gh`、托管运行器或查看工作流状态。
+如需在本机测试 CI，请使用下文的本地 CI 脚本。
 
-Linux 运行 `python3 scripts/build_portable.py`；Windows 运行 `py scripts/build_portable.py`。
-只有明确需要安装包时才在 Linux 使用 `--bundles appimage`，或在 Windows 使用 `--bundles nsis`。
-其他安装包格式不会由此构建器发布。该启动器使用仓库锁定的环境；构建器会在编译前检查 Python、Node/npm、
+开发期间通常只构建本机便携版。Linux 和 macOS 运行 `python3 scripts/build_portable.py`，
+Windows 运行 `py scripts/build_portable.py`。需要安装包时，Linux 加上 `--bundles appimage`，
+Windows 加上 `--bundles nsis`，macOS 加上 `--bundles dmg`。Windows 可加上
+`--no-portable-zip`，仅发布安装程序，同时保留对便携目录的冒烟检查。
+启动器使用仓库锁定的环境，构建器会在编译前检查 Python、Node/npm、
 Rust/Cargo、Tauri CLI 和系统依赖。它先构建前端与引擎，再调用 Tauri，并关闭本次调用中的
 嵌套预构建钩子。Windows 需要 Microsoft C++ Build Tools 和 WebView2；Rust/PyInstaller
 目标架构必须与运行 Python 的主机一致，不支持引擎交叉编译。macOS 桌面包仅支持 Apple Silicon，要求
-macOS 26.0 或更高版本，并由 GitHub Actions 的 `macos-26` 工作流构建。
+macOS 26.0 或更高版本。本机打包需使用配备 Apple 芯片的 Mac。GitHub Actions 在
+`macos-26` 运行器中构建并检查挂载后的 DMG。当前安装包未签名、未公证。
+
+GitHub Actions 支持手动构建三种平台的安装包，也可在发布版本时运行综合工作流。手动运行可用
+`source_ref` 指定分支、标签或提交，各任务使用同一个解析后的提交。发布事件使用该事件的标签，
+手动运行未指定 `source_ref` 时使用所选提交历史中最近的已发布标签。可选的 `release_tag`
+必须指向同一个提交，工作流才会上传产物。上传前，Windows 和 Linux 会用安装包内的工作进程
+检查协议握手、乐谱渲染和 OCR。
 
 仅构建便携版会保留暂存的安装包。重试 AppImage 打包时，Git 跟踪的文件和未被忽略的新增文件都须与部署时一致。
 源文件的符号链接须指向普通文件。构建器会校验链接目标、文件内容及可执行权限。
@@ -172,10 +192,10 @@ Linux 无界面命令仅在从启动器对应的 AppDir 运行时，才使用启
 `build/pyinstaller-cache`；构建环境改变后可删除该目录以强制重新分析。
 
 发布文件统一命名为 `OctoPus_{version}_{arch}_{os}_{purpose}.{ext}`，其中架构为 `x64` 或
-`arm64`，系统为 `win64` 或 `linux`。Linux AppImage 不带 purpose 后缀，例如
-`OctoPus_1.0.0-RC3_x64_linux.AppImage`。Windows 构建会生成便携 ZIP，例如
-`OctoPus_1.0.0-RC3_x64_win64_portable.zip`；使用 `--bundles nsis` 时还会生成安装程序，例如
-`OctoPus_1.0.0-RC3_x64_win64_setup.exe`。检查通过的
+`arm64`，系统为 `win64`、`linux` 或 `macos`。AppImage 和 DMG 省略用途后缀，例如
+`OctoPus_1.0.0_x64_linux.AppImage` 和 `OctoPus_1.0.0_arm64_macos.dmg`。Windows 构建会生成
+便携 ZIP，例如 `OctoPus_1.0.0_x64_win64_portable.zip`。使用 `--bundles nsis` 时还会生成
+`OctoPus_1.0.0_x64_win64_setup.exe`。检查通过的
 `dist/<target-triple>/portable/` 目录仅供本机启动和冒烟检查；Linux 发布包为 AppImage。
 Windows ZIP 发布会重试临时文件共享锁；重试仍失败时，恢复上一个便携目录并保留原有 ZIP。
 
@@ -187,9 +207,8 @@ Windows ZIP 发布会重试临时文件共享锁；重试仍失败时，恢复�
 `src/octopus/__init__.py`），以及桌面应用的 Rust crate 版本（`ui/web/src-tauri/Cargo.toml`），
 并刷新两个锁定文件。打包前，构建脚本会检查这三处声明是否与 `VERSION` 一致。
 
-更新检查器会将该 SemVer 值与 GitHub 最新正式版比较。SemVer 预发布标识区分大小写：
-`1.0.0-RC3` 的排序低于 `1.0.0-beta3`。发布此版本前，请确认现有 `beta3` 版本已标记为
-预发布版，或选择一个符合预期发布顺序的标识。
+更新检查器会将该 SemVer 值与 GitHub 最新正式版比较。预发布标识区分大小写。选择预发布
+版本号时，请按 SemVer 规则检查其排序。
 
 数字构建号为 OctoPus 产品仓库 `HEAD` 可达的提交数（`git rev-list --count HEAD`）。同时显示的
 短 SHA 用于标识确切的产品提交。`build.py` 始终相对于脚本所在目录读取 Git 元数据，因此从
@@ -197,13 +216,13 @@ OctoPus-dev 调用生产构建脚本时，不会使用 OctoPus-dev 的提交数�
 不会改变生产版本或构建标识。必须获取产品仓库完整 Git 历史；浅克隆会被拒绝，因为无法计算
 完整提交数。产品工作树中的未提交更改可能改变二进制文件，却不会改变基于提交的标识；发布构建前请先提交产品代码。打包请使用 `scripts/build_portable.py`；直接调用 Tauri 会绕过版本和构建号生成。
 
-Linux 使用 `--bundles appimage`，Windows 使用 `--bundles nsis` 来请求对应安装包。
 `build.py` 在 `build/` 下构建前端、引擎和原生应用，并按上述命名规则将安装包发布到
 `dist/<target-triple>/`。目录发布会对临时访问错误进行有限重试，必要时复制已验证的暂存文件，
 并在失败时恢复上一个输出。引擎通过字形检查、协议握手及渲染冒烟测试后才替换原有输出。
 
 如需在本机复现 GitHub Actions 的原生安装包检查，请在对应平台的仓库根目录运行
-`python scripts/ci/build_package.py --package <package>`。支持 `linux-appimage`、
+`python scripts/ci/build_package.py --package <package>`。检查在本机执行，无需触发
+GitHub Actions 工作流。支持 `linux-appimage`、
 Windows x64 上的 `windows-packages`（一次编译同时产出安装程序和便携 ZIP）和
 Apple Silicon 上的 `macos-dmg`。该脚本执行格式检查、
 锁定依赖同步、OCR 模型准备、安装包构建、Rust lint/测试及可用的安装包冒烟检查。Windows
