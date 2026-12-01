@@ -8,6 +8,7 @@ from octopus.normalization.topology import derive_voice_groups as _derive_voice_
 from octopus.normalization.types import MusicEvent, SemanticConstruct
 from octopus.parser.ast import (
     BlankLine,
+    HeaderLine,
     LyricLine,
     MusicLine,
     PageBreakLine,
@@ -33,7 +34,9 @@ def _build_page(index: int, lines: list) -> _PageBuilder:
     current: list = []
     for line in lines:
         page.add_span(line.span)
-        if isinstance(line, BlankLine):
+        if isinstance(line, BlankLine) or (
+            isinstance(line, HeaderLine) and line.prefix == "P"
+        ):
             if _contains_voice_content(current):
                 page.systems.append(
                     _build_system(len(page.systems) + 1, current, page_index=page.index)

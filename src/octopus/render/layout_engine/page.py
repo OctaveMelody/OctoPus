@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from octopus.normalization.types import ScoreModel
 from octopus.render.core.layout_metrics import page_metrics
 from octopus.render.core.layout_types import (
     LayoutEvent,
     LayoutPage,
 )
+from octopus.render.core.score_meter import meter_before_line, opening_meter
 from octopus.render.layout_engine.constructs import (
     retarget_unresolved_endpoint_starts as _retarget_unresolved_endpoint_starts,
 )
@@ -33,12 +36,33 @@ def layout_page(model: ScoreModel, page_index: int) -> LayoutPage:
         )
 
     page_model = model.pages[page_index]
+    default_meter = opening_meter(model)
+    meter_by_system = {
+        index: (
+            meter_before_line(model, system.music_line_numbers[0])
+            if system.music_line_numbers
+            else default_meter
+        )
+        for index, system in enumerate(page_model.systems, start=1)
+    }
+    page_meter = next(
+        (
+            meter_by_system[index][1]
+            for index, system in enumerate(page_model.systems, start=1)
+            if system.music_line_numbers
+        ),
+        metrics.time_sig,
+    )
+    metrics = replace(metrics, time_sig=page_meter)
+    header = compute_header(model)
+    header.time_sig = page_meter
     layout = LayoutPage(
         metrics=metrics,
         page_index=page_index + 1,
-        header=compute_header(model),
+        header=header,
         source_voice_by_line=dict(model.source_voice_by_line),
         unresolved_span_states=model.unresolved_span_states,
+        meter_by_system=meter_by_system,
     )
     page_uses_legacy_intrinsic_grid = any(
         any(
@@ -67,7 +91,7 @@ def layout_page(model: ScoreModel, page_index: int) -> LayoutPage:
             page_index=page_index,
             system_index=system_index,
             system=system,
-            metrics=metrics,
+            metrics=replace(metrics, time_sig=meter_by_system[system_index][1]),
             layout=layout,
             page_uses_legacy_intrinsic_grid=page_uses_legacy_intrinsic_grid,
             current_y=current_y,

@@ -88,7 +88,7 @@ def duration_source_groups(
         for mark in layout.marks
         if (signature := _inline_time_signature(mark)) is not None
     }
-    stream_states: dict[tuple[object, ...], _DurationGroupState] = {}
+    stream_states: dict[tuple[object, ...], tuple[int, _DurationGroupState]] = {}
     hidden_ids = {id(item) for item in layout.hidden_events}
     for row in by_row.values():
         sorted_row = sorted(row, key=lambda event: (event.slot, event.x, event.event.index))
@@ -99,16 +99,20 @@ def duration_source_groups(
              _hidden_block_identity(first))
             if id(first) in hidden_ids else ("visible", source_voice)
         )
-        state = stream_states.get(stream_key)
-        if state is None:
-            state = _DurationGroupState(_duration_group_limit(layout.header.time_sig))
-            stream_states[stream_key] = state
-        elif state.beat == 1:
-            # Preserve established simple-meter row behavior. Compound streams keep
-            # their exact phase when a physical row ends in the middle of a beat.
-            state.onset = Fraction(0, 1)
-            state.measure_primed = False
-            state.tied_rest_isolation = False
+        declaration, time_sig = layout.meter_by_system.get(
+            first.system_index, (0, layout.header.time_sig)
+        )
+        previous = stream_states.get(stream_key)
+        if previous is None or previous[0] != declaration:
+            state = _DurationGroupState(_duration_group_limit(time_sig))
+            stream_states[stream_key] = (declaration, state)
+        else:
+            state = previous[1]
+            if state.beat == 1:
+                # Preserve simple-meter row breaks and compound-meter phase.
+                state.onset = Fraction(0, 1)
+                state.measure_primed = False
+                state.tied_rest_isolation = False
         for row_index, item in enumerate(sorted_row):
             event = item.event
             if event.kind == MusicTokenKind.BARLINE:

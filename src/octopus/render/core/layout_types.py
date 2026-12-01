@@ -350,6 +350,7 @@ class LayoutPage:
     source_voice_by_line: dict[int, int] = field(default_factory=dict)
     unresolved_span_states: tuple[UnresolvedSpanState, ...] = ()
     first_tie_lift_rows: frozenset[int] = frozenset()
+    meter_by_system: dict[int, tuple[int, str]] = field(default_factory=dict)
 
 
 @dataclass

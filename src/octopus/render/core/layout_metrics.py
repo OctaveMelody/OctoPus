@@ -13,6 +13,7 @@ from .layout_types import (
     DEFAULT_SCORE_TEXT_FONT,
     PageMetrics,
 )
+from .score_meter import opening_meter
 
 DEFAULT_PAGE_WIDTH = 1000
 DEFAULT_PAGE_HEIGHT = 1415
@@ -147,8 +148,5 @@ def page_metrics(model: ScoreModel) -> PageMetrics:
             page_config, "height_shengbu", 10, minimum=0, maximum=_MAX_VERTICAL_SPACING
         ),
         lianyinxian_type=str(page_config.get("lianyinxian_type", "0")).strip(),
-        time_sig=next(
-            (item.value for item in reversed(model.headers) if item.prefix == "P"),
-            "",
-        ),
+        time_sig=opening_meter(model)[1],
     )
