@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from fractions import Fraction
 
 from octopus.parser.ast import MusicTokenKind
 from octopus.render.core.layout_types import LayoutEvent
@@ -14,7 +13,7 @@ from octopus.render.layout_engine.rows.row_signatures import (
 )
 from octopus.render.layout_engine.visibility import is_synthetic_hidden_rest_placeholder
 
-from .beat_grid import TIMED_KINDS, four_voice_majority_beat_shape
+from .beat_grid import four_voice_majority_beat_shape
 from .grid_policies import split_measures
 from .shared_grid_rules import shared_grid_rule_matches
 
@@ -298,130 +297,31 @@ def uses_four_voice_majority_beat_grid(
     ) is not None
 
 
-def _timed_measure_signature(
-    row: Sequence[LayoutEvent],
-) -> tuple[tuple[Fraction, ...], tuple[int, ...]]:
-    durations: list[Fraction] = []
-    counts: list[int] = []
-    for measure in split_measures(row):
-        durations.append(
-            sum(
-                (event_duration_fraction(item.event) for item in measure),
-                start=Fraction(),
-            )
-        )
-        counts.append(sum(item.event.kind in TIMED_KINDS for item in measure))
-    return tuple(durations), tuple(counts)
-
-
 def uses_two_voice_terminal_duration_swap_grid(
     rows: Sequence[Sequence[LayoutEvent]], visible_lyric_rows: Sequence[bool]
 ) -> bool:
-    """Return whether a lyric pair swaps one terminal beat-grid event.
-
-    The reference uses one direct grid for a two-row lyric pair whose first
-    three measures have the same duration, while the final measure is a
-    half-beat longer in one row.  The rows keep the same total event count by
-    exchanging one timed event between the final two measures.  This is a
-    source-topology rule; shared-system admission still owns origin, voice,
-    barline, and block safety checks.
-    """
-    if (
-        len(rows) != 2
-        or list(visible_lyric_rows) != [True, True]
-        or len({row[0].voice for row in rows}) != 2
-        or any(item.block is not None for row in rows for item in row)
-        or any(not row or row[-1].event.kind != MusicTokenKind.BARLINE for row in rows)
-    ):
-        return False
-    signatures = [_timed_measure_signature(row) for row in rows]
-    if len(signatures[0][0]) != 4 or len(signatures[1][0]) != 4:
-        return False
-    if len(rows[0]) != len(rows[1]):
-        return False
-    durations = [signature[0] for signature in signatures]
-    counts = [signature[1] for signature in signatures]
-    count_deltas = tuple(left - right for left, right in zip(counts[0], counts[1], strict=True))
-    return (
-        durations[0][:-1] == durations[1][:-1]
-        and abs(durations[0][-1] - durations[1][-1]) == Fraction(1, 2)
-        and count_deltas[:2] == (0, 0)
-        and sorted(count_deltas[2:]) == [-1, 1]
+    """Lyric pair whose terminal measure swaps one half-beat grid event."""
+    return shared_grid_rule_matches(
+        "two_voice_terminal_duration_swap", rows, visible_lyric_rows=visible_lyric_rows
     )
 
 
 def uses_two_voice_single_lyric_event_swap_grid(
     rows: Sequence[Sequence[LayoutEvent]], visible_lyric_rows: Sequence[bool]
 ) -> bool:
-    """Return whether one lyric owner has one timed-event partition swap.
-
-    This narrow six-measure family keeps the source duration of every measure
-    equal while one row carries exactly one additional timed event in one
-    measure.  The direct union grid reconciles that source partition without
-    treating a same-voice sequence as a shared system.
-    """
-    if (
-        len(rows) != 2
-        or list(visible_lyric_rows) != [True, False]
-        or len({row[0].voice for row in rows}) != 2
-        or any(item.block is not None for row in rows for item in row)
-        or any(not row or row[-1].event.kind != MusicTokenKind.BARLINE for row in rows)
-        or abs(len(rows[0]) - len(rows[1])) != 1
-    ):
-        return False
-    signatures = [_timed_measure_signature(row) for row in rows]
-    if any(len(signature[0]) != 6 for signature in signatures):
-        return False
-    durations = [signature[0] for signature in signatures]
-    counts = [signature[1] for signature in signatures]
-    count_deltas = tuple(left - right for left, right in zip(counts[0], counts[1], strict=True))
-    return (
-        durations[0] == durations[1]
-        and abs(sum(count_deltas)) == 1
-        and sum(delta != 0 for delta in count_deltas) == 1
+    """Six-measure lyric pair exchanging exactly one timed event."""
+    return shared_grid_rule_matches(
+        "two_voice_single_lyric_event_swap", rows, visible_lyric_rows=visible_lyric_rows
     )
 
 
 def uses_two_voice_four_measure_compound_event_swap_grid(
     rows: Sequence[Sequence[LayoutEvent]], visible_lyric_rows: Sequence[bool]
 ) -> bool:
-    """Return whether a four-measure compound pair needs primary reserves.
-
-    This source shape keeps the legacy shared projection, but the primary row's
-    compound-beat boundary reserves are part of the shared denominator.  One
-    sparse measure exchanges two timed events with its sibling while preserving
-    the four-measure duration signature.  It is intentionally separate from
-    the direct union event-swap rule above: the sparse row's barline onset is
-    authoritative for this family.
-    """
-    if (
-        len(rows) != 2
-        or list(visible_lyric_rows) != [True, False]
-        or any(not row for row in rows)
-        or len({row[0].voice for row in rows}) != 2
-        or any(item.block is not None for row in rows for item in row)
-        or any(
-            item.event.kind == MusicTokenKind.HIDDEN_REST
-            for row in rows
-            for item in row
-        )
-        or any(row[-1].event.kind != MusicTokenKind.BARLINE for row in rows)
-        or abs(len(rows[0]) - len(rows[1])) != 2
-    ):
-        return False
-    signatures = [_timed_measure_signature(row) for row in rows]
-    durations = [signature[0] for signature in signatures]
-    counts = [signature[1] for signature in signatures]
-    count_deltas = tuple(
-        left - right for left, right in zip(counts[0], counts[1], strict=True)
-    )
-    return (
-        all(len(duration) == 4 for duration in durations)
-        and durations[0]
-        == durations[1]
-        == (Fraction(3), Fraction(9, 2), Fraction(3), Fraction(9, 2))
-        and sum(abs(delta) for delta in count_deltas) == 2
-        and sum(delta != 0 for delta in count_deltas) == 1
+    """Four-measure compound pair trading two timed events in one sparse measure."""
+    return shared_grid_rule_matches(
+        "two_voice_four_measure_compound_event_swap", rows,
+        visible_lyric_rows=visible_lyric_rows,
     )
 
 

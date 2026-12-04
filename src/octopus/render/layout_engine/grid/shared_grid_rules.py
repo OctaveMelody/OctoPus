@@ -10,15 +10,19 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Literal
 
 from octopus.parser.ast import MusicTokenKind
 from octopus.render.core.layout_types import LayoutEvent
+from octopus.render.layout_engine.hidden.hidden_streams import event_duration_fraction
 
 from ..rows.row_signatures import (
     shared_measure_durations_match,
     shared_row_rhythm_signature,
 )
+from .beat_grid import TIMED_KINDS
+from .grid_policies import split_measures
 
 LyricTextByVoice = Mapping[int, Mapping[tuple[int, int], Sequence[str]]]
 RuleRows = Sequence[Sequence[LayoutEvent]]
@@ -43,6 +47,9 @@ class SharedGridRule:
     visible_lyric_rows: tuple[bool, ...] | None = None
     visible_lyric_profile_indices: tuple[int, ...] | None = None
     row_lengths: RowLengths | None = None
+    row_length_diff: int | None = None
+    distinct_voices: bool = False
+    no_block_events: bool = False
     bar_slots_aligned: bool = False
     min_barlines: int | None = None
     no_leading_barline: bool = False
@@ -62,6 +69,78 @@ def _parallel_voice_denominator_shape(rows: RuleRows) -> bool:
 
 
 _NOTE_LIKE = {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
+
+
+MeasureSignature = tuple[tuple[Fraction, ...], tuple[int, ...]]
+MeasureDurations = tuple[tuple[Fraction, ...], ...]
+MeasureCounts = tuple[tuple[int, ...], ...]
+
+
+def _timed_measure_signature(row: Sequence[LayoutEvent]) -> MeasureSignature:
+    durations: list[Fraction] = []
+    counts: list[int] = []
+    for measure in split_measures(row):
+        durations.append(
+            sum(
+                (event_duration_fraction(item.event) for item in measure),
+                start=Fraction(),
+            )
+        )
+        counts.append(sum(item.event.kind in TIMED_KINDS for item in measure))
+    return tuple(durations), tuple(counts)
+
+
+def _count_deltas(
+    rows: RuleRows,
+) -> tuple[MeasureDurations, MeasureCounts, tuple[int, ...]]:
+    signatures = [_timed_measure_signature(row) for row in rows]
+    durations = [signature[0] for signature in signatures]
+    counts = [signature[1] for signature in signatures]
+    deltas = tuple(
+        left - right for left, right in zip(counts[0], counts[1], strict=True)
+    )
+    return tuple(durations), tuple(counts), deltas
+
+
+def _terminal_duration_swap_shape(rows: RuleRows) -> bool:
+    durations, _, deltas = _count_deltas(rows)
+    if len(durations[0]) != 4 or len(durations[1]) != 4 or len(rows[0]) != len(rows[1]):
+        return False
+    return (
+        durations[0][:-1] == durations[1][:-1]
+        and abs(durations[0][-1] - durations[1][-1]) == Fraction(1, 2)
+        and deltas[:2] == (0, 0)
+        and sorted(deltas[2:]) == [-1, 1]
+    )
+
+
+def _single_lyric_event_swap_shape(rows: RuleRows) -> bool:
+    durations, _, deltas = _count_deltas(rows)
+    if any(len(duration) != 6 for duration in durations):
+        return False
+    return (
+        durations[0] == durations[1]
+        and abs(sum(deltas)) == 1
+        and sum(delta != 0 for delta in deltas) == 1
+    )
+
+
+def _four_measure_compound_swap_shape(rows: RuleRows) -> bool:
+    if any(
+        item.event.kind == MusicTokenKind.HIDDEN_REST
+        for row in rows
+        for item in row
+    ):
+        return False
+    durations, _, deltas = _count_deltas(rows)
+    return (
+        all(len(duration) == 4 for duration in durations)
+        and durations[0]
+        == durations[1]
+        == (Fraction(3), Fraction(9, 2), Fraction(3), Fraction(9, 2))
+        and sum(abs(delta) for delta in deltas) == 2
+        and sum(delta != 0 for delta in deltas) == 1
+    )
 
 
 def _dual_lyric_unequal_slot_shape(rows: RuleRows) -> bool:
@@ -190,6 +269,40 @@ SHARED_GRID_RULES: tuple[SharedGridRule, ...] = (
         no_leading_barline=True,
         evidence=("four-row alternating lyric grids share one slot pattern",),
     ),
+    SharedGridRule(
+        name="two_voice_terminal_duration_swap",
+        n_rows=2,
+        visible_lyric_rows=(True, True),
+        distinct_voices=True,
+        no_block_events=True,
+        all_end_with_barline=True,
+        row_length_diff=0,
+        extra=_terminal_duration_swap_shape,
+        evidence=("three equal measures; terminal measure swaps a half-beat",),
+    ),
+    SharedGridRule(
+        name="two_voice_single_lyric_event_swap",
+        n_rows=2,
+        visible_lyric_rows=(True, False),
+        distinct_voices=True,
+        no_block_events=True,
+        all_end_with_barline=True,
+        row_length_diff=1,
+        extra=_single_lyric_event_swap_shape,
+        evidence=("six-measure pair exchanging one timed event",),
+    ),
+    SharedGridRule(
+        name="two_voice_four_measure_compound_event_swap",
+        n_rows=2,
+        nonempty_rows=True,
+        visible_lyric_rows=(True, False),
+        distinct_voices=True,
+        no_block_events=True,
+        all_end_with_barline=True,
+        row_length_diff=2,
+        extra=_four_measure_compound_swap_shape,
+        evidence=("four-measure compound pair; sparse measure trades two timed events",),
+    ),
 )
 
 
@@ -210,6 +323,12 @@ def shared_grid_rule_matches(
         return False
     if rule.nonempty_rows and any(not row for row in rows):
         return False
+    if rule.distinct_voices and len({row[0].voice for row in rows}) != rule.n_rows:
+        return False
+    if rule.no_block_events and any(
+        item.block is not None for row in rows for item in row
+    ):
+        return False
     if rule.row_lengths is not None:
         equal_lengths = len({len(row) for row in rows}) == 1
         if equal_lengths != (rule.row_lengths == "equal"):
@@ -227,6 +346,10 @@ def shared_grid_rule_matches(
         return False
     if rule.all_end_with_barline and any(
         not row or row[-1].event.kind != MusicTokenKind.BARLINE for row in rows
+    ):
+        return False
+    if rule.row_length_diff is not None and abs(len(rows[0]) - len(rows[1])) != (
+        rule.row_length_diff
     ):
         return False
     if rule.visible_lyric_rows is not None and tuple(visible_lyric_rows or ()) != (
