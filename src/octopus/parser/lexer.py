@@ -10,7 +10,11 @@ from .ast import LyricToken, LyricTokenKind, MusicToken, MusicTokenKind
 from .diagnostics import DiagnosticSeverity, DiagnosticSink
 from .source import SourceSpan
 
-_NOTE_RE = re.compile(r"^(?P<prefix>[#$=]?)(?P<pitch>[0-9])(?P<suffix>.*)$", re.DOTALL)
+_SPECIAL_PITCH_KINDS = {
+    0: MusicTokenKind.REST,
+    8: MusicTokenKind.HIDDEN_REST,
+    9: MusicTokenKind.RHYTHM_NOTE,
+}
 _DECORATION_RE = re.compile(r"&(?P<name>(?:sby|xby|cy)\+|[A-Za-z]+(?:\s+tempo)?)")
 _STANDALONE_DECORATIONS_RE = re.compile(
     r"&[A-Za-z]+(?:\s+[A-Za-z]+)*"
@@ -21,19 +25,14 @@ _EXTENSION_RE = re.compile(r"-+[!*<>+]*(?:&[A-Za-z]+)*$")
 _BLOCK_NAME_RE = re.compile(r"[A-Za-z]+")
 _TUPLET_START_RE = re.compile(r"\(y(?:([0-9]+):)?")
 _VALID_BARLINES = frozenset({"|", "||", "|:", ":|", ":|:", "|/", "|*", "||/"})
+_SINGLE_CLOSERS = {
+    "]": MusicTokenKind.BRACKET_END, "}": MusicTokenKind.BLOCK_END, ")": MusicTokenKind.SPAN_END,
+}
 _STRUCTURAL = frozenset('[]{}()"|:')
 _MODIFIER_CHARS = frozenset("<>+!~./^,")
 _NOTE_SUFFIX_CHARS = frozenset(
     ("'", ",", ".", "/", "#", "$", "=", "<", ">", "+", "!", "~", "^", "\\")
 )
-_DURATION_BEARING_KINDS = frozenset(
-    {
-        MusicTokenKind.NOTE,
-        MusicTokenKind.REST,
-        MusicTokenKind.RHYTHM_NOTE,
-    }
-)
-_DURATION_MODIFIERS = frozenset({"/", "."})
 
 
 class MusicLexer:
@@ -63,16 +62,13 @@ class MusicLexer:
             char = self.body[start]
             if char == "[":
                 self._lex_bracket(attached)
-            elif char == "]":
+            elif char in _SINGLE_CLOSERS:
                 self.index += 1
-                self._append(MusicTokenKind.BRACKET_END, start, self.index, attached=attached)
+                self._append(_SINGLE_CLOSERS[char], start, self.index, attached=attached)
             elif char == '"':
                 self._lex_annotation(attached)
             elif char == "{":
                 self._lex_block_start(attached)
-            elif char == "}":
-                self.index += 1
-                self._append(MusicTokenKind.BLOCK_END, start, self.index, attached=attached)
             elif char == "(":
                 tuplet = _TUPLET_START_RE.match(self.body, start)
                 if tuplet:
@@ -92,9 +88,6 @@ class MusicLexer:
                 else:
                     self.index += 1
                     self._append(MusicTokenKind.SPAN_START, start, self.index, attached=attached)
-            elif char == ")":
-                self.index += 1
-                self._append(MusicTokenKind.SPAN_END, start, self.index, attached=attached)
             elif char in "|:":
                 self._lex_barline(attached)
             else:
@@ -152,13 +145,9 @@ class MusicLexer:
 
     def _lex_annotation(self, attached: bool) -> None:
         start = self.index
-        self.index += 1
-        while self.index < len(self.body) and self.body[self.index] != '"':
-            self.index += 1
-        closed = self.index < len(self.body)
-        if closed:
-            self.index += 1
-        value_end = self.index - 1 if closed else self.index
+        close = self.body.find('"', start + 1)
+        value_end = len(self.body) if close < 0 else close
+        self.index = value_end if close < 0 else close + 1
         self._append(
             MusicTokenKind.ANNOTATION,
             start,
@@ -166,7 +155,7 @@ class MusicLexer:
             value=self.body[start + 1 : value_end],
             attached=attached,
         )
-        if not closed:
+        if close < 0:
             self._diagnose(
                 "JPS106",
                 "Unclosed quoted annotation",
@@ -210,25 +199,27 @@ class MusicLexer:
 
     def _lex_atom(self, attached: bool) -> None:
         start = self.index
-        if self._is_note_start(start):
-            self._scan_note()
+        pitch_index = start + 1 if self.body[start] in "#$=" else start
+        if pitch_index < len(self.body) and self.body[pitch_index].isdigit():
+            self._lex_note(pitch_index, attached)
+            return
+
+        dash_end = start
+        while dash_end < len(self.body) and self.body[dash_end] == "-":
+            dash_end += 1
+        if (
+            dash_end - start >= 2
+            and dash_end < len(self.body)
+            and "0" <= self.body[dash_end] <= "9"
+        ):
+            self.index = dash_end
         else:
-            dash_end = start
-            while dash_end < len(self.body) and self.body[dash_end] == "-":
-                dash_end += 1
-            if (
-                dash_end - start >= 2
-                and dash_end < len(self.body)
-                and "0" <= self.body[dash_end] <= "9"
+            while (
+                self.index < len(self.body)
+                and not self.body[self.index].isspace()
+                and self.body[self.index] not in _STRUCTURAL
             ):
-                self.index = dash_end
-            else:
-                while (
-                    self.index < len(self.body)
-                    and not self.body[self.index].isspace()
-                    and self.body[self.index] not in _STRUCTURAL
-                ):
-                    self.index += 1
+                self.index += 1
         if self.index == start:
             self.index += 1
         raw = self.body[start : self.index]
@@ -239,65 +230,44 @@ class MusicLexer:
                 raw = self.body[start : self.index]
         self._append_atom(raw, start, self.index, attached)
 
-    def _is_note_start(self, index: int) -> bool:
-        if self.body[index].isdigit():
-            return True
-        return (
-            self.body[index] in "#$="
-            and index + 1 < len(self.body)
-            and self.body[index + 1].isdigit()
-        )
-
-    def _scan_note(self) -> None:
-        if self.body[self.index] in "#$=":
-            self.index += 1
-        self.index += 1
+    def _lex_note(self, pitch_index: int, attached: bool) -> None:
+        start = self.index
+        self.index = pitch_index + 1
+        decorations: list[str] = []
         while self.index < len(self.body):
             char = self.body[self.index]
-            if char.isspace() or char in _STRUCTURAL or char.isdigit() or char == "-":
-                return
-            if char == "&":
-                decoration = _DECORATION_RE.match(self.body, self.index)
-                if decoration is None:
-                    return
-                self.index = decoration.end()
-                continue
-            if char not in _NOTE_SUFFIX_CHARS:
-                return
-            self.index += 1
+            if char in _NOTE_SUFFIX_CHARS:
+                self.index += 1
+            elif char == "&" and (mark := _DECORATION_RE.match(self.body, self.index)):
+                decorations.append(mark["name"])
+                self.index = mark.end()
+            else:
+                break
+
+        suffix = self.body[pitch_index + 1 : self.index]
+        postfix = "".join(char for char in suffix if char in "#$=")
+        digit = self.body[pitch_index]
+        if not digit.isascii() or len(postfix) > 1:
+            self._append_unknown(start, self.index, attached)
+            return
+
+        pitch = int(digit)
+        prefix = self.body[start:pitch_index]
+        self._append(
+            _SPECIAL_PITCH_KINDS.get(pitch, MusicTokenKind.NOTE),
+            start,
+            self.index,
+            pitch=pitch,
+            accidental=prefix or postfix or None,
+            octave=suffix.count("'") - suffix.count(","),
+            duration_slashes=suffix.count("/"),
+            duration_dots=suffix.count("."),
+            dotted="." in suffix,
+            decorations=tuple(decorations),
+            attached=attached,
+        )
 
     def _append_atom(self, raw: str, start: int, end: int, attached: bool) -> None:
-        note = _NOTE_RE.match(raw)
-        if note:
-            pitch = int(note.group("pitch"))
-            suffix = note.group("suffix")
-            if sum(suffix.count(char) for char in "#$=") > 1:
-                self._append_unknown(start, end, attached)
-                return
-            kind = MusicTokenKind.NOTE
-            if pitch == 0:
-                kind = MusicTokenKind.REST
-            elif pitch == 8:
-                kind = MusicTokenKind.HIDDEN_REST
-            elif pitch == 9:
-                kind = MusicTokenKind.RHYTHM_NOTE
-            prefix = note.group("prefix") or None
-            postfix = next((char for char in suffix if char in "#$="), None)
-            decorations = tuple(match.group("name") for match in _DECORATION_RE.finditer(raw))
-            self._append(
-                kind,
-                start,
-                end,
-                pitch=pitch,
-                accidental=prefix or postfix,
-                octave=suffix.count("'") - suffix.count(","),
-                duration_slashes=suffix.count("/"),
-                duration_dots=suffix.count("."),
-                dotted="." in suffix,
-                decorations=decorations,
-                attached=attached,
-            )
-            return
         if raw.startswith("&"):
             if (
                 raw == "&dc."
@@ -332,8 +302,8 @@ class MusicLexer:
                         )
                         first = False
                     if trailing.isdigit():
-                        for offset, _digit in enumerate(trailing, start=decoration_end):
-                            self._append_atom(raw[offset], start + offset, start + offset + 1, True)
+                        # The main lexer handles the compact notes after the marks.
+                        self.index = start + decoration_end
                     elif trailing:
                         self._append(
                             MusicTokenKind.MODIFIER,
@@ -343,35 +313,17 @@ class MusicLexer:
                         )
                     return
         if _EXTENSION_RE.fullmatch(raw):
-            if len(raw) > 1 and set(raw) == {"-"}:
-                for offset in range(start, end):
-                    self._append(
-                        MusicTokenKind.EXTENSION,
-                        offset,
-                        offset + 1,
-                        attached=attached if offset == start else True,
-                    )
-            elif len(raw) > 3 and raw.endswith("&f") and set(raw[:-2]) == {"-"}:
-                for offset in range(start, end - 2):
-                    final_dash = offset == end - 3
-                    self._append(
-                        MusicTokenKind.EXTENSION,
-                        offset,
-                        end if final_dash else offset + 1,
-                        decorations=("f",) if final_dash else (),
-                        attached=attached if offset == start else True,
-                    )
-            else:
-                decorations = tuple(
-                    match.group("name") for match in _DECORATION_RE.finditer(raw)
-                )
-                self._append(
-                    MusicTokenKind.EXTENSION,
-                    start,
-                    end,
-                    decorations=decorations,
-                    attached=attached,
-                )
+            # Only plain dash runs, optionally ending in &f, expand into separate events.
+            dashes = raw.removesuffix("&f")
+            if len(dashes) > 1 and not dashes.strip("-"):
+                for offset in range(start, start + len(dashes) - 1):
+                    self._append(MusicTokenKind.EXTENSION, offset, offset + 1, attached=attached)
+                    attached = True
+                start += len(dashes) - 1
+            decorations = tuple(match.group("name") for match in _DECORATION_RE.finditer(raw))
+            self._append(
+                MusicTokenKind.EXTENSION, start, end, decorations=decorations, attached=attached
+            )
             return
         if _STANDALONE_DECORATIONS_RE.fullmatch(raw):
             value = raw[1:]
@@ -493,39 +445,24 @@ def lex_music(
 
 def _apply_attached_duration_modifiers(tokens: list[MusicToken]) -> list[MusicToken]:
     result = list(tokens)
+    host: int | None = None
     for index, token in enumerate(tokens):
-        if token.kind != MusicTokenKind.MODIFIER or not token.attached_to_previous:
-            continue
-        modifier_counts = _duration_modifier_counts(token.raw)
-        if not any(modifier_counts.values()):
-            continue
-        target_index = _attached_duration_target(result, index)
-        if target_index is None:
-            continue
-        target = result[target_index]
-        result[target_index] = replace(
-            target,
-            duration_slashes=target.duration_slashes + modifier_counts["/"],
-            duration_dots=target.duration_dots + modifier_counts["."],
-            dotted=target.dotted or modifier_counts["."] > 0,
-        )
+        if token.is_duration_bearing:
+            host = index
+        elif not token.attached_to_previous:
+            host = None
+        elif token.kind == MusicTokenKind.MODIFIER and host is not None:
+            slashes = token.raw.count("/")
+            dots = token.raw.count(".")
+            if slashes or dots:
+                target = result[host]
+                result[host] = replace(
+                    target,
+                    duration_slashes=target.duration_slashes + slashes,
+                    duration_dots=target.duration_dots + dots,
+                    dotted=target.dotted or dots > 0,
+                )
     return result
-
-
-def _duration_modifier_counts(raw: str) -> dict[str, int]:
-    return {modifier: raw.count(modifier) for modifier in _DURATION_MODIFIERS}
-
-
-def _attached_duration_target(tokens: list[MusicToken], index: int) -> int | None:
-    scan = index - 1
-    while scan >= 0:
-        token = tokens[scan]
-        if token.kind in _DURATION_BEARING_KINDS:
-            return scan
-        if not token.attached_to_previous:
-            return None
-        scan -= 1
-    return None
 
 
 def _is_cjk(char: str) -> bool:
@@ -543,19 +480,11 @@ def lex_lyrics(
     tokens: list[LyricToken] = []
     index = 0
 
+    def span(start: int, end: int) -> SourceSpan:
+        return SourceSpan.on_line(line, body_column + start, body_column + end, line_offset)
+
     def append(kind: LyricTokenKind, start: int, end: int) -> None:
-        tokens.append(
-            LyricToken(
-                kind,
-                body[start:end],
-                SourceSpan.on_line(
-                    line,
-                    body_column + start,
-                    body_column + end,
-                    line_offset,
-                ),
-            )
-        )
+        tokens.append(LyricToken(kind, body[start:end], span(start, end)))
 
     while index < len(body):
         if body[index].isspace() and body[index] != "\u3000":
@@ -564,20 +493,14 @@ def lex_lyrics(
         start = index
         char = body[index]
         if char == '"':
-            index += 1
-            while index < len(body) and body[index] != '"':
-                index += 1
-            if index < len(body):
-                index += 1
-            else:
-                span = SourceSpan.on_line(
-                    line, body_column + start, body_column + index, line_offset
-                )
+            close = body.find('"', start + 1)
+            index = len(body) if close < 0 else close + 1
+            if close < 0:
                 diagnostics.add(
                     "JPS301",
                     "Unclosed lyric annotation",
                     DiagnosticSeverity.WARNING,
-                    span,
+                    span(start, index),
                     body[start:index],
                     "Consumed the remaining line as annotation text",
                 )
@@ -602,12 +525,7 @@ def lex_lyrics(
                     tokens[-1] = LyricToken(
                         previous.kind,
                         previous.raw + char,
-                        SourceSpan(previous.span.start, SourceSpan.on_line(
-                            line,
-                            body_column + start,
-                            body_column + index,
-                            line_offset,
-                        ).end),
+                        SourceSpan(previous.span.start, span(start, index).end),
                     )
                     continue
             append(LyricTokenKind.PUNCTUATION, start, index)

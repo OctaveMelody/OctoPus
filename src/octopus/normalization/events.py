@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import replace
 from fractions import Fraction
 
@@ -11,7 +10,7 @@ from octopus.normalization.constructs import (
     _extract_semantic_constructs,
 )
 from octopus.normalization.grace import attach_grace_reservations
-from octopus.normalization.ties import _audio_text, _precompute_openers
+from octopus.normalization.ties import _audio_text, _tie_closers
 from octopus.normalization.timing import (
     _flat_tuplet_duration_overrides,
     _music_duration,
@@ -32,21 +31,21 @@ from octopus.parser.ast import (
     MusicToken,
     MusicTokenKind,
 )
+from octopus.parser.delimiters import scan_delimiters
 from octopus.parser.source import SourceSpan
 
 
 def _normalize_music_token_stream(
     tokens: tuple[MusicToken, ...],
-    *,
-    next_event_index: int,
-    construct_prefix: Callable[[MusicToken], str],
+    voice_prefix: str,
 ) -> tuple[list[MusicEvent], list[SemanticConstruct]]:
     events: list[MusicEvent] = []
     token_to_event_index: dict[int, int] = {}
-    event_index = next_event_index - 1
+    event_index = 0
     tuplet_multipliers = _tuplet_multipliers(tokens)
     duration_overrides = _flat_tuplet_duration_overrides(tokens)
-    opener_map = _precompute_openers(tokens)
+    delimiter_scan = scan_delimiters(tokens, include_enclosing_spans=True)
+    tie_closers = _tie_closers(tokens, delimiter_scan)
     bz_barlines: set[int] | None = None
     for token_index, token in enumerate(tokens):
         if token.kind == MusicTokenKind.IGNORED_TEXT:
@@ -82,11 +81,13 @@ def _normalize_music_token_stream(
                 token_index,
                 event_index,
                 tuplet_multipliers[token_index],
-                opener_map,
+                tie_closers,
                 duration_overrides.get(token_index),
             )
         )
-    constructs = _extract_semantic_constructs(tokens, token_to_event_index, construct_prefix)
+    constructs = _extract_semantic_constructs(
+        tokens, token_to_event_index, voice_prefix, delimiter_scan, tie_closers
+    )
     constructs = resolve_visual_chain_endpoints(events, constructs)
     events = attach_grace_reservations(events)
     return _annotate_construct_roles(events, constructs), constructs
@@ -136,27 +137,22 @@ def _normalize_music_token(
     tokens: tuple[MusicToken, ...],
     token_index: int,
     index: int,
-    tuplet_multiplier: Fraction = Fraction(1, 1),
-    opener_map: dict[int, int] | None = None,
+    tuplet_multiplier: Fraction,
+    tie_closers: set[int],
     duration_override: DurationValue | None = None,
 ) -> MusicEvent:
     token = tokens[token_index]
-    child_multipliers = _tuplet_multipliers(token.children)
-    child_openers = _precompute_openers(token.children)
-    children = tuple(
-        _normalize_music_token(
-            token.children,
-            child_index - 1,
-            child_index,
-            child_multipliers[child_index - 1],
-            child_openers,
+    children: tuple[MusicEvent, ...] = ()
+    if token.children:
+        child_ties = _tie_closers(token.children, scan_delimiters(token.children))
+        children = tuple(
+            _normalize_music_token(token.children, i, i + 1, multiplier, child_ties)
+            for i, multiplier in enumerate(_tuplet_multipliers(token.children))
         )
-        for child_index, _child in enumerate(token.children, start=1)
-    )
     duration = duration_override or _music_duration(token, tuplet_multiplier)
     code = _rendered_code(tokens, token_index)
     time = _time_text(token, duration)
-    audio = _audio_text(tokens, token_index, token, code, opener_map or {})
+    audio = _audio_text(tokens, token_index, tie_closers)
     return MusicEvent(
         index=index,
         kind=token.kind,

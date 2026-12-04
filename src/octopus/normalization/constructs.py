@@ -6,12 +6,7 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from octopus.normalization import brackets as model_brackets
-from octopus.normalization.ties import (
-    _first_musical_token_with_index,
-    _previous_musical_token_with_index,
-    _same_tie_note,
-    _span_close_is_tie,
-)
+from octopus.normalization.ties import _previous_musical_token_with_index, _same_tie_note
 from octopus.normalization.types import (
     MusicEvent,
     SemanticConstruct,
@@ -19,167 +14,86 @@ from octopus.normalization.types import (
 )
 from octopus.normalization.visual_chains import (
     _attach_singleton_provenance,
-    _discarded_singleton_provenance,
     _first_visible_event_index,
     _previous_visible_event_index,
+    _strictly_contains,
     _visible_event_indices,
 )
 from octopus.parser.ast import (
     MusicToken,
     MusicTokenKind,
 )
+from octopus.parser.delimiters import DELIMITER_CLOSERS, OPENING_KINDS, DelimiterPair, DelimiterScan
 from octopus.parser.source import SourceSpan
 
 
 def _extract_semantic_constructs(
     tokens: tuple[MusicToken, ...],
     token_to_event_index: dict[int, int],
-    construct_prefix: Callable[[MusicToken], str] | str,
+    voice_prefix: str,
+    delimiter_scan: DelimiterScan,
+    tie_closers: set[int],
 ) -> list[SemanticConstruct]:
     constructs: list[SemanticConstruct] = []
     discarded_singletons: list[SingletonParenthesisProvenance] = []
-    rescuable_singletons: list[SingletonParenthesisProvenance] = []
-    pair_stack: list[tuple[int, MusicTokenKind]] = []
-    pair_openers = {
-        MusicTokenKind.SPAN_START,
-        MusicTokenKind.TUPLET_START,
-        MusicTokenKind.BLOCK_START,
-        MusicTokenKind.BRACKET_START,
-    }
-    closer_openers = {
-        MusicTokenKind.SPAN_END: {
-            MusicTokenKind.SPAN_START,
-            MusicTokenKind.TUPLET_START,
-        },
-        MusicTokenKind.BLOCK_END: {MusicTokenKind.BLOCK_START},
-        MusicTokenKind.BRACKET_END: {MusicTokenKind.BRACKET_START},
-    }
+    pending: list[tuple[int, int, SingletonParenthesisProvenance]] = []
     counters: dict[tuple[str, str], int] = {}
-    def next_id(kind: str, token: MusicToken | None = None) -> str:
-        prefix = (
-            construct_prefix(token)
-            if callable(construct_prefix) and token is not None
-            else construct_prefix
-            if isinstance(construct_prefix, str)
-            else "construct"
-        )
+    def next_id(kind: str, token: MusicToken) -> str:
+        prefix = f"{voice_prefix}l{token.span.start.line}"
         key = (prefix, kind)
         counters[key] = counters.get(key, 0) + 1
         return f"{prefix}:{kind}:{counters[key]}"
     for token_index, token in enumerate(tokens):
-        if token.kind in pair_openers:
-            pair_stack.append((token_index, token.kind))
+        if token.kind in OPENING_KINDS:
             continue
-        if token.kind in closer_openers:
-            allowed = closer_openers[token.kind]
-            while pair_stack and pair_stack[-1][1] not in allowed:
-                pair_stack.pop()
-            if not pair_stack:
-                if token.kind == MusicTokenKind.SPAN_END:
-                    rescue_candidate = (
-                        rescuable_singletons[-1] if rescuable_singletons else None
+        if token.kind in DELIMITER_CLOSERS:
+            pair = delimiter_scan.pairs_by_closer.get(token_index)
+            if pair is None:
+                while token.kind == MusicTokenKind.SPAN_END and pending:
+                    opener, first_close, singleton = pending[-1]
+                    recovered = _finish_pending_curve(
+                        tokens, token_to_event_index, opener, first_close, singleton,
+                        token_index, next_id, first_close in tie_closers,
                     )
-                    rescued = _rescue_discarded_singleton(
-                        tokens,
-                        token_to_event_index,
-                        token_index,
-                        rescuable_singletons,
-                        next_id,
-                    )
-                    if rescued is not None:
-                        constructs.append(rescued)
-                        if rescue_candidate is not None:
-                            discarded_singletons.remove(rescue_candidate)
+                    if recovered is None:
+                        break
+                    curve, also_rescue_older = recovered
+                    constructs.append(curve)
+                    pending.pop()
+                    discarded_singletons.remove(singleton)
+                    if not also_rescue_older:
+                        break
                 continue
-            opener_index, opener_kind = pair_stack.pop()
-            outer_pair_index = next(
-                (
-                    index
-                    for index, kind in reversed(pair_stack)
-                    if kind in {MusicTokenKind.SPAN_START, MusicTokenKind.TUPLET_START}
-                ),
-                None,
+            result = _resolve_delimiter_pair(
+                tokens, token_to_event_index, pair, token_index, next_id,
+                is_tie=token_index in tie_closers,
             )
-            construct = _paired_construct(
-                tokens,
-                token_to_event_index,
-                opener_index,
-                token_index,
-                opener_kind,
-                next_id,
-                outer_pair_index=outer_pair_index,
+            if isinstance(result, SingletonParenthesisProvenance):
+                discarded_singletons.append(result)
+                if pair.enclosing_span_index is None:
+                    pending.append((pair.opener_index, token_index, result))
+            elif result is not None:
+                constructs.append(result)
+            continue
+        mark = _hosted_mark(token)
+        if mark is None:
+            continue
+        host = _previous_visible_event_index(tokens, token_to_event_index, token_index)
+        if host is None:
+            continue
+        kind, value = mark
+        constructs.append(
+            SemanticConstruct(
+                construct_id=next_id(kind, token),
+                kind=kind,
+                source_span=token.span,
+                start_event_index=token_to_event_index.get(token_index),
+                host_event_index=host,
+                event_indices=(host,),
+                value=value,
+                role_by_event_index=((host, "host"),),
             )
-            if construct is not None:
-                constructs.append(construct)
-            else:
-                singleton = _discarded_singleton_provenance(
-                    tokens,
-                    token_to_event_index,
-                    opener_index,
-                    token_index,
-                    opener_kind,
-                )
-                if singleton is not None:
-                    discarded_singletons.append(singleton)
-                    if outer_pair_index is None:
-                        rescuable_singletons.append(singleton)
-            continue
-        if token.kind == MusicTokenKind.GRACE_GROUP:
-            host = _previous_visible_event_index(tokens, token_to_event_index, token_index)
-            mark_kind = _mark_only_grace_group_kind(token)
-            if host is not None and mark_kind is not None:
-                constructs.append(
-                    SemanticConstruct(
-                        construct_id=next_id(mark_kind, token),
-                        kind=mark_kind,
-                        source_span=token.span,
-                        start_event_index=token_to_event_index.get(token_index),
-                        host_event_index=host,
-                        event_indices=(host,),
-                        value=_mark_only_grace_group_value(token),
-                        role_by_event_index=((host, "host"),),
-                    )
-                )
-            elif host is not None and _grace_group_has_musical_child(token):
-                constructs.append(
-                    SemanticConstruct(
-                        construct_id=next_id("grace", token),
-                        kind="grace",
-                        source_span=token.span,
-                        start_event_index=token_to_event_index.get(token_index),
-                        host_event_index=host,
-                        event_indices=(host,),
-                        value=token.raw,
-                        role_by_event_index=((host, "host"),),
-                    )
-                )
-            continue
-        if token.kind in {
-            MusicTokenKind.ANNOTATION,
-            MusicTokenKind.DECORATION,
-            MusicTokenKind.MODIFIER,
-        }:
-            host = _previous_visible_event_index(tokens, token_to_event_index, token_index)
-            if host is not None:
-                kind = (
-                    "annotation"
-                    if token.kind == MusicTokenKind.ANNOTATION
-                    else "decoration"
-                    if token.kind == MusicTokenKind.DECORATION
-                    else "modifier"
-                )
-                constructs.append(
-                    SemanticConstruct(
-                        construct_id=next_id(kind, token),
-                        kind=kind,
-                        source_span=token.span,
-                        start_event_index=token_to_event_index.get(token_index),
-                        host_event_index=host,
-                        event_indices=(host,),
-                        value=token.value or token.raw,
-                        role_by_event_index=((host, "host"),),
-                    )
-                )
+        )
     constructs, discarded_singletons = _promote_singleton_anchor(
         tokens,
         token_to_event_index,
@@ -189,8 +103,8 @@ def _extract_semantic_constructs(
     )
     dangling_span_openers = [
         (tokens[index].span.start.line, tokens[index].span.start.offset)
-        for index, kind in pair_stack
-        if kind == MusicTokenKind.SPAN_START
+        for index in delimiter_scan.unmatched_openers
+        if tokens[index].kind == MusicTokenKind.SPAN_START
     ]
     if dangling_span_openers:
         constructs = [
@@ -215,43 +129,38 @@ def _grace_group_has_musical_child(token: MusicToken) -> bool:
     )
 
 
-def _mark_only_grace_group_kind(token: MusicToken) -> str | None:
-    mark_children = [
-        child
-        for child in token.children
-        if child.kind
-        in {
-            MusicTokenKind.ANNOTATION,
-            MusicTokenKind.DECORATION,
-            MusicTokenKind.MODIFIER,
-        }
-    ]
-    if not mark_children or len(mark_children) != len(token.children):
-        return None
-    first = mark_children[0]
-    if first.kind == MusicTokenKind.ANNOTATION:
-        return "annotation"
-    if first.kind == MusicTokenKind.DECORATION:
-        return "decoration"
-    return "modifier"
+_MARK_KINDS = {
+    MusicTokenKind.ANNOTATION,
+    MusicTokenKind.DECORATION,
+    MusicTokenKind.MODIFIER,
+}
 
 
-def _mark_only_grace_group_value(token: MusicToken) -> str:
-    first = token.children[0]
-    return first.value or first.raw
+def _hosted_mark(token: MusicToken) -> tuple[str, str] | None:
+    if token.kind in _MARK_KINDS:
+        return token.kind.value, token.value or token.raw
+    if token.kind == MusicTokenKind.GRACE_GROUP:
+        if token.children and all(child.kind in _MARK_KINDS for child in token.children):
+            first = token.children[0]
+            return first.kind.value, first.value or first.raw
+        if _grace_group_has_musical_child(token):
+            return "grace", token.raw
+    return None
 
 
-def _paired_construct(
+def _resolve_delimiter_pair(
     tokens: tuple[MusicToken, ...],
     token_to_event_index: dict[int, int],
-    opener_index: int,
+    pair: DelimiterPair,
     closer_index: int,
-    opener_kind: MusicTokenKind,
-    next_id: Callable[[str, MusicToken | None], str],
+    next_id: Callable[[str, MusicToken], str],
     *,
-    outer_pair_index: int | None = None,
-) -> SemanticConstruct | None:
-    if opener_kind == MusicTokenKind.BRACKET_START and tokens[opener_index].attached_to_previous:
+    is_tie: bool,
+) -> SemanticConstruct | SingletonParenthesisProvenance | None:
+    opener_index = pair.opener_index
+    opener = tokens[opener_index]
+    opener_kind = opener.kind
+    if opener_kind == MusicTokenKind.BRACKET_START and opener.attached_to_previous:
         start = _previous_visible_event_index(tokens, token_to_event_index, opener_index)
     else:
         start = _first_visible_event_index(
@@ -261,13 +170,7 @@ def _paired_construct(
     if opener_kind == MusicTokenKind.TUPLET_START:
         kind = "tuplet"
     elif opener_kind == MusicTokenKind.SPAN_START:
-        close_note = _previous_musical_token_with_index(tokens, closer_index + 1)
-        kind = (
-            "tie"
-            if close_note is not None
-            and _span_close_is_tie(tokens, opener_index, close_note[0], close_note[1])
-            else "slur"
-        )
+        kind = "tie" if is_tie else "slur"
     elif opener_kind == MusicTokenKind.BLOCK_START:
         kind = "block"
     else:
@@ -275,53 +178,36 @@ def _paired_construct(
     if start is None or end is None:
         return None
     visual_endpoints: tuple[int, int] | None = None
-    rescued_singleton = False
-    source_closer_index = closer_index
     if opener_kind == MusicTokenKind.SPAN_START and start == end:
         visual_endpoints = _attached_inner_span_visual_endpoints(
             tokens,
             token_to_event_index,
             opener_index,
             closer_index,
-            outer_pair_index=outer_pair_index,
+            outer_pair_index=pair.enclosing_span_index,
         )
-        if visual_endpoints is None and outer_pair_index is None:
-            recovered = _unmatched_singleton_span_visual_endpoints(
-                tokens,
-                token_to_event_index,
-                opener_index,
-                closer_index,
-            )
-            if recovered is not None:
-                visual_endpoints, source_closer_index = recovered
-                if _has_dotted_orphan_close(tokens, source_closer_index):
-                    kind = "tie"
-                    rescued_singleton = True
         if visual_endpoints is None:
-            return None
+            return SingletonParenthesisProvenance(
+                source_span=SourceSpan(opener.span.start, tokens[closer_index].span.end),
+                source_text="".join(token.raw for token in tokens[opener_index : closer_index + 1]),
+                start_event_index=start,
+                end_event_index=end,
+                preceding_event_index=_previous_visible_event_index(
+                    tokens, token_to_event_index, opener_index
+                ),
+            )
         start, end = visual_endpoints
     event_indices = _visible_event_indices(
         tokens,
         token_to_event_index,
         opener_index + 1,
-        source_closer_index,
+        closer_index,
     )
     if start not in event_indices:
         event_indices.insert(0, start)
     if end not in event_indices:
         event_indices.append(end)
-    roles: list[tuple[int, str]] = []
-    for event_index in event_indices:
-        if event_index == start:
-            roles.append((event_index, "start"))
-        elif event_index == end:
-            roles.append((event_index, "end"))
-        else:
-            roles.append((event_index, "inside"))
-    if start == end:
-        roles = [(start, "single")]
-    opener = tokens[opener_index]
-    closer = tokens[source_closer_index]
+    closer = tokens[closer_index]
     is_bracket = opener_kind == MusicTokenKind.BRACKET_START
     construct_id = next_id(kind, opener)
     return SemanticConstruct(
@@ -333,16 +219,35 @@ def _paired_construct(
         event_indices=tuple(event_indices),
         value=opener.value,
         source_text="".join(
-            token.raw for token in tokens[opener_index : source_closer_index + 1]
+            token.raw for token in tokens[opener_index : closer_index + 1]
         ),
-        role_by_event_index=tuple(roles),
-        visual_only=visual_endpoints is not None and not rescued_singleton,
+        role_by_event_index=_span_roles(event_indices, start, end),
+        visual_only=visual_endpoints is not None,
         ending_plus_count=(
             model_brackets.leading_bracket_plus_count(tokens, opener_index, closer_index)
             if is_bracket
             else 0
         ),
     )
+
+
+def _span_roles(indices: list[int], start: int, end: int) -> tuple[tuple[int, str], ...]:
+    if start == end:
+        return ((start, "single"),)
+    roles = {start: "start", end: "end"}
+    return tuple((index, roles.get(index, "inside")) for index in indices)
+
+
+def _first_token_for_event(token_to_event_index: dict[int, int], event: int) -> int | None:
+    # A merged barline maps two tokens to the same event.
+    return next((i for i, value in token_to_event_index.items() if value == event), None)
+
+
+def _singleton_opener(
+    tokens: tuple[MusicToken, ...], singleton: SingletonParenthesisProvenance,
+) -> int | None:
+    offset = singleton.source_span.start.offset
+    return next((i for i, token in enumerate(tokens) if token.span.start.offset == offset), None)
 
 
 def _attached_inner_span_visual_endpoints(
@@ -372,99 +277,54 @@ def _attached_inner_span_visual_endpoints(
     return start, end
 
 
-def _rescue_discarded_singleton(
+def _finish_pending_curve(
     tokens: tuple[MusicToken, ...],
     token_to_event_index: dict[int, int],
-    closer_index: int,
-    discarded_singletons: list[SingletonParenthesisProvenance],
-    next_id: Callable[[str, MusicToken | None], str],
-) -> SemanticConstruct | None:
-    """Recover the dotted orphan-close form without promoting plain singletons."""
-    if not discarded_singletons:
+    opener: int,
+    first_close: int,
+    singleton: SingletonParenthesisProvenance,
+    closer: int,
+    next_id: Callable[[str, MusicToken], str],
+    first_close_is_tie: bool,
+) -> tuple[SemanticConstruct, bool] | None:
+    immediate_close = closer == first_close + 2 and tokens[closer].attached_to_previous
+    dotted = (
+        closer + 1 < len(tokens) and tokens[closer + 1].kind == MusicTokenKind.MODIFIER
+        and tokens[closer + 1].attached_to_previous and tokens[closer + 1].raw == "."
+    )
+    if not (immediate_close or dotted):
         return None
-    if not _has_dotted_orphan_close(tokens, closer_index):
+    start = singleton.start_event_index
+    end = _previous_visible_event_index(tokens, token_to_event_index, closer)
+    if end is None or start == end:
         return None
-    singleton = discarded_singletons[-1]
-    end_event_index = _previous_visible_event_index(
-        tokens,
-        token_to_event_index,
-        closer_index,
-    )
-    if end_event_index is None or end_event_index == singleton.start_event_index:
+    first = _first_token_for_event(token_to_event_index, start)
+    last = _first_token_for_event(token_to_event_index, end)
+    if first is None or last is None:
         return None
-    start_token_index = next(
-        (
-            index
-            for index, event_index in token_to_event_index.items()
-            if event_index == singleton.start_event_index
-        ),
-        None,
+    adjacent = (
+        immediate_close and tokens[first].is_duration_bearing and last == closer - 1
+        and _same_tie_note(tokens[first], tokens[last])
     )
-    end_token_index = next(
-        (
-            index
-            for index, event_index in token_to_event_index.items()
-            if event_index == end_event_index
-        ),
-        None,
-    )
-    if start_token_index is None or end_token_index is None:
+    if not adjacent and not dotted:
         return None
-    event_indices = _visible_event_indices(
-        tokens,
-        token_to_event_index,
-        start_token_index,
-        end_token_index + 1,
+    kind = "tie" if dotted or first_close_is_tie else "slur"
+    indices = _visible_event_indices(tokens, token_to_event_index, first, last + 1)
+    curve = SemanticConstruct(
+        construct_id=next_id(kind, tokens[opener if adjacent else closer]),
+        kind=kind,
+        source_span=SourceSpan(tokens[opener].span.start, tokens[closer].span.end),
+        source_text="".join(token.raw for token in tokens[opener : closer + 1]),
+        start_event_index=start,
+        end_event_index=end,
+        event_indices=tuple(indices),
+        role_by_event_index=_span_roles(indices, start, end),
+        value=tokens[opener].value if adjacent else None,
+        visual_only=not dotted,
     )
-    if singleton.start_event_index not in event_indices:
-        event_indices.insert(0, singleton.start_event_index)
-    if end_event_index not in event_indices:
-        event_indices.append(end_event_index)
-    roles = tuple(
-        (
-            event_index,
-            "start"
-            if event_index == singleton.start_event_index
-            else "end"
-            if event_index == end_event_index
-            else "inside",
-        )
-        for event_index in event_indices
-    )
-    opener_index = next(
-        (
-            index
-            for index, token in enumerate(tokens)
-            if token.span.start.offset == singleton.source_span.start.offset
-        ),
-        None,
-    )
-    if opener_index is None:
-        return None
-    discarded_singletons.pop()
-    closer = tokens[closer_index]
-    return SemanticConstruct(
-        construct_id=next_id("tie", closer),
-        kind="tie",
-        source_span=SourceSpan(singleton.source_span.start, closer.span.end),
-        start_event_index=singleton.start_event_index,
-        end_event_index=end_event_index,
-        event_indices=tuple(event_indices),
-        source_text="".join(token.raw for token in tokens[opener_index : closer_index + 1]),
-        role_by_event_index=roles,
-    )
-
-
-def _has_dotted_orphan_close(tokens: tuple[MusicToken, ...], closer_index: int) -> bool:
-    suffix_index = closer_index + 1
-    if suffix_index >= len(tokens):
-        return False
-    suffix = tokens[suffix_index]
-    return (
-        suffix.kind == MusicTokenKind.MODIFIER
-        and suffix.raw == "."
-        and suffix.attached_to_previous
-    )
+    # An adjacent curve originally finished at the first close. The dotted orphan
+    # still gets its single opportunity to rescue an earlier discarded singleton.
+    return curve, adjacent and dotted
 
 
 def _promote_singleton_anchor(
@@ -472,7 +332,7 @@ def _promote_singleton_anchor(
     token_to_event_index: dict[int, int],
     constructs: list[SemanticConstruct],
     discarded_singletons: list[SingletonParenthesisProvenance],
-    next_id: Callable[[str, MusicToken | None], str],
+    next_id: Callable[[str, MusicToken], str],
 ) -> tuple[list[SemanticConstruct], list[SingletonParenthesisProvenance]]:
     """Draw a lone same-pitch singleton as the enclosing span's visual anchor."""
     for singleton in tuple(discarded_singletons):
@@ -481,12 +341,7 @@ def _promote_singleton_anchor(
             for parent in constructs
             if parent.kind in {"tie", "slur"}
             and not parent.visual_only
-            and parent.start_event_index is not None
-            and parent.end_event_index is not None
-            and parent.source_span.start.offset < singleton.source_span.start.offset
-            and singleton.source_span.end.offset < parent.source_span.end.offset
-            and parent.start_event_index <= singleton.start_event_index
-            and singleton.end_event_index <= parent.end_event_index
+            and _strictly_contains(parent, singleton)
         ]
         if not parents:
             continue
@@ -501,10 +356,7 @@ def _promote_singleton_anchor(
         siblings = [
             item
             for item in discarded_singletons
-            if parent.source_span.start.offset < item.source_span.start.offset
-            and item.source_span.end.offset < parent.source_span.end.offset
-            and parent_start <= item.start_event_index
-            and item.end_event_index <= parent_end
+            if _strictly_contains(parent, item)
         ]
         if len(siblings) != 1:
             continue
@@ -517,30 +369,9 @@ def _promote_singleton_anchor(
         )
         if has_other_child:
             continue
-        start_token_index = next(
-            (
-                index
-                for index, event_index in token_to_event_index.items()
-                if event_index == parent.start_event_index
-            ),
-            None,
-        )
-        end_token_index = next(
-            (
-                index
-                for index, event_index in token_to_event_index.items()
-                if event_index == singleton.start_event_index
-            ),
-            None,
-        )
-        opener_index = next(
-            (
-                index
-                for index, token in enumerate(tokens)
-                if token.span.start.offset == singleton.source_span.start.offset
-            ),
-            None,
-        )
+        start_token_index = _first_token_for_event(token_to_event_index, parent_start)
+        end_token_index = _first_token_for_event(token_to_event_index, singleton.start_event_index)
+        opener_index = _singleton_opener(tokens, singleton)
         if (
             start_token_index is None
             or end_token_index is None
@@ -567,50 +398,6 @@ def _promote_singleton_anchor(
         )
         discarded_singletons.remove(singleton)
     return constructs, discarded_singletons
-
-
-def _unmatched_singleton_span_visual_endpoints(
-    tokens: tuple[MusicToken, ...],
-    token_to_event_index: dict[int, int],
-    opener_index: int,
-    closer_index: int,
-) -> tuple[tuple[int, int], int] | None:
-    """Recover a same-pitch span closed on the immediately following note.
-
-    A legacy export can encode ``(note) same-note)`` as a singleton span plus
-    an attached close on the following note.  The first close is paired by the
-    parser, leaving the attached close unmatched even though the reference
-    draws the segment between the two notes.  Keep this recovery narrow:
-    there must be one following musical token, its attached tokens must begin
-    with a span close, and both notes must have the same pitch/octave.
-    """
-
-    start_token = _first_musical_token_with_index(tokens, opener_index + 1, closer_index)
-    if start_token is None:
-        return None
-    next_token = _first_musical_token_with_index(tokens, closer_index + 1, len(tokens) - 1)
-    if next_token is None:
-        return None
-    start_index, start_note = start_token
-    next_index, next_note = next_token
-    if start_index == next_index or not _same_tie_note(start_note, next_note):
-        return None
-    if next_index != closer_index + 1:
-        return None
-    attached_close_index = next_index + 1
-    if attached_close_index >= len(tokens):
-        return None
-    attached_close = tokens[attached_close_index]
-    if (
-        attached_close.kind != MusicTokenKind.SPAN_END
-        or not attached_close.attached_to_previous
-    ):
-        return None
-    start = token_to_event_index.get(start_index)
-    end = token_to_event_index.get(next_index)
-    if start is None or end is None:
-        return None
-    return (start, end), attached_close_index
 
 
 def _annotate_construct_roles(

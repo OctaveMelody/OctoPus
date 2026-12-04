@@ -17,8 +17,20 @@ from octopus.normalization.types import (
 from octopus.parser.source import SourceSpan
 
 
+@dataclass(slots=True, kw_only=True)
+class _SourceExtent:
+    first_span: SourceSpan | None = None
+    last_span: SourceSpan | None = None
+
+    def add_span(self, span: SourceSpan) -> None:
+        if self.first_span is None or span.start.offset < self.first_span.start.offset:
+            self.first_span = span
+        if self.last_span is None or span.end.offset > self.last_span.end.offset:
+            self.last_span = span
+
+
 @dataclass(slots=True)
-class _VoiceBuilder:
+class _VoiceBuilder(_SourceExtent):
     voice: int
     name: str | None = None
     declared_names: list[str] = field(default_factory=list)
@@ -28,14 +40,6 @@ class _VoiceBuilder:
     lyrics: list[LyricLineModel] = field(default_factory=list)
     constructs: list[SemanticConstruct] = field(default_factory=list)
     line_names: dict[int, str] = field(default_factory=dict)
-    first_span: SourceSpan | None = None
-    last_span: SourceSpan | None = None
-
-    def add_span(self, span: SourceSpan) -> None:
-        if self.first_span is None or span.start.offset < self.first_span.start.offset:
-            self.first_span = span
-        if self.last_span is None or span.end.offset > self.last_span.end.offset:
-            self.last_span = span
 
     def finalize(self) -> VoiceModel:
         return VoiceModel(
@@ -53,21 +57,12 @@ class _VoiceBuilder:
 
 
 @dataclass(slots=True)
-class _SystemBuilder:
+class _SystemBuilder(_SourceExtent):
     index: int
-    page_index: int = 1
     voices: dict[int, _VoiceBuilder] = field(default_factory=dict)
     voice_groups: tuple[VoiceGroupModel, ...] = ()
     music_line_numbers: list[int] = field(default_factory=list)
     lyric_line_numbers: list[int] = field(default_factory=list)
-    first_span: SourceSpan | None = None
-    last_span: SourceSpan | None = None
-
-    def add_span(self, span: SourceSpan) -> None:
-        if self.first_span is None or span.start.offset < self.first_span.start.offset:
-            self.first_span = span
-        if self.last_span is None or span.end.offset > self.last_span.end.offset:
-            self.last_span = span
 
     def voice(self, number: int) -> _VoiceBuilder:
         builder = self.voices.get(number)
@@ -88,17 +83,9 @@ class _SystemBuilder:
 
 
 @dataclass(slots=True)
-class _PageBuilder:
+class _PageBuilder(_SourceExtent):
     index: int
     systems: list[_SystemBuilder] = field(default_factory=list)
-    first_span: SourceSpan | None = None
-    last_span: SourceSpan | None = None
-
-    def add_span(self, span: SourceSpan) -> None:
-        if self.first_span is None or span.start.offset < self.first_span.start.offset:
-            self.first_span = span
-        if self.last_span is None or span.end.offset > self.last_span.end.offset:
-            self.last_span = span
 
     def finalize(self) -> PageModel:
         return PageModel(

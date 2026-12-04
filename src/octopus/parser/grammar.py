@@ -15,11 +15,11 @@ from .ast import (
     LineNode,
     LyricLine,
     MusicLine,
-    MusicTokenKind,
     PageBreakLine,
     ScoreDocument,
     UnknownLine,
 )
+from .delimiters import DELIMITER_CLOSERS, OPENING_KINDS, delimiter_family
 from .diagnostics import DiagnosticSeverity, DiagnosticSink
 from .lexer import lex_lyrics, lex_music
 from .source import SourceSpan
@@ -43,11 +43,7 @@ def parse_code(code: str, source_path: str | None = None) -> ScoreDocument:
     diagnostics = DiagnosticSink()
     lines: list[LineNode] = []
     offset = 0
-    physical_lines = code.splitlines(keepends=True)
-    if not physical_lines and code == "":
-        return ScoreDocument(source_path, code, (), ())
-
-    for line_number, physical_line in enumerate(physical_lines, start=1):
+    for line_number, physical_line in enumerate(code.splitlines(keepends=True), start=1):
         raw = physical_line.rstrip("\r\n")
         lines.append(_parse_line(raw, line_number, offset, diagnostics))
         offset += len(physical_line)
@@ -80,36 +76,27 @@ def _parse_line(
     colon = raw.find(":")
     if colon >= 0:
         prefix = raw[:colon].strip()
-        body_start = colon + 1
-        while body_start < len(raw) and raw[body_start].isspace():
-            body_start += 1
-        body = raw[body_start:]
-        body_column = body_start + 1
+        body = raw[colon + 1 :].lstrip()
+        body_column = len(raw) - len(body) + 1
         music_match = _MUSIC_PREFIX_RE.fullmatch(prefix)
-        if music_match:
-            voice = _parse_voice_number(
-                music_match.group("voice"), line_span, raw, diagnostics
-            )
-            if voice is None:
-                return UnknownLine(LineKind.UNKNOWN, raw, line_span)
-            music_tokens = lex_music(body, line_number, body_column, line_offset, diagnostics)
-            return MusicLine(
-                LineKind.MUSIC,
-                raw,
-                line_span,
-                voice,
-                music_match.group("bracket_name") or music_match.group("quoted_name") or None,
-                body,
-                music_tokens,
-                source_voice=voice if music_match.group("voice") else 1,
-            )
         lyric_match = _LYRIC_PREFIX_RE.fullmatch(prefix)
-        if lyric_match:
-            voice = _parse_voice_number(
-                lyric_match.group("voice"), line_span, raw, diagnostics
-            )
+        line_match = music_match if music_match is not None else lyric_match
+        if line_match is not None:
+            voice = _parse_voice_number(line_match.group("voice"), line_span, raw, diagnostics)
             if voice is None:
                 return UnknownLine(LineKind.UNKNOWN, raw, line_span)
+            if music_match:
+                music_tokens = lex_music(body, line_number, body_column, line_offset, diagnostics)
+                return MusicLine(
+                    LineKind.MUSIC,
+                    raw,
+                    line_span,
+                    voice,
+                    music_match.group("bracket_name") or music_match.group("quoted_name") or None,
+                    body,
+                    music_tokens,
+                    source_voice=voice if music_match.group("voice") else 1,
+                )
             lyric_tokens = lex_lyrics(body, line_number, body_column, line_offset, diagnostics)
             return LyricLine(LineKind.LYRIC, raw, line_span, voice, body, lyric_tokens)
         if _HEADER_PREFIX_RE.fullmatch(prefix):
@@ -151,20 +138,11 @@ def _validate_delimiters(lines: list[LineNode], diagnostics: DiagnosticSink) -> 
         if not isinstance(line, MusicLine):
             continue
         for token in line.tokens:
-            if token.kind in {
-                MusicTokenKind.SPAN_START,
-                MusicTokenKind.TUPLET_START,
-                MusicTokenKind.BLOCK_START,
-                MusicTokenKind.BRACKET_START,
-            }:
-                family = _delimiter_family(token.kind)
+            if token.kind in OPENING_KINDS:
+                family = delimiter_family(token.kind)
                 stacks.setdefault((line.voice, family), []).append(token)
-            elif token.kind in {
-                MusicTokenKind.SPAN_END,
-                MusicTokenKind.BLOCK_END,
-                MusicTokenKind.BRACKET_END,
-            }:
-                family = _delimiter_family(token.kind)
+            elif token.kind in DELIMITER_CLOSERS:
+                family = delimiter_family(token.kind)
                 stack = stacks.setdefault((line.voice, family), [])
                 if stack:
                     stack.pop()
@@ -187,10 +165,3 @@ def _validate_delimiters(lines: list[LineNode], diagnostics: DiagnosticSink) -> 
                 token.raw,
                 "Preserved the opening token through end of document",
             )
-
-def _delimiter_family(kind: MusicTokenKind) -> str:
-    if kind in {MusicTokenKind.SPAN_START, MusicTokenKind.TUPLET_START, MusicTokenKind.SPAN_END}:
-        return "span"
-    if kind in {MusicTokenKind.BLOCK_START, MusicTokenKind.BLOCK_END}:
-        return "block"
-    return "bracket"

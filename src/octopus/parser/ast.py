@@ -68,6 +68,10 @@ class MusicToken:
     attached_to_previous: bool = False
     children: tuple[MusicToken, ...] = ()
 
+    @property
+    def is_duration_bearing(self) -> bool:
+        return self.kind in {MusicTokenKind.NOTE, MusicTokenKind.REST, MusicTokenKind.RHYTHM_NOTE}
+
 
 @dataclass(frozen=True, slots=True)
 class LyricToken:

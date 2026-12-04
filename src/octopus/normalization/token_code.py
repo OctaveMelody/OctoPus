@@ -7,8 +7,10 @@ from octopus.parser.ast import (
     MusicToken,
     MusicTokenKind,
 )
+from octopus.parser.delimiters import OPENING_KINDS
 
 _BARLINE_CODE_MAP = {
+    "|/": "|n",
     "|:": "|z",
     ":|": "|y",
     ":|:": "|l",
@@ -17,81 +19,51 @@ _BARLINE_CODE_MAP = {
     "|*": "|w",
 }
 
+_SUFFIX_KINDS = {
+    MusicTokenKind.SPAN_END, MusicTokenKind.BRACKET_END,
+    MusicTokenKind.MODIFIER, MusicTokenKind.DECORATION,
+}
+_BAR_SUFFIX_KINDS = {MusicTokenKind.BRACKET_START, MusicTokenKind.ANNOTATION}
+_BLOCK_PREFIX_KINDS = _SUFFIX_KINDS | _BAR_SUFFIX_KINDS | {MusicTokenKind.BLOCK_END}
+
 
 def _rendered_code(tokens: tuple[MusicToken, ...], token_index: int) -> str:
     token = tokens[token_index]
     code = _code_fragment(token, _first_attached_token(tokens, token_index))
-    if token.kind in {
-        MusicTokenKind.NOTE,
-        MusicTokenKind.REST,
-        MusicTokenKind.HIDDEN_REST,
-        MusicTokenKind.RHYTHM_NOTE,
-        MusicTokenKind.BARLINE,
-        MusicTokenKind.EXTENSION,
-    }:
-        opener_kinds = {
-            MusicTokenKind.SPAN_START,
-            MusicTokenKind.TUPLET_START,
-            MusicTokenKind.BRACKET_START,
-        }
-        if token_index > 0:
-            opener_fragments: list[str] = []
-            scan = token_index - 1
-            while scan >= 0 and tokens[scan].kind in opener_kinds | {MusicTokenKind.BLOCK_START}:
-                if tokens[scan].kind != MusicTokenKind.BLOCK_START:
-                    opener_fragments.append(_code_fragment(tokens[scan]))
-                scan -= 1
-            opener_fragments.reverse()
-            openers = "".join(opener_fragments)
-            pitch_end = next(
-                (index + 1 for index, char in enumerate(code) if char.isdigit()),
-                len(code),
-            )
-            if token.kind == MusicTokenKind.BARLINE and token.raw == "|*" and openers:
-                code = f"|{openers}*"
-            else:
-                code = code[:pitch_end] + openers + code[pitch_end:]
-        next_index = token_index + 1
-        attached_kinds = {
-            MusicTokenKind.SPAN_END,
-            MusicTokenKind.BRACKET_END,
-            MusicTokenKind.MODIFIER,
-            MusicTokenKind.DECORATION,
-        }
-        if token.kind == MusicTokenKind.BARLINE:
-            attached_kinds |= {
-                MusicTokenKind.BRACKET_START,
-                MusicTokenKind.DECORATION,
-                MusicTokenKind.ANNOTATION,
-                MusicTokenKind.MODIFIER,
-            }
-        skip_kinds = {MusicTokenKind.GRACE_GROUP, MusicTokenKind.BLOCK_END}
-        if token.kind != MusicTokenKind.BARLINE:
-            skip_kinds |= {MusicTokenKind.ANNOTATION}
-        while next_index < len(tokens):
-            next_token = tokens[next_index]
-            if not next_token.attached_to_previous:
-                break
-            if next_token.kind in skip_kinds:
-                next_index += 1
-                continue
-            if next_token.kind in attached_kinds:
-                code += _code_fragment(next_token)
-                next_index += 1
-                continue
+    if not model_brackets.is_visible_music_token(token):
+        return code
+
+    start = token_index
+    while start > 0 and tokens[start - 1].kind in OPENING_KINDS:
+        start -= 1
+    openers = "".join(
+        _code_fragment(opener) for opener in tokens[start:token_index]
+        if opener.kind != MusicTokenKind.BLOCK_START
+    )
+    is_bar = token.kind == MusicTokenKind.BARLINE
+    if openers:
+        if is_bar and token.raw == "|*":
+            code = f"|{openers}*"
+        else:
+            pitch_end = next((i + 1 for i, ch in enumerate(code) if ch.isdigit()), len(code))
+            code = code[:pitch_end] + openers + code[pitch_end:]
+
+    for index in range(token_index + 1, len(tokens)):
+        mark = tokens[index]
+        if not mark.attached_to_previous:
             break
-        if token.kind == MusicTokenKind.BARLINE:
-            following = _following_block_opener(tokens, token_index)
-            if (
-                following is not None
-                and "&dsb_a" not in code
-            ):
-                if following.value == "dsb":
-                    code += "&dsb_a"
-                elif following.value == "bz":
-                    code += f"&dsb_a&{following.value}"
-                elif following.value is None:
-                    code += "&dsb_a"
+        if mark.kind in {MusicTokenKind.GRACE_GROUP, MusicTokenKind.BLOCK_END}:
+            continue
+        if mark.kind == MusicTokenKind.ANNOTATION and not is_bar:
+            continue
+        if mark.kind not in _SUFFIX_KINDS and not (is_bar and mark.kind in _BAR_SUFFIX_KINDS):
+            break
+        code += _code_fragment(mark)
+
+    if is_bar and "&dsb_a" not in code:
+        block = _following_block_opener(tokens, token_index)
+        if block is not None:
+            code += "&dsb_a&bz" if block.value == "bz" else "&dsb_a"
     return code
 
 
@@ -100,33 +72,16 @@ def _code_fragment(
     attached_next: MusicToken | None = None,
 ) -> str:
     if token.kind == MusicTokenKind.BARLINE:
-        if token.raw == "|/" and attached_next is not None:
-            if attached_next.kind == MusicTokenKind.BRACKET_START:
-                return "|n"
-            if attached_next.kind == MusicTokenKind.BRACKET_END:
-                return "|j"
-        if token.raw == ":|" and attached_next is not None:
-            if attached_next.kind == MusicTokenKind.BRACKET_END:
-                return "|y"
-        if token.raw == "|/":
-            return "|n"
+        if token.raw == "|/" and attached_next and attached_next.kind == MusicTokenKind.BRACKET_END:
+            return "|j"
         return _BARLINE_CODE_MAP.get(token.raw, token.raw)
     if token.kind == MusicTokenKind.TUPLET_START:
         return token.raw if token.value is not None else "(ys"
-    if token.kind == MusicTokenKind.EXTENSION:
-        return token.raw.replace("<", "").replace(">", "")
-    if token.kind in {
-        MusicTokenKind.NOTE,
-        MusicTokenKind.REST,
-        MusicTokenKind.HIDDEN_REST,
-        MusicTokenKind.RHYTHM_NOTE,
-    }:
+    if model_brackets.is_visible_music_token(token) or token.kind == MusicTokenKind.MODIFIER:
         return token.raw.replace("<", "").replace(">", "")
     if token.kind == MusicTokenKind.ANNOTATION and len(token.raw) >= 2:
         if token.raw.startswith('"') and token.raw.endswith('"'):
             return f"'{token.raw[1:-1]}'"
-    if token.kind == MusicTokenKind.MODIFIER:
-        return token.raw.replace("<", "").replace(">", "")
     return token.raw
 
 
@@ -146,22 +101,11 @@ def _following_block_opener(
 ) -> MusicToken | None:
     scan = token_index + 1
     skipped_attached = False
-    skippable_attached = {
-        MusicTokenKind.SPAN_END,
-        MusicTokenKind.BLOCK_END,
-        MusicTokenKind.BRACKET_END,
-        MusicTokenKind.BRACKET_START,
-        MusicTokenKind.ANNOTATION,
-        MusicTokenKind.DECORATION,
-        MusicTokenKind.MODIFIER,
-    }
     while scan < len(tokens):
         token = tokens[scan]
         if token.kind == MusicTokenKind.BLOCK_START and token.value in {None, "bz", "dsb"}:
             return token
-        if model_brackets.is_visible_music_token(token):
-            return None
-        if token.attached_to_previous and token.kind in skippable_attached:
+        if token.attached_to_previous and token.kind in _BLOCK_PREFIX_KINDS:
             skipped_attached = True
             scan += 1
             continue
