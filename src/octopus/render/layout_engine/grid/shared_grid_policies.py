@@ -16,6 +16,7 @@ from octopus.render.layout_engine.visibility import is_synthetic_hidden_rest_pla
 
 from .beat_grid import TIMED_KINDS, four_voice_majority_beat_shape
 from .grid_policies import split_measures
+from .shared_grid_rules import shared_grid_rule_matches
 
 
 def uses_primary_modified_ending_grid(
@@ -105,12 +106,11 @@ def uses_primary_parallel_voice_denominator_grid(
     rows: Sequence[Sequence[LayoutEvent]],
     visible_lyric_profile_indices: Sequence[int],
 ) -> bool:
-    return (
-        len(rows) == 4
-        and list(visible_lyric_profile_indices) == [0, 1]
-        and len({len(row) for row in rows}) > 1
-        and shared_measure_durations_match(rows)
-        and shared_row_rhythm_signature(rows[0]) == shared_row_rhythm_signature(rows[2])
+    """Four-row group where the primary row's denominator owns the grid."""
+    return shared_grid_rule_matches(
+        "primary_parallel_voice_denominator",
+        rows,
+        visible_lyric_profile_indices=visible_lyric_profile_indices,
     )
 
 
@@ -256,19 +256,9 @@ def uses_three_voice_interleaved_lyric_grid(
     measure durations are part of the source topology; other three-row lyric
     arrangements remain on the legacy projection until separately evidenced.
     """
-    if len(rows) != 3 or any(not row for row in rows):
-        return False
-    if not shared_measure_durations_match(rows):
-        return False
-    visible_lyric_rows = tuple(
-        any(
-            bool(text)
-            for texts in lyric_text_by_voice.get(row[0].voice, {}).values()
-            for text in texts
-        )
-        for row in rows
+    return shared_grid_rule_matches(
+        "three_voice_interleaved_lyric", rows, lyric_text_by_voice=lyric_text_by_voice
     )
-    return visible_lyric_rows == (True, False, True)
 
 
 def uses_three_voice_dotted_primary_lyric_grid(
@@ -276,21 +266,8 @@ def uses_three_voice_dotted_primary_lyric_grid(
     lyric_text_by_voice: Mapping[int, Mapping[tuple[int, int], Sequence[str]]],
 ) -> bool:
     """Return whether a dotted primary row owns the measured three-row grid."""
-    if len(rows) != 3 or any(not row for row in rows):
-        return False
-    if not shared_measure_durations_match(rows):
-        return False
-    visible_lyric_rows = tuple(
-        any(
-            bool(text)
-            for texts in lyric_text_by_voice.get(row[0].voice, {}).values()
-            for text in texts
-        )
-        for row in rows
-    )
-    return (
-        visible_lyric_rows == (True, True, False)
-        and "." in rows[0][0].event.code
+    return shared_grid_rule_matches(
+        "three_voice_dotted_primary_lyric", rows, lyric_text_by_voice=lyric_text_by_voice
     )
 
 
