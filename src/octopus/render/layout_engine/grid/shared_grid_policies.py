@@ -463,117 +463,36 @@ def uses_synthetic_hidden_rest_pre_barline_release(row: Sequence[LayoutEvent]) -
 def uses_lyric_unequal_slot_duration_grid(
     rows: Sequence[Sequence[LayoutEvent]], visible_lyric_rows: Sequence[bool]
 ) -> bool:
-    if len(rows) != 2 or list(visible_lyric_rows) != [True, True]:
-        return False
-    uses_leading_rest = (
-        rows[0][0].event.kind in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
-        and rows[1][0].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-    )
-    uses_dual_parenthesized_openers = all(
-        row[0].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-        and "(" in row[0].event.code
-        for row in rows
-    )
-    uses_two_slash_terminal_closer = (
-        rows[1][-2].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-        and ")" in rows[1][-2].event.code
-        and rows[1][-2].event.duration_slashes == 2
-    )
-    uses_matching_opener_terminal = (
-        rows[0][0].event.code == rows[1][0].event.code
-        and uses_two_slash_terminal_closer
-    )
-    uses_rest_owned_terminal = (
-        all(row[0].event.kind == MusicTokenKind.REST and row[0].event.code == "0" for row in rows)
-        and sum(row[-2].event.kind == MusicTokenKind.REST for row in rows) == 1
-    )
-    uses_parenthesized_opener_rest_tail = (
-        rows[0][0].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-        and "(" in rows[0][0].event.code
-        and rows[1][0].event.kind == MusicTokenKind.REST
-        and rows[1][-2].event.kind == MusicTokenKind.REST
-    )
-    return (
-        ((uses_leading_rest or uses_dual_parenthesized_openers) and uses_two_slash_terminal_closer)
-        or uses_matching_opener_terminal
-        or uses_rest_owned_terminal
-        or (
-            uses_parenthesized_opener_rest_tail
-            and rows[0][-2].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-        )
+    """Dual-lyric pair whose terminal/opener marks share unequal slots."""
+    return shared_grid_rule_matches(
+        "lyric_unequal_slot_duration", rows, visible_lyric_rows=visible_lyric_rows
     )
 
 
 def uses_single_lyric_unequal_slot_duration_grid(
     rows: Sequence[Sequence[LayoutEvent]], visible_lyric_rows: Sequence[bool]
 ) -> bool:
-    if len(rows) != 2 or list(visible_lyric_rows) != [True, False]:
-        return False
-    if len({len(row) for row in rows}) == 1 or not shared_measure_durations_match(rows):
-        return False
-    if any(row[-1].event.kind != MusicTokenKind.BARLINE for row in rows):
-        return False
-    uses_slash_started_rest_tail = (
-        all(
-            row[0].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-            and row[0].event.duration_slashes == 1
-            for row in rows
-        )
-        and all(
-            row[-2].event.kind in {MusicTokenKind.REST, MusicTokenKind.EXTENSION}
-            and row[-2].event.code == "-"
-            for row in rows
-        )
+    """Single-lyric pair with equal measure totals and unequal row lengths."""
+    return shared_grid_rule_matches(
+        "single_lyric_unequal_slot_duration", rows, visible_lyric_rows=visible_lyric_rows
     )
-    uses_matching_dotted_closers = (
-        rows[0][0].event.code == rows[1][0].event.code
-        and all(
-            row[-2].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-            and "." in row[-2].event.code
-            and ")" in row[-2].event.code
-            for row in rows
-        )
-    )
-    return uses_slash_started_rest_tail or uses_matching_dotted_closers
 
 
 def uses_single_lyric_compound_grid(
     rows: Sequence[Sequence[LayoutEvent]], visible_lyric_rows: Sequence[bool]
 ) -> bool:
-    if len(rows) != 2 or list(visible_lyric_rows) != [True, False]:
-        return False
-    bar_slots = {
-        tuple(index for index, item in enumerate(row) if item.event.kind == MusicTokenKind.BARLINE)
-        for row in rows
-    }
-    return (
-        len({len(row) for row in rows}) == 1
-        and len(bar_slots) == 1
-        and min((len(slots) for slots in bar_slots), default=0) >= 2
+    """Equal-length rows sharing aligned bar slots with at least two measures."""
+    return shared_grid_rule_matches(
+        "single_lyric_compound", rows, visible_lyric_rows=visible_lyric_rows
     )
 
 
 def uses_alternating_four_voice_lyric_grid(
     rows: Sequence[Sequence[LayoutEvent]], visible_lyric_rows: Sequence[bool]
 ) -> bool:
-    return (
-        len(rows) == 4
-        and list(visible_lyric_rows) == [True, False, True, False]
-        and len({len(row) for row in rows}) == 1
-        and len(
-            {
-                tuple(
-                    index
-                    for index, item in enumerate(row)
-                    if item.event.kind == MusicTokenKind.BARLINE
-                )
-                for row in rows
-            }
-        )
-        == 1
-        and min(sum(item.event.kind == MusicTokenKind.BARLINE for item in row) for row in rows) >= 8
-        and all(row[0].event.kind != MusicTokenKind.BARLINE for row in rows)
-        and shared_measure_durations_match(rows)
+    """Four alternating lyric rows sharing one eight-measure slot grid."""
+    return shared_grid_rule_matches(
+        "alternating_four_voice_lyric", rows, visible_lyric_rows=visible_lyric_rows
     )
 
 
