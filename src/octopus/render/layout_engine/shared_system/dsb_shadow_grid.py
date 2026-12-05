@@ -37,6 +37,38 @@ class _MixedBlockSpec:
     ends_at_barline: bool
 
 
+def _barline_ordinal(row: list[LayoutEvent], item_index: int) -> int:
+    return sum(
+        item.event.kind == MusicTokenKind.BARLINE
+        for item in row[: item_index + 1]
+    ) - 1
+
+
+def _boundary_maps(
+    visible_rows: tuple[SharedGridRow, ...],
+    rows: list[list[LayoutEvent]],
+    projection: SharedGridProjection,
+    adjustment: Callable[..., Fraction],
+) -> tuple[dict[GridEventKey, Fraction], tuple[Fraction, ...]]:
+    """Shared visible/barline boundary-adjustment assembly for shadow unions."""
+    visible_event_adjustments: dict[GridEventKey, Fraction] = {}
+    for grid_row, row in zip(visible_rows, rows, strict=True):
+        barline_ordinal = -1
+        for item in row:
+            if item.event.kind == MusicTokenKind.BARLINE:
+                barline_ordinal += 1
+                continue
+            key = GridEventKey.for_event(item.event, grid_row.voice_index)
+            visible_event_adjustments[key] = adjustment(
+                barline_ordinal, after_current_barline=True
+            )
+    barline_adjustments = tuple(
+        adjustment(ordinal, after_current_barline=False)
+        for ordinal in range(len(projection.barline_x_offsets))
+    )
+    return visible_event_adjustments, barline_adjustments
+
+
 def build_complete_midrow_dsb_shadow_grid(
     rows: list[list[LayoutEvent]],
     hidden_events: tuple[LayoutEvent, ...],
@@ -110,13 +142,7 @@ def build_complete_midrow_dsb_shadow_grid(
             ]
             if len(hidden_barlines) != 1 or hidden_group[-1] is not hidden_barlines[0]:
                 return None
-            anchor_ordinal = (
-                sum(
-                    item.event.kind == MusicTokenKind.BARLINE
-                    for item in owner_row[: anchor_index + 1]
-                )
-                - 1
-            )
+            anchor_ordinal = _barline_ordinal(owner_row, anchor_index)
             close_ordinal = anchor_ordinal + 1
             if close_ordinal >= final_barline_ordinal:
                 return None
@@ -142,29 +168,16 @@ def build_complete_midrow_dsb_shadow_grid(
     if not projection.barline_x_offsets:
         return None
 
-    visible_event_adjustments: dict[GridEventKey, Fraction] = {}
-    for grid_row, row in zip(visible_grid_rows, rows, strict=True):
-        barline_ordinal = -1
-        for item in row:
-            is_barline = item.event.kind == MusicTokenKind.BARLINE
-            if is_barline:
-                barline_ordinal += 1
-                continue
-            key = GridEventKey.for_event(item.event, grid_row.voice_index)
-            visible_event_adjustments[key] = _boundary_adjustment(
-                barline_ordinal,
-                after_current_barline=True,
-                anchor_ordinals=anchor_ordinals,
-                close_ordinals=close_ordinals,
-            )
-    barline_adjustments = tuple(
-        _boundary_adjustment(
-            ordinal,
-            after_current_barline=False,
+    def adjustment(barline_ordinal: int, *, after_current_barline: bool) -> Fraction:
+        return _boundary_adjustment(
+            barline_ordinal,
+            after_current_barline=after_current_barline,
             anchor_ordinals=anchor_ordinals,
             close_ordinals=close_ordinals,
         )
-        for ordinal in range(len(projection.barline_x_offsets))
+
+    visible_event_adjustments, barline_adjustments = _boundary_maps(
+        visible_grid_rows, rows, projection, adjustment
     )
     visible_accidental_offsets = _visible_accidental_offsets(visible_grid_rows, projection)
     hidden_event_offsets = _hidden_offsets(
@@ -232,21 +245,8 @@ def build_coherent_mixed_dsb_shadow_grid(
             final_barline_ordinal=final_barline_ordinal,
         )
 
-    visible_event_adjustments: dict[GridEventKey, Fraction] = {}
-    for grid_row, row in zip(visible_rows, rows, strict=True):
-        barline_ordinal = -1
-        for item in row:
-            if item.event.kind == MusicTokenKind.BARLINE:
-                barline_ordinal += 1
-                continue
-            key = GridEventKey.for_event(item.event, grid_row.voice_index)
-            visible_event_adjustments[key] = adjustment(
-                barline_ordinal,
-                after_current_barline=True,
-            )
-    barline_adjustments = tuple(
-        adjustment(ordinal, after_current_barline=False)
-        for ordinal in range(len(projection.barline_x_offsets))
+    visible_event_adjustments, barline_adjustments = _boundary_maps(
+        visible_rows, rows, projection, adjustment
     )
     hidden_event_offsets, hidden_event_right_pins = _mixed_hidden_offsets(
         shadow_specs,
@@ -338,13 +338,7 @@ def _mixed_block_topology(
             )
             if hidden_bar_count == 0:
                 return None
-            anchor_ordinal = (
-                sum(
-                    item.event.kind == MusicTokenKind.BARLINE
-                    for item in owner_row[: anchor_index + 1]
-                )
-                - 1
-            )
+            anchor_ordinal = _barline_ordinal(owner_row, anchor_index)
             ends_at_barline = hidden_group[-1].event.kind == MusicTokenKind.BARLINE
             close_ordinal = (
                 anchor_ordinal + hidden_bar_count + (0 if ends_at_barline else 1)
@@ -596,6 +590,8 @@ __all__ = [
     "MIXED_CLOSE_CARRY",
     "HIDDEN_ACCIDENTAL_RELEASE",
     "MIXED_PLACEHOLDER_AFTER_HIDDEN",
+    "_barline_ordinal",
+    "_boundary_maps",
     "build_coherent_mixed_dsb_shadow_grid",
     "build_complete_midrow_dsb_shadow_grid",
 ]

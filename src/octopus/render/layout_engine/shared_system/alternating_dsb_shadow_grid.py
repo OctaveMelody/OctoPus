@@ -17,7 +17,9 @@ from octopus.render.layout_engine.grid.beat_grid import (
 from ....parser.ast import MusicTokenKind
 from .dsb_shadow_grid import (
     DSB_BOUNDARY_RESERVE,
+    _barline_ordinal,
     _boundary_adjustment,
+    _boundary_maps,
     _hidden_offsets,
 )
 from .models import DsbShadowGridProjection, LyricTextByVoice
@@ -306,28 +308,17 @@ def _project_trailing_shadow(
 
     anchor_ordinals = {anchor_ordinal}
     close_ordinals: set[int] = set()
-    visible_event_adjustments: dict[GridEventKey, Fraction] = {}
-    for grid_row, row in zip(visible_rows, rows, strict=True):
-        barline_ordinal = -1
-        for item in row:
-            if item.event.kind == MusicTokenKind.BARLINE:
-                barline_ordinal += 1
-                continue
-            key = GridEventKey.for_event(item.event, grid_row.voice_index)
-            visible_event_adjustments[key] = _boundary_adjustment(
-                barline_ordinal,
-                after_current_barline=True,
-                anchor_ordinals=anchor_ordinals,
-                close_ordinals=close_ordinals,
-            )
-    barline_adjustments = tuple(
-        _boundary_adjustment(
-            ordinal,
-            after_current_barline=False,
+
+    def adjustment(barline_ordinal: int, *, after_current_barline: bool) -> Fraction:
+        return _boundary_adjustment(
+            barline_ordinal,
+            after_current_barline=after_current_barline,
             anchor_ordinals=anchor_ordinals,
             close_ordinals=close_ordinals,
         )
-        for ordinal in range(len(projection.barline_x_offsets))
+
+    visible_event_adjustments, barline_adjustments = _boundary_maps(
+        visible_rows, rows, projection, adjustment
     )
     hidden_event_offsets = _hidden_offsets(
         [(shadow, (voice, line), hidden_group)],
@@ -355,13 +346,6 @@ def _project_trailing_shadow(
         total_reserve=DSB_BOUNDARY_RESERVE,
         hidden_event_right_pins=frozenset({(voice, line, hidden_group[-1].event.index)}),
     )
-
-
-def _barline_ordinal(row: list[LayoutEvent], item_index: int) -> int:
-    return sum(
-        item.event.kind == MusicTokenKind.BARLINE
-        for item in row[: item_index + 1]
-    ) - 1
 
 
 __all__ = [
