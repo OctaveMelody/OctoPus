@@ -58,18 +58,6 @@ def uses_dominant_primary_lyric_grid(
 
 
 
-def uses_primary_parallel_voice_denominator_grid(
-    rows: Sequence[Sequence[LayoutEvent]],
-    visible_lyric_profile_indices: Sequence[int],
-) -> bool:
-    """Four-row group where the primary row's denominator owns the grid."""
-    return shared_grid_rule_matches(
-        "primary_parallel_voice_denominator",
-        rows,
-        visible_lyric_profile_indices=visible_lyric_profile_indices,
-    )
-
-
 def uses_primary_spanning_hook_grid(
     rows: Sequence[Sequence[LayoutEvent]],
     visible_lyric_profile_indices: Sequence[int],
@@ -79,25 +67,6 @@ def uses_primary_spanning_hook_grid(
         "primary_spanning_hook",
         rows,
         visible_lyric_profile_indices=visible_lyric_profile_indices,
-    )
-
-
-
-def uses_widest_compound_lyric_denominator(
-    rows: Sequence[Sequence[LayoutEvent]],
-    profile_denominators: Sequence[float],
-    *,
-    uses_primary_lyric_parallel_grid: bool,
-    uses_compound_aligned_two_voice_lyric_grid: bool,
-) -> bool:
-    """Aligned compound lyric pair that owns the widest profile denominator."""
-    return shared_grid_rule_matches(
-        "widest_compound_lyric_denominator",
-        rows,
-        profile_denominators=profile_denominators,
-        flags=_compound_flags(
-            uses_primary_lyric_parallel_grid, uses_compound_aligned_two_voice_lyric_grid
-        ),
     )
 
 

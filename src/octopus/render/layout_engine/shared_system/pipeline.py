@@ -187,9 +187,6 @@ def run_shared_system_pipeline(
     uses_two_authority_dotted_grid = authority_state.uses_two_authority_dotted_grid
     uses_one_authority_terminal_grid = authority_state.uses_one_authority_terminal_grid
     uses_primary_modified_ending_grid = authority_state.uses_primary_modified_ending_grid
-    uses_primary_parallel_voice_denominator = (
-        authority_state.uses_primary_parallel_voice_denominator
-    )
     uses_four_beat_refinement_grid = authority_state.uses_four_beat_refinement_grid
     uses_dominant_primary_lyric_grid = authority_state.uses_dominant_primary_lyric_grid
     uses_lyricless_coarse_secondary_grid = (
@@ -294,9 +291,6 @@ def run_shared_system_pipeline(
             policy=SharedProjectionPolicy(
                 mixed_origin_four_voice_grid=mixed_origin_four_voice_grid,
                 uses_primary_modified_ending_grid=uses_primary_modified_ending_grid,
-                uses_primary_parallel_voice_denominator=(
-                    uses_primary_parallel_voice_denominator
-                ),
                 uses_dominant_primary_lyric_grid=uses_dominant_primary_lyric_grid,
                 uses_primary_lyric_parallel_grid=uses_primary_lyric_parallel_grid,
                 uses_two_voice_tied_response_lyric_grid=(

@@ -79,7 +79,6 @@ class SharedProjectionPolicy:
 
     mixed_origin_four_voice_grid: bool = False
     uses_primary_modified_ending_grid: bool = False
-    uses_primary_parallel_voice_denominator: bool = False
     uses_dominant_primary_lyric_grid: bool = False
     uses_primary_lyric_parallel_grid: bool = False
     uses_two_voice_tied_response_lyric_grid: bool = False

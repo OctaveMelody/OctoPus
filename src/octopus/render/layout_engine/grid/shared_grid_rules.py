@@ -45,7 +45,6 @@ class RuleContext:
     grid_lyric_text_by_voice: LyricTextByVoice | None = None
     visible_lyric_rows: tuple[bool, ...] | None = None
     visible_lyric_profile_indices: tuple[int, ...] | None = None
-    profile_denominators: tuple[float, ...] | None = None
     flags: frozenset[str] = frozenset()
 
 
@@ -77,13 +76,6 @@ class SharedGridRule:
 
 def _first_event_is_dotted(ctx: RuleContext) -> bool:
     return "." in ctx.rows[0][0].event.code
-
-
-def _parallel_voice_denominator_shape(ctx: RuleContext) -> bool:
-    rows = ctx.rows
-    return len({len(row) for row in rows}) > 1 and shared_row_rhythm_signature(
-        rows[0]
-    ) == shared_row_rhythm_signature(rows[2])
 
 
 def _dominant_primary_lyric_shape(ctx: RuleContext) -> bool:
@@ -119,15 +111,6 @@ def _dominant_primary_lyric_shape(ctx: RuleContext) -> bool:
     return len(measure_counts[0]) == len(measure_counts[1]) and all(
         primary >= secondary
         for primary, secondary in zip(measure_counts[0], measure_counts[1], strict=True)
-    )
-
-
-def _widest_compound_denominator_shape(ctx: RuleContext) -> bool:
-    denominators = ctx.profile_denominators
-    return (
-        denominators is not None
-        and len(denominators) == 2
-        and denominators[1] > denominators[0]
     )
 
 
@@ -419,14 +402,6 @@ SHARED_GRID_RULES: tuple[SharedGridRule, ...] = (
         evidence=("dotted primary row owns the measured three-row grid",),
     ),
     SharedGridRule(
-        name="primary_parallel_voice_denominator",
-        n_rows=4,
-        durations_match=True,
-        visible_lyric_profile_indices=(0, 1),
-        extra=_parallel_voice_denominator_shape,
-        evidence=("unit fixture only; zero corpus firings in census 2026-12-04",),
-    ),
-    SharedGridRule(
         name="single_lyric_compound",
         n_rows=2,
         visible_lyric_rows=(True, False),
@@ -503,16 +478,6 @@ SHARED_GRID_RULES: tuple[SharedGridRule, ...] = (
         durations_match=True,
         extra=_dominant_primary_lyric_shape,
         evidence=("primary verse count dominates 2:1, or lyricless coarse secondary",),
-    ),
-    SharedGridRule(
-        name="widest_compound_lyric_denominator",
-        n_rows=2,
-        required_flags=(
-            "primary_lyric_parallel",
-            "compound_aligned_two_voice_lyric",
-        ),
-        extra=_widest_compound_denominator_shape,
-        evidence=("aligned compound pair with larger secondary terminal denominator",),
     ),
     SharedGridRule(
         name="compound_tied_grace_beat_expiry",
@@ -592,7 +557,6 @@ def shared_grid_rule_matches(
     grid_lyric_text_by_voice: LyricTextByVoice | None = None,
     visible_lyric_rows: Sequence[bool] | None = None,
     visible_lyric_profile_indices: Sequence[int] | None = None,
-    profile_denominators: Sequence[float] | None = None,
     flags: tuple[str, ...] = (),
 ) -> bool:
     """Resolve one rule against the row signature; False when no dimension hits."""
@@ -676,9 +640,6 @@ def shared_grid_rule_matches(
                 None
                 if visible_lyric_profile_indices is None
                 else tuple(visible_lyric_profile_indices)
-            ),
-            profile_denominators=(
-                None if profile_denominators is None else tuple(profile_denominators)
             ),
             flags=frozenset(flags),
         )

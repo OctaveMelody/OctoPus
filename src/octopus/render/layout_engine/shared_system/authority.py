@@ -15,7 +15,6 @@ from ..grid.shared_grid_policies import (
     uses_dominant_primary_lyric_grid,
     uses_four_beat_refinement_grid,
     uses_primary_modified_ending_grid,
-    uses_primary_parallel_voice_denominator_grid,
     uses_primary_spanning_hook_grid,
 )
 from ..grid.union_grid import project_union_duration_grid
@@ -53,7 +52,6 @@ class SharedAuthorityState:
     uses_one_authority_terminal_grid: bool
     uses_primary_modified_ending_grid: bool
     uses_primary_spanning_hook_grid: bool
-    uses_primary_parallel_voice_denominator: bool
     uses_four_beat_refinement_grid: bool
     uses_dominant_primary_lyric_grid: bool
     uses_lyricless_coarse_secondary_grid: bool
@@ -162,9 +160,6 @@ def build_shared_authority_state(
     )
     uses_modified = uses_primary_modified_ending_grid(rows, visible_indices)
     uses_spanning = uses_primary_spanning_hook_grid(rows, visible_indices)
-    uses_primary_denominator = uses_primary_parallel_voice_denominator_grid(
-        rows, visible_indices
-    )
     uses_four_beat = uses_four_beat_refinement_grid(rows)
     uses_dominant = uses_dominant_primary_lyric_grid(
         rows, visible_indices, lyric_text_by_voice
@@ -204,8 +199,7 @@ def build_shared_authority_state(
             uses_shifted_voice_grid=uses_shifted_voice_grid,
             uses_compact_four_voice_grid=uses_compact_four_voice_grid,
             uses_primary_spanning_hook_grid=uses_spanning,
-            uses_primary_parallel_voice_denominator=uses_primary_denominator,
-            allows_partial_boundaries=uses_multi_lyric_three or uses_modified or uses_spanning,
+                allows_partial_boundaries=uses_multi_lyric_three or uses_modified or uses_spanning,
             allows_shorter_measure_projection=len(rows) == 3 and left == 105.0,
         )
     )
@@ -235,7 +229,6 @@ def build_shared_authority_state(
         uses_one_authority_terminal_grid=uses_one_terminal,
         uses_primary_modified_ending_grid=uses_modified,
         uses_primary_spanning_hook_grid=uses_spanning,
-        uses_primary_parallel_voice_denominator=uses_primary_denominator,
         uses_four_beat_refinement_grid=uses_four_beat,
         uses_dominant_primary_lyric_grid=uses_dominant,
         uses_lyricless_coarse_secondary_grid=uses_dominant and not visible_indices,

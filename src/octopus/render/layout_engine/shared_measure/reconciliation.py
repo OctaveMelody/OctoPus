@@ -59,7 +59,6 @@ def reconcile_shared_measure_voice_widths(
     uses_shifted_voice_grid = context.uses_shifted_voice_grid
     uses_compact_four_voice_grid = context.uses_compact_four_voice_grid
     uses_primary_spanning_hook_grid = context.uses_primary_spanning_hook_grid
-    uses_primary_parallel_voice_denominator = context.uses_primary_parallel_voice_denominator
     allows_partial_boundaries = context.allows_partial_boundaries
     allows_shorter_measure_projection = context.allows_shorter_measure_projection
     terminal_cap = context.terminal_cap
@@ -158,13 +157,6 @@ def reconcile_shared_measure_voice_widths(
             if item.event.accidental is not None
         ]
         == ["$", "="]
-    ):
-        replacement = list(target)
-    elif (
-        uses_primary_parallel_voice_denominator
-        and len(target) == len(current)
-        and any(item.event.duration_dots for item in target_content)
-        and not any(item.event.duration_dots for item in current_content)
     ):
         replacement = list(target)
     elif (
@@ -289,7 +281,6 @@ def reconcile_shared_measure_widths(
     uses_shifted_voice_grid: bool = False,
     uses_compact_four_voice_grid: bool = False,
     uses_primary_spanning_hook_grid: bool = False,
-    uses_primary_parallel_voice_denominator: bool = False,
     allows_partial_boundaries: bool = False,
     allows_shorter_measure_projection: bool = False,
     natural_measure_widths: Sequence[float] | None = None,
@@ -320,7 +311,6 @@ def reconcile_shared_measure_widths(
                 uses_shifted_voice_grid,
                 uses_compact_four_voice_grid,
                 uses_primary_spanning_hook_grid,
-                uses_primary_parallel_voice_denominator,
                 allows_partial_boundaries,
                 allows_shorter_measure_projection,
             )
@@ -415,9 +405,6 @@ def reconcile_shared_measure_widths(
                     uses_shifted_voice_grid=uses_shifted_voice_grid,
                     uses_compact_four_voice_grid=uses_compact_four_voice_grid,
                     uses_primary_spanning_hook_grid=uses_primary_spanning_hook_grid,
-                    uses_primary_parallel_voice_denominator=(
-                        uses_primary_parallel_voice_denominator
-                    ),
                     allows_partial_boundaries=allows_partial_boundaries,
                     allows_shorter_measure_projection=allows_shorter_measure_projection,
                     terminal_cap=profiles[voice_index].raw_terminal_width,

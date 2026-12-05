@@ -10,7 +10,6 @@ from octopus.render.layout_engine.grid.beat_grid import GridEventKey
 from octopus.render.layout_engine.grid.shared_grid_policies import (
     synthetic_hidden_rest_pre_barline_release_index,
     uses_compound_tied_grace_beat_expiry,
-    uses_widest_compound_lyric_denominator,
 )
 from octopus.render.layout_engine.hidden.hidden_streams import event_duration_fraction
 from octopus.render.layout_engine.rows.projection import project_interval_prefix
@@ -132,21 +131,10 @@ def build_shared_projection_plan(
             denominator_widths, profiles, strict=True
         )
     )
-    uses_widest_compound_denominator = uses_widest_compound_lyric_denominator(
-        rows,
-        profile_denominators,
-        uses_primary_lyric_parallel_grid=policy.uses_primary_lyric_parallel_grid,
-        uses_compound_aligned_two_voice_lyric_grid=(
-            policy.uses_compound_aligned_two_voice_lyric_grid
-        ),
-    )
     denominator = (
-        max(profile_denominators, default=0.0)
-        if uses_widest_compound_denominator
-        else profile_denominators[0]
+        profile_denominators[0]
         if (
             policy.uses_primary_modified_ending_grid
-            or policy.uses_primary_parallel_voice_denominator
             or policy.uses_dominant_primary_lyric_grid
             or policy.uses_primary_lyric_parallel_grid
             or policy.uses_two_voice_tied_response_lyric_grid

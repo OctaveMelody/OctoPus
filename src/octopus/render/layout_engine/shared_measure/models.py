@@ -49,7 +49,6 @@ class MeasureReconciliationContext:
     uses_shifted_voice_grid: bool
     uses_compact_four_voice_grid: bool
     uses_primary_spanning_hook_grid: bool
-    uses_primary_parallel_voice_denominator: bool
     allows_partial_boundaries: bool
     allows_shorter_measure_projection: bool
     terminal_cap: float
