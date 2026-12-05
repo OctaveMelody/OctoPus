@@ -25,6 +25,7 @@ from .dsb_union_common import (
     _STEP_OUT_BY_DURATION,
     _SUBSTEP,
     _base_step,
+    _is_pair_close,
 )
 
 
@@ -34,16 +35,6 @@ def _is_dotted(event: MusicEvent) -> bool:
 
 def _is_pair_start(code: str | None) -> bool:
     return code is not None and "(" in code and ")" not in code
-
-
-def _is_pair_close(previous_code: str | None, code: str | None) -> bool:
-    return (
-        code is not None
-        and ")" in code
-        and "(" not in code
-        and previous_code is not None
-        and "(" in previous_code
-    )
 
 
 def _midrow_gap_step(

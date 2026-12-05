@@ -35,8 +35,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from fractions import Fraction
 
+from octopus.normalization.types import MusicEvent
+
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
+from ..hidden.hidden_streams import event_duration_fraction
 
 _INTEGER_STEP = 27.0
 _SUBSTEP = 18.0
@@ -123,6 +126,46 @@ def _ceiling_slot_after(slots: list[float], previous_x: float, ideal: float) -> 
     return slots[-1]
 
 
+def _is_pair_close(previous_code: str | None, code: str | None) -> bool:
+    """A pair close: a closing paren that did not open a pair on its own event."""
+    return (
+        code is not None
+        and ")" in code
+        and "(" not in code
+        and previous_code is not None
+        and "(" in previous_code
+    )
+
+
+def _has_regular_marker(
+    placed: list[tuple[int, int, LayoutEvent]],
+    cursor: list[tuple[float, Fraction, MusicEvent] | None],
+    onset: Fraction,
+) -> bool:
+    """Whether any row marks the onset with a plain chain event.
+
+    Dotted eighths only project onto such onsets (As-Wished p1 m2: the 3/).@b3
+    reserve stays out of b3.5 because its only marker is the dotted half's
+    continuation, while the zone 4/.@b1 projects onto b1.5 which plain
+    eighths mark).
+    """
+    for row_index, _, item in placed:
+        if item.event.kind not in _CHAIN_KINDS:
+            continue
+        previous = cursor[row_index]
+        if previous is None:
+            return True
+        _, previous_onset, previous_event = previous
+        previous_duration = event_duration_fraction(previous_event)
+        if (
+            previous_duration in _STEP_OUT_BY_DURATION
+            and previous_onset + previous_duration == onset
+        ):
+            continue
+        return True
+    return False
+
+
 __all__ = [
     "_ACCIDENTAL_UNIT",
     "_CHAIN_KINDS",
@@ -133,6 +176,8 @@ __all__ = [
     "_LEADING_GAP",
     "_PLACED_KINDS",
     "_STEP_OUT_BY_DURATION",
+    "_has_regular_marker",
+    "_is_pair_close",
     "_SUBSTEP",
     "_TERMINAL_GAP",
     "_base_step",

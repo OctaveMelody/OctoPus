@@ -33,6 +33,7 @@ from .dsb_multiblock_rows import (
     _Measure,
     _row_measures,
 )
+from .dsb_union_common import _is_pair_close as _is_pair_close_codes
 
 _LEAD = 25.2
 _ZONE_LEAD_EXTRA = 14.4
@@ -152,9 +153,7 @@ def _pair_close_gap(previous_event: LayoutEvent) -> float:
 
 
 def _is_pair_close(previous: LayoutEvent, event: LayoutEvent) -> bool:
-    code = event.event.code or ""
-    previous_code = previous.event.code or ""
-    return ")" in code and "(" not in code and "(" in previous_code
+    return _is_pair_close_codes(previous.event.code, event.event.code)
 
 
 def _quantize_unit(value: float) -> float | None:

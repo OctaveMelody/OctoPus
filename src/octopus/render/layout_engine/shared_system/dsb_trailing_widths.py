@@ -24,6 +24,7 @@ from .dsb_union_common import (
     OnsetMaxTracker,
     _base_step,
     _ceiling_slot_after,
+    _has_regular_marker,
     _is_pair,
 )
 
@@ -128,35 +129,6 @@ def _segment_row_events(
     if len(totals) != 1:
         return None
     return row_events
-
-
-def _has_regular_marker(
-    placed: list[tuple[int, int, LayoutEvent]],
-    cursor: list[tuple[float, Fraction, MusicEvent] | None],
-    onset: Fraction,
-) -> bool:
-    """Whether any row marks the onset with a plain chain event.
-
-    Dotted eighths only project onto such onsets (As-Wished p1 m2: the 3/).@b3
-    reserve stays out of b3.5 because its only marker is the dotted half's
-    continuation, while the zone 4/.@b1 projects onto b1.5 which plain
-    eighths mark).
-    """
-    for row_index, _, item in placed:
-        if item.event.kind not in _CHAIN_KINDS:
-            continue
-        previous = cursor[row_index]
-        if previous is None:
-            return True
-        _, previous_onset, previous_event = previous
-        previous_duration = event_duration_fraction(previous_event)
-        if (
-            previous_duration in _STEP_OUT_BY_DURATION
-            and previous_onset + previous_duration == onset
-        ):
-            continue
-        return True
-    return False
 
 
 def _dotted_span_projects(
