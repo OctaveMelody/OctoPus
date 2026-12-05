@@ -16,6 +16,7 @@ from ..rows.row_signatures import (
     shared_row_rhythm_signature,
 )
 from ..streams import uses_compound_meter
+from .dsb_union_common import _ACCIDENTAL_UNIT
 from .models import SharedSystemClassification, SharedSystemClassificationRequest
 
 
@@ -57,7 +58,7 @@ def classify_shared_system(
         sum(item.event.kind == MusicTokenKind.BARLINE for item in row) for row in rows
     }
     shared_leading_accidental_reserve = (
-        2.0 * 3.6
+        2.0 * _ACCIDENTAL_UNIT
         if len(rows) == 4
         and len({row[0].x for row in rows}) == 1
         and all(row[0].event.code.count("(") >= 2 for row in rows)
