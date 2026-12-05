@@ -63,10 +63,11 @@ from .dsb_union_common import (
     _STEP_OUT_BY_DURATION,
     _SUBSTEP,
     _TERMINAL_GAP,
+    _ZKH_STEP_RESERVE,
     _base_step,
 )
 
-_ZKH_UNIT = 9.0
+_ZKH_UNIT = _ZKH_STEP_RESERVE
 _CROSSING_PLACED_KINDS = _PLACED_KINDS | frozenset({MusicTokenKind.HIDDEN_REST})
 _METER_CHANGE_RE = re.compile(r"p:\d+/\d+")
 # Float-match tolerance from the acceptance policy: below this, a coordinate

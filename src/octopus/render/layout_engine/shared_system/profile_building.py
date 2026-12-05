@@ -23,9 +23,10 @@ from ..rows.row_signatures import (
     shared_row_rhythm_signature,
 )
 from ..streams import uses_compound_meter
+from .dsb_union_common import _ACCIDENTAL_UNIT
 from .models import LyricGapByVoice, LyricTextByVoice
 
-_ACCIDENTAL_RESERVE = 3.6
+_ACCIDENTAL_RESERVE = _ACCIDENTAL_UNIT
 
 
 @dataclass(frozen=True)

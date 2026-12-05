@@ -12,11 +12,11 @@ from ..hidden.hidden_streams import event_duration_fraction, hidden_dsb_stream_g
 from ..intrinsic.builder import build_legacy_intrinsic_profile
 from ..streams import dsb_stream_beat_unit, first_meter
 from .dsb_gap_reserves import two_owner_trailing_dsb_topology
-from .dsb_union_common import _measure_groups
+from .dsb_union_common import _ACCIDENTAL_UNIT, _measure_groups
 from .overlapping_dsb_hidden import apply_overlapping_dsb_hidden_accidental_release
 from .projection import SharedProjectionPlan
 
-_INTRINSIC_ACCIDENTAL_RESERVE = 3.6
+_INTRINSIC_ACCIDENTAL_RESERVE = _ACCIDENTAL_UNIT
 _NATURAL_LEADING_GAP = 25.2
 
 

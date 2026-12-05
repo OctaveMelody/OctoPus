@@ -8,8 +8,9 @@ from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..reserves.interval_reserves import add_interval_reserve
 from ..rows.row_signatures import row_event_onsets
+from .dsb_union_common import _ACCIDENTAL_UNIT
 
-_ACCIDENTAL_RESERVE = 3.6
+_ACCIDENTAL_RESERVE = _ACCIDENTAL_UNIT
 
 
 def restore_open_ending_accidental_onset_reserve(

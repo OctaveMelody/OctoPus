@@ -42,6 +42,9 @@ _INTEGER_STEP = 27.0
 _SUBSTEP = 18.0
 _ACCIDENTAL_UNIT = 3.6
 _DOT_SPAN_EXTRA = 9.0
+# &zkh bracket step reserve: a decorated event claims +9 on its step-in and
+# pays +9 debt on the next integer-beat step (crossing union, TTC p1 y983 z4).
+_ZKH_STEP_RESERVE = 9.0
 _STEP_OUT_BY_DURATION = {Fraction(3, 4): 27.0, Fraction(3, 2): 36.0}
 _TERMINAL_GAP = 25.2
 _LEADING_GAP = 25.2
