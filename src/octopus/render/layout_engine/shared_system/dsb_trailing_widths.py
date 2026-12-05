@@ -368,7 +368,7 @@ def _model_segment(
     return last_column, leading_gap
 
 
-def _chain_step(
+def _union_span_step(
     previous_onset: Fraction,
     onset: Fraction,
     union_onsets: list[Fraction],
@@ -396,7 +396,7 @@ def _gap_step(
     event: MusicEvent,
     accidental_debt: bool,
 ) -> float:
-    step = _chain_step(previous_onset, onset, union_onsets)
+    step = _union_span_step(previous_onset, onset, union_onsets)
     if event.accidental is not None:
         step += _ACCIDENTAL_UNIT
     if accidental_debt and onset.denominator == 1:

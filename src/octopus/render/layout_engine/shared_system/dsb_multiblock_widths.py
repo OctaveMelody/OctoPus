@@ -91,7 +91,7 @@ def hook_grid_rejected(
     return abs(shared_anchor_offset / scale - _HOOK_LEAD) > _FLOAT_NOISE_LIMIT
 
 
-def _base_step(delta: Fraction, dest_integer: bool) -> float:
+def _duration_class_base(delta: Fraction, dest_integer: bool) -> float:
     if dest_integer:
         return 27.0
     if delta <= Fraction(1, 2):
@@ -101,7 +101,7 @@ def _base_step(delta: Fraction, dest_integer: bool) -> float:
     return 54.0
 
 
-def _chain_step(
+def _sequential_chain_step(
     previous_onset: Fraction,
     onset: Fraction,
     previous_event: LayoutEvent,
@@ -111,7 +111,7 @@ def _chain_step(
 ) -> float:
     """Sequential step of one row's chain between two consecutive events."""
     dest_integer = onset.denominator == 1
-    base = _base_step(onset - previous_onset, dest_integer)
+    base = _duration_class_base(onset - previous_onset, dest_integer)
     if hook_integer and dest_integer:
         # Inside the &zkh hook span the step into an integer onset takes the
         # quarter-class width ([84] c0: 3/ -> 5/ steps 36, not 27).
@@ -321,7 +321,7 @@ def _column_positions(
             if _is_pair_close(previous, event):
                 step = _pair_close_gap(previous)
             else:
-                step = _chain_step(
+                step = _sequential_chain_step(
                     measure.onsets[index - 1],
                     onset,
                     previous,
