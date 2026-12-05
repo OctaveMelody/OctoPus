@@ -44,6 +44,71 @@ def _barline_ordinal(row: list[LayoutEvent], item_index: int) -> int:
     ) - 1
 
 
+def _dsb_union_preamble(
+    rows: list[list[LayoutEvent]],
+    hidden_events: tuple[LayoutEvent, ...],
+) -> tuple[
+    dict[tuple[int, int], list[LayoutEvent]],
+    dict[tuple[int, int], list[tuple[LayoutEvent, ...]]],
+    int,
+] | None:
+    """Shared gates and hidden-block collection for mid-row shadow unions.
+
+    Rejects single-row systems, duplicate (voice, line) owners, misaligned or
+    too-short barline topology, grace-reserved rows and empty hidden groups;
+    returns owner rows, per-owner hidden groups ordered by source offset, and
+    the final barline ordinal shared by the aligned rows.
+    """
+    if len(rows) < 2 or any(not row for row in rows):
+        return None
+    row_by_owner = {(row[0].voice, row[0].line): row for row in rows}
+    if len(row_by_owner) != len(rows):
+        return None
+    barline_counts = {
+        sum(item.event.kind == MusicTokenKind.BARLINE for item in row) for row in rows
+    }
+    if len(barline_counts) != 1 or min(barline_counts, default=0) < 3:
+        return None
+    if any(item.event.grace_reservation for row in rows for item in row):
+        return None
+
+    hidden_groups: dict[tuple[int, int, tuple[str, ...]], list[LayoutEvent]] = defaultdict(
+        list
+    )
+    for item in hidden_events:
+        owner = (item.voice, item.line)
+        block_ids = tuple(
+            construct_id
+            for construct_id in item.event.construct_ids
+            if ":block:" in construct_id
+        )
+        if (
+            owner in row_by_owner
+            and item.block == "dsb-hidden"
+            and item.event.index >= 0
+            and block_ids
+        ):
+            hidden_groups[(*owner, block_ids)].append(item)
+    if not hidden_groups:
+        return None
+    groups_by_owner: dict[tuple[int, int], list[tuple[LayoutEvent, ...]]] = defaultdict(list)
+    for (voice, line, _block_ids), items in hidden_groups.items():
+        groups_by_owner[(voice, line)].append(
+            tuple(sorted(items, key=lambda item: item.event.span.start.offset))
+        )
+    return row_by_owner, groups_by_owner, next(iter(barline_counts)) - 1
+
+
+def _dsb_anchor_indices(row: list[LayoutEvent]) -> list[int]:
+    """Owner-row barlines carrying the `&dsb_a` block anchor marker."""
+    return [
+        index
+        for index, item in enumerate(row)
+        if item.event.kind == MusicTokenKind.BARLINE
+        and "&dsb_a" in (item.event.code or "")
+    ]
+
+
 def _boundary_maps(
     visible_rows: tuple[SharedGridRow, ...],
     rows: list[list[LayoutEvent]],
@@ -74,41 +139,10 @@ def build_complete_midrow_dsb_shadow_grid(
     hidden_events: tuple[LayoutEvent, ...],
 ) -> DsbShadowGridProjection | None:
     """Build the complete visible-plus-shadow union when eligible."""
-    if len(rows) < 2 or any(not row for row in rows):
+    preamble = _dsb_union_preamble(rows, hidden_events)
+    if preamble is None:
         return None
-    row_by_owner = {(row[0].voice, row[0].line): row for row in rows}
-    if len(row_by_owner) != len(rows):
-        return None
-    barline_count = {
-        sum(item.event.kind == MusicTokenKind.BARLINE for item in row)
-        for row in rows
-    }
-    if len(barline_count) != 1 or min(barline_count, default=0) < 3:
-        return None
-    if any(item.event.grace_reservation for row in rows for item in row):
-        return None
-    hidden_groups: dict[tuple[int, int, tuple[str, ...]], list[LayoutEvent]] = defaultdict(list)
-    for item in hidden_events:
-        owner = (item.voice, item.line)
-        block_ids = tuple(
-            construct_id
-            for construct_id in item.event.construct_ids
-            if ":block:" in construct_id
-        )
-        if (
-            owner in row_by_owner
-            and item.block == "dsb-hidden"
-            and item.event.index >= 0
-            and block_ids
-        ):
-            hidden_groups[(*owner, block_ids)].append(item)
-    if not hidden_groups:
-        return None
-    groups_by_owner: dict[tuple[int, int], list[list[LayoutEvent]]] = defaultdict(list)
-    for (voice, line, _block_ids), items in hidden_groups.items():
-        groups_by_owner[(voice, line)].append(
-            sorted(items, key=lambda item: item.event.span.start.offset)
-        )
+    row_by_owner, groups_by_owner, final_barline_ordinal = preamble
 
     visible_grid_rows = tuple(
         SharedGridRow(row[0].voice, tuple(item.event for item in row), {})
@@ -120,18 +154,12 @@ def build_complete_midrow_dsb_shadow_grid(
     anchor_ordinals: set[int] = set()
     close_ordinals: set[int] = set()
     next_shadow_voice = max(row.voice_index for row in visible_grid_rows) + 1
-    final_barline_ordinal = next(iter(barline_count)) - 1
     for owner, owner_row in row_by_owner.items():
         owner_groups = sorted(
             groups_by_owner.get(owner, []),
             key=lambda items: items[0].event.span.start.offset,
         )
-        anchors = [
-            index
-            for index, item in enumerate(owner_row)
-            if item.event.kind == MusicTokenKind.BARLINE
-            and "&dsb_a" in (item.event.code or "")
-        ]
+        anchors = _dsb_anchor_indices(owner_row)
         if len(owner_groups) != len(anchors):
             return None
         for anchor_index, hidden_group in zip(anchors, owner_groups, strict=True):
@@ -282,54 +310,18 @@ def _mixed_block_topology(
     rows: list[list[LayoutEvent]],
     hidden_events: tuple[LayoutEvent, ...],
 ) -> tuple[tuple[SharedGridRow, ...], tuple[_MixedBlockSpec, ...], int] | None:
-    if len(rows) < 2 or any(not row for row in rows):
+    preamble = _dsb_union_preamble(rows, hidden_events)
+    if preamble is None:
         return None
-    row_by_owner = {(row[0].voice, row[0].line): row for row in rows}
-    if len(row_by_owner) != len(rows):
-        return None
-    barline_counts = {
-        sum(item.event.kind == MusicTokenKind.BARLINE for item in row)
-        for row in rows
-    }
-    if len(barline_counts) != 1 or min(barline_counts, default=0) < 3:
-        return None
-    if any(item.event.grace_reservation for row in rows for item in row):
-        return None
+    row_by_owner, groups_by_owner, final_barline_ordinal = preamble
 
-    hidden_groups: dict[tuple[int, int, tuple[str, ...]], list[LayoutEvent]] = defaultdict(list)
-    for item in hidden_events:
-        owner = (item.voice, item.line)
-        block_ids = tuple(
-            construct_id
-            for construct_id in item.event.construct_ids
-            if ":block:" in construct_id
-        )
-        if (
-            owner in row_by_owner
-            and item.block == "dsb-hidden"
-            and item.event.index >= 0
-            and block_ids
-        ):
-            hidden_groups[(*owner, block_ids)].append(item)
-    groups_by_owner: dict[tuple[int, int], list[tuple[LayoutEvent, ...]]] = defaultdict(list)
-    for (voice, line, _block_ids), items in hidden_groups.items():
-        groups_by_owner[(voice, line)].append(
-            tuple(sorted(items, key=lambda item: item.event.span.start.offset))
-        )
-
-    final_barline_ordinal = next(iter(barline_counts)) - 1
     specs: list[_MixedBlockSpec] = []
     for owner, owner_row in row_by_owner.items():
         owner_groups = sorted(
             groups_by_owner.get(owner, []),
             key=lambda items: items[0].event.span.start.offset,
         )
-        anchors = [
-            index
-            for index, item in enumerate(owner_row)
-            if item.event.kind == MusicTokenKind.BARLINE
-            and "&dsb_a" in (item.event.code or "")
-        ]
+        anchors = _dsb_anchor_indices(owner_row)
         if len(owner_groups) != len(anchors):
             return None
         for anchor_index, hidden_group in zip(anchors, owner_groups, strict=True):
