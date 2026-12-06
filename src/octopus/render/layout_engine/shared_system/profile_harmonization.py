@@ -51,8 +51,8 @@ def prepare_shared_profiles(
             classification.uses_multi_voice_heterogeneous_authority_grid
         ),
         mixed_origin_four_voice_grid=admission.mixed_origin_four_voice_grid,
-        uses_compact_four_voice_grid=raw.policy.uses_compact_four_voice_grid,
-        uses_parallel_two_voice_lyric_grid=raw.policy.uses_parallel_two_voice_lyric_grid,
+        uses_compact_four_voice_grid=raw.policy.has("compact_four_voice"),
+        uses_parallel_two_voice_lyric_grid=raw.policy.has("parallel_two_voice_lyric"),
     )
     return raw, profiles, uses_single_lyric_rhythm_grid
 

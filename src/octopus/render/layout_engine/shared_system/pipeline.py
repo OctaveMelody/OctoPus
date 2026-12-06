@@ -166,9 +166,9 @@ def run_shared_system_pipeline(
     profiles = authority_state.profiles
     reconciled_widths = authority_state.reconciled_widths
     skip_indices_by_row = list(raw_profile_result.skip_indices_by_row)
-    uses_compact_four_voice_grid = raw_profile_result.policy.uses_compact_four_voice_grid
+    uses_compact_four_voice_grid = raw_profile_result.policy.has("compact_four_voice")
     uses_compound_aligned_two_voice_lyric_grid = (
-        raw_profile_result.policy.uses_compound_aligned_two_voice_lyric_grid
+        raw_profile_result.policy.has("compound_aligned_two_voice_lyric")
     )
     profiles, reconciled_widths = apply_shared_dotted_system_reserve(
         rows,
@@ -243,8 +243,8 @@ def run_shared_system_pipeline(
             multi_voice_ascii_authority_indices=multi_voice_ascii_authority_indices,
             uses_primary_compound_beat_grid=uses_primary_compound_beat_grid,
             uses_primary_lyric_parallel_grid=uses_primary_lyric_parallel_grid,
-            uses_five_measure_shared_grid=raw_profile_result.policy.uses_five_measure_grid,
-            uses_compact_four_voice_grid=raw_profile_result.policy.uses_compact_four_voice_grid,
+            uses_five_measure_shared_grid=raw_profile_result.policy.has("five_measure"),
+            uses_compact_four_voice_grid=raw_profile_result.policy.has("compact_four_voice"),
             uses_single_lyric_rhythm_grid=uses_single_lyric_rhythm_grid,
             uses_two_voice_dual_verse_ascii_grid=uses_two_voice_dual_verse_ascii_grid,
             uses_multi_voice_ascii_mixed_rhythm_grid=(
@@ -270,7 +270,7 @@ def run_shared_system_pipeline(
         uses_two_authority_dotted_grid=uses_two_authority_dotted_grid,
         uses_one_authority_terminal_grid=uses_one_authority_terminal_grid,
         uses_merged_four_row_grid=uses_merged_four_row_grid,
-        uses_compact_four_voice_grid=raw_profile_result.policy.uses_compact_four_voice_grid,
+        uses_compact_four_voice_grid=raw_profile_result.policy.has("compact_four_voice"),
     )
     profiles, reconciled_widths = apply_alternating_four_voice_policies(
         rows, profiles, reconciled_widths,
@@ -403,8 +403,8 @@ def _prepare_shared_authority(
         skip_indices_by_row=list(raw_profile_result.skip_indices_by_row),
         skip_connector_indices_by_row=list(raw_profile_result.skip_connector_indices_by_row),
         uses_single_lyric_rhythm_grid=uses_single_lyric_rhythm_grid,
-        uses_shifted_voice_grid=raw_profile_result.policy.uses_shifted_voice_grid,
-        uses_compact_four_voice_grid=raw_profile_result.policy.uses_compact_four_voice_grid,
+        uses_shifted_voice_grid=raw_profile_result.policy.has("shifted_voice"),
+        uses_compact_four_voice_grid=raw_profile_result.policy.has("compact_four_voice"),
         uses_unequal_slot_duration_grid=uses_unequal_slot_duration_grid,
         uses_multi_voice_heterogeneous_authority_grid=(
             uses_multi_voice_heterogeneous_authority_grid
