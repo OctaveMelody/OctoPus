@@ -3,27 +3,28 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from fractions import Fraction
-from types import MappingProxyType
 
 from octopus.render.core.layout_types import LayoutEvent
 from octopus.render.layout_engine.grid.beat_grid import (
     TIMED_KINDS,
     GridEventKey,
     SharedGridRow,
-    project_shared_grid,
 )
 
 from ....parser.ast import MusicTokenKind
 from .dsb_shadow_grid import (
-    DSB_BOUNDARY_RESERVE,
     _barline_ordinal,
-    _boundary_adjustment,
-    _boundary_maps,
     _dsb_anchor_indices,
     _hidden_offsets,
 )
 from .models import DsbShadowGridProjection, LyricTextByVoice
+from .shadow_engine import (
+    DSB_BOUNDARY_RESERVE,
+    assemble_shadow_projection,
+    closes_adjustment,
+    project_shadow_union,
+    visible_shared_rows,
+)
 
 
 def _trailing_union_preamble(
@@ -268,14 +269,7 @@ def _project_trailing_shadow(
     anchor_index: int,
     anchor_ordinal: int,
 ) -> DsbShadowGridProjection | None:
-    visible_rows = tuple(
-        SharedGridRow(
-            row[0].voice,
-            tuple(item.event for item in row),
-            filtered_lyrics.get(row[0].voice, {}),
-        )
-        for row in rows
-    )
+    visible_rows = visible_shared_rows(rows, filtered_lyrics)
     shadow_voice = max(row.voice_index for row in visible_rows) + 1
     shadow = SharedGridRow(
         shadow_voice,
@@ -283,24 +277,19 @@ def _project_trailing_shadow(
         + tuple(item.event for item in hidden_group),
         filtered_lyrics.get(voice, {}),
     )
-    projection = project_shared_grid((*visible_rows, shadow))
-    if not projection.barline_x_offsets:
-        return None
-
     anchor_ordinals = {anchor_ordinal}
     close_ordinals: set[int] = set()
-
-    def adjustment(barline_ordinal: int, *, after_current_barline: bool) -> Fraction:
-        return _boundary_adjustment(
-            barline_ordinal,
-            after_current_barline=after_current_barline,
-            anchor_ordinals=anchor_ordinals,
-            close_ordinals=close_ordinals,
-        )
-
-    visible_event_adjustments, barline_adjustments = _boundary_maps(
-        visible_rows, rows, projection, adjustment
+    union = project_shadow_union(
+        visible_rows=visible_rows,
+        rows=rows,
+        shadow_rows=[shadow],
+        adjustment=closes_adjustment(
+            anchor_ordinals=anchor_ordinals, close_ordinals=close_ordinals
+        ),
     )
+    if union is None:
+        return None
+    projection = union.projection
     hidden_event_offsets = _hidden_offsets(
         [(shadow, (voice, line), hidden_group)],
         projection=projection,
@@ -319,11 +308,9 @@ def _project_trailing_shadow(
             if offset is not None
         ),
     )
-    return DsbShadowGridProjection(
-        projection=projection,
-        visible_event_adjustments=MappingProxyType(visible_event_adjustments),
-        barline_adjustments=barline_adjustments,
-        hidden_event_offsets=MappingProxyType(hidden_event_offsets),
+    return assemble_shadow_projection(
+        union,
+        hidden_event_offsets=hidden_event_offsets,
         total_reserve=DSB_BOUNDARY_RESERVE,
         hidden_event_right_pins=frozenset({(voice, line, hidden_group[-1].event.index)}),
     )

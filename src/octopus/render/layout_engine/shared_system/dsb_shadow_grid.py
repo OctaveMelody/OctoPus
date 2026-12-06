@@ -6,20 +6,27 @@ from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
-from types import MappingProxyType
 
 from octopus.render.core.layout_types import LayoutEvent
 from octopus.render.layout_engine.grid.beat_grid import (
     GridEventKey,
     SharedGridProjection,
     SharedGridRow,
-    project_shared_grid,
 )
 
 from ....parser.ast import MusicTokenKind
 from .models import DsbShadowGridProjection
+from .shadow_engine import (
+    DSB_BOUNDARY_RESERVE,
+    _boundary_adjustment,
+    _boundary_maps,
+    assemble_shadow_projection,
+    closes_adjustment,
+    natural_anchor_kept,
+    project_shadow_union,
+    visible_shared_rows,
+)
 
-DSB_BOUNDARY_RESERVE = Fraction(20)
 MIXED_CLOSE_CARRY = Fraction(25, 2)
 HIDDEN_ACCIDENTAL_RELEASE = Fraction(5)
 MIXED_PLACEHOLDER_AFTER_HIDDEN = Fraction(5)
@@ -109,31 +116,6 @@ def _dsb_anchor_indices(row: list[LayoutEvent]) -> list[int]:
     ]
 
 
-def _boundary_maps(
-    visible_rows: tuple[SharedGridRow, ...],
-    rows: list[list[LayoutEvent]],
-    projection: SharedGridProjection,
-    adjustment: Callable[..., Fraction],
-) -> tuple[dict[GridEventKey, Fraction], tuple[Fraction, ...]]:
-    """Shared visible/barline boundary-adjustment assembly for shadow unions."""
-    visible_event_adjustments: dict[GridEventKey, Fraction] = {}
-    for grid_row, row in zip(visible_rows, rows, strict=True):
-        barline_ordinal = -1
-        for item in row:
-            if item.event.kind == MusicTokenKind.BARLINE:
-                barline_ordinal += 1
-                continue
-            key = GridEventKey.for_event(item.event, grid_row.voice_index)
-            visible_event_adjustments[key] = adjustment(
-                barline_ordinal, after_current_barline=True
-            )
-    barline_adjustments = tuple(
-        adjustment(ordinal, after_current_barline=False)
-        for ordinal in range(len(projection.barline_x_offsets))
-    )
-    return visible_event_adjustments, barline_adjustments
-
-
 def build_complete_midrow_dsb_shadow_grid(
     rows: list[list[LayoutEvent]],
     hidden_events: tuple[LayoutEvent, ...],
@@ -144,10 +126,7 @@ def build_complete_midrow_dsb_shadow_grid(
         return None
     row_by_owner, groups_by_owner, final_barline_ordinal = preamble
 
-    visible_grid_rows = tuple(
-        SharedGridRow(row[0].voice, tuple(item.event for item in row), {})
-        for row in rows
-    )
+    visible_grid_rows = visible_shared_rows(rows)
     shadow_specs: list[
         tuple[SharedGridRow, tuple[int, int], tuple[LayoutEvent, ...]]
     ] = []
@@ -174,8 +153,7 @@ def build_complete_midrow_dsb_shadow_grid(
             close_ordinal = anchor_ordinal + 1
             if close_ordinal >= final_barline_ordinal:
                 return None
-            anchor = owner_row[anchor_index]
-            if anchor_index > 0 or not (anchor.event.code or "").startswith("|n"):
+            if natural_anchor_kept(anchor_index, owner_row[anchor_index]):
                 anchor_ordinals.add(anchor_ordinal)
             close_ordinals.add(close_ordinal)
             shadow_events = (
@@ -190,40 +168,29 @@ def build_complete_midrow_dsb_shadow_grid(
                 )
             )
             next_shadow_voice += 1
-    projection = project_shared_grid(
-        (*visible_grid_rows, *(spec[0] for spec in shadow_specs))
+    union = project_shadow_union(
+        visible_rows=visible_grid_rows,
+        rows=rows,
+        shadow_rows=[spec[0] for spec in shadow_specs],
+        adjustment=closes_adjustment(
+            anchor_ordinals=anchor_ordinals, close_ordinals=close_ordinals
+        ),
     )
-    if not projection.barline_x_offsets:
+    if union is None:
         return None
-
-    def adjustment(barline_ordinal: int, *, after_current_barline: bool) -> Fraction:
-        return _boundary_adjustment(
-            barline_ordinal,
-            after_current_barline=after_current_barline,
-            anchor_ordinals=anchor_ordinals,
-            close_ordinals=close_ordinals,
-        )
-
-    visible_event_adjustments, barline_adjustments = _boundary_maps(
-        visible_grid_rows, rows, projection, adjustment
-    )
-    visible_accidental_offsets = _visible_accidental_offsets(visible_grid_rows, projection)
     hidden_event_offsets = _hidden_offsets(
         shadow_specs,
-        projection=projection,
+        projection=union.projection,
         anchor_ordinals=anchor_ordinals,
         close_ordinals=close_ordinals,
-        visible_accidental_offsets=visible_accidental_offsets,
+        visible_accidental_offsets=_visible_accidental_offsets(
+            visible_grid_rows, union.projection
+        ),
     )
-    total_reserve = DSB_BOUNDARY_RESERVE * (
-        len(anchor_ordinals) + len(close_ordinals)
-    )
-    return DsbShadowGridProjection(
-        projection=projection,
-        visible_event_adjustments=MappingProxyType(visible_event_adjustments),
-        barline_adjustments=barline_adjustments,
-        hidden_event_offsets=MappingProxyType(hidden_event_offsets),
-        total_reserve=total_reserve,
+    return assemble_shadow_projection(
+        union,
+        hidden_event_offsets=hidden_event_offsets,
+        total_reserve=DSB_BOUNDARY_RESERVE * (len(anchor_ordinals) + len(close_ordinals)),
     )
 
 
@@ -240,8 +207,7 @@ def build_coherent_mixed_dsb_shadow_grid(
     anchor_ordinals = {
         spec.anchor_ordinal
         for spec in block_specs
-        if spec.anchor_index > 0
-        or not (spec.owner_row[spec.anchor_index].event.code or "").startswith("|n")
+        if natural_anchor_kept(spec.anchor_index, spec.owner_row[spec.anchor_index])
     }
     if not anchor_ordinals:
         return None
@@ -259,11 +225,6 @@ def build_coherent_mixed_dsb_shadow_grid(
         shadow_specs.append((shadow, spec))
         next_shadow_voice += 1
 
-    projection = project_shared_grid(
-        (*visible_rows, *(shadow for shadow, _spec in shadow_specs))
-    )
-    if not projection.barline_x_offsets:
-        return None
     def adjustment(barline_ordinal: int, *, after_current_barline: bool) -> Fraction:
         return _mixed_boundary_adjustment(
             barline_ordinal,
@@ -273,14 +234,21 @@ def build_coherent_mixed_dsb_shadow_grid(
             final_barline_ordinal=final_barline_ordinal,
         )
 
-    visible_event_adjustments, barline_adjustments = _boundary_maps(
-        visible_rows, rows, projection, adjustment
+    union = project_shadow_union(
+        visible_rows=visible_rows,
+        rows=rows,
+        shadow_rows=[shadow for shadow, _spec in shadow_specs],
+        adjustment=adjustment,
     )
+    if union is None:
+        return None
     hidden_event_offsets, hidden_event_right_pins = _mixed_hidden_offsets(
         shadow_specs,
-        projection=projection,
+        projection=union.projection,
         adjustment=adjustment,
-        visible_accidental_offsets=_visible_accidental_offsets(visible_rows, projection),
+        visible_accidental_offsets=_visible_accidental_offsets(
+            visible_rows, union.projection
+        ),
         final_barline_ordinal=final_barline_ordinal,
     )
     visible_event_offsets = _mixed_placeholder_offsets(
@@ -290,19 +258,16 @@ def build_coherent_mixed_dsb_shadow_grid(
     )
     if visible_event_offsets is None:
         return None
-    total_reserve = (
-        DSB_BOUNDARY_RESERVE * len(anchor_ordinals)
-        if common_close == final_barline_ordinal
-        else MIXED_CLOSE_CARRY
-    )
-    return DsbShadowGridProjection(
-        projection=projection,
-        visible_event_adjustments=MappingProxyType(visible_event_adjustments),
-        barline_adjustments=barline_adjustments,
-        hidden_event_offsets=MappingProxyType(hidden_event_offsets),
-        total_reserve=total_reserve,
+    return assemble_shadow_projection(
+        union,
+        hidden_event_offsets=hidden_event_offsets,
+        total_reserve=(
+            DSB_BOUNDARY_RESERVE * len(anchor_ordinals)
+            if common_close == final_barline_ordinal
+            else MIXED_CLOSE_CARRY
+        ),
         hidden_event_right_pins=frozenset(hidden_event_right_pins),
-        visible_event_offsets=MappingProxyType(visible_event_offsets),
+        visible_event_offsets=visible_event_offsets,
     )
 
 
@@ -559,22 +524,6 @@ def _hidden_offsets(
                 result[(voice, line, event.index)] = offset
             previous_stream_slot = hidden_item.stream_slot
     return result
-
-
-def _boundary_adjustment(
-    barline_ordinal: int,
-    *,
-    after_current_barline: bool,
-    anchor_ordinals: set[int],
-    close_ordinals: set[int],
-) -> Fraction:
-    anchors = sum(
-        anchor < barline_ordinal
-        or after_current_barline and anchor == barline_ordinal
-        for anchor in anchor_ordinals
-    )
-    closes = sum(close <= barline_ordinal for close in close_ordinals)
-    return DSB_BOUNDARY_RESERVE * (anchors + closes)
 
 
 __all__ = [
