@@ -49,7 +49,7 @@ def reproject_hidden_dsb_events(
         if _project_dsb_shadow_grid(items, plan=plan):
             continue
         if (
-            plan.request.policy.uses_four_beat_refinement_grid
+            plan.request.policy.has("four_beat_refinement")
             and not plan.dsb_union_grid
         ):
             # This refinement owns the visible row's terminal spacing, but its
@@ -309,8 +309,8 @@ def _project_exact_onset_cohort(
     """
     if not (
         first_meter(plan.request.metrics.time_sig) == (6, 8)
-        and plan.request.policy.uses_primary_lyric_parallel_grid
-        and plan.request.policy.uses_compound_aligned_two_voice_lyric_grid
+        and plan.request.policy.has("primary_lyric_parallel")
+        and plan.request.policy.has("compound_aligned_two_voice_lyric")
     ):
         return False
     ordered = sorted(items, key=lambda item: (item.slot, item.x, item.event.index))

@@ -77,23 +77,12 @@ class SharedSystemClassification:
 class SharedProjectionPolicy:
     """Immutable projection policy values assembled from semantic owners."""
 
-    mixed_origin_four_voice_grid: bool = False
-    uses_primary_modified_ending_grid: bool = False
-    uses_dominant_primary_lyric_grid: bool = False
-    uses_primary_lyric_parallel_grid: bool = False
-    uses_two_voice_tied_response_lyric_grid: bool = False
-    primary_call_response_starts_with_two_rests: bool = False
-    uses_compound_aligned_two_voice_lyric_grid: bool = False
-    uses_compact_four_voice_grid: bool = False
-    uses_shared_first_onset_grace_anchor: bool = False
+    resolutions: frozenset[str] = frozenset()
     first_onset_grace_anchor_width: float = 0.0
-    uses_multi_lyric_three_voice_grid: bool = False
-    uses_three_authority_dotted_grid: bool = False
-    uses_two_voice_five_measure_lyric_grid: bool = False
-    uses_primary_compound_beat_grid: bool = False
-    uses_four_beat_refinement_grid: bool = False
-    uses_lyricless_coarse_secondary_grid: bool = False
-    uses_single_lyric_aligned_slot_grid: bool = False
+
+    def has(self, name: str) -> bool:
+        """Whether the assembled envelope contains one resolution name (policy ledger)."""
+        return name in self.resolutions
 
 
 @dataclass(frozen=True, slots=True)

@@ -64,7 +64,7 @@ def build_shared_projection_plan(
         rows,
         base_widths,
         request.profiles,
-        four_beat_refinement_owned=policy.uses_four_beat_refinement_grid,
+        four_beat_refinement_owned=policy.has("four_beat_refinement"),
     )
     reconciled_widths = [
         _apply_shared_dsb_nested_tie_reserves(row, row_interval_widths)
@@ -96,7 +96,7 @@ def build_shared_projection_plan(
     uses_midrow_dsb_grid = dsb_union_widths is not None and dsb_union_widths[2]
     mixed_origin_authority_index = (
         next(index for index, row in enumerate(rows) if row[0].x != request.left)
-        if policy.mixed_origin_four_voice_grid
+        if policy.has("mixed_origin_four_voice")
         else None
     )
     leading_pickup_slot_width = (
@@ -107,9 +107,9 @@ def build_shared_projection_plan(
     )
     uses_compound_tied_grace_expiry = uses_compound_tied_grace_beat_expiry(
         rows,
-        uses_primary_lyric_parallel_grid=policy.uses_primary_lyric_parallel_grid,
+        uses_primary_lyric_parallel_grid=policy.has("primary_lyric_parallel"),
         uses_compound_aligned_two_voice_lyric_grid=(
-            policy.uses_compound_aligned_two_voice_lyric_grid
+            policy.has("compound_aligned_two_voice_lyric")
         ),
     )
     grace_timeline = shared_grace_timeline(
@@ -134,24 +134,24 @@ def build_shared_projection_plan(
     denominator = (
         profile_denominators[0]
         if (
-            policy.uses_primary_modified_ending_grid
-            or policy.uses_dominant_primary_lyric_grid
-            or policy.uses_primary_lyric_parallel_grid
-            or policy.uses_two_voice_tied_response_lyric_grid
+            policy.has("primary_modified_ending")
+            or policy.has("dominant_primary_lyric")
+            or policy.has("primary_lyric_parallel")
+            or policy.has("two_voice_tied_response_lyric")
         )
         else max(profile_denominators, default=0.0)
     )
     denominator -= shared_grace_denominator_adjustment(rows, request.shared_grace_raw)
     denominator -= leading_pickup_slot_width / 10.0
     denominator += request.shared_leading_accidental_reserve
-    if policy.mixed_origin_four_voice_grid:
+    if policy.has("mixed_origin_four_voice"):
         denominator += SHARED_DSB_PLACEHOLDER_RESERVE * sum(
             item.block == "dsb-placeholder" for row in rows for item in row
         )
-    if policy.primary_call_response_starts_with_two_rests:
+    if policy.has("call_response_starts_with_two_rests"):
         denominator -= 9.0
     if (
-        policy.uses_compound_aligned_two_voice_lyric_grid
+        policy.has("compound_aligned_two_voice_lyric")
         and not grace_timeline
         and any(
             {index, index + 1} <= skip_indices
@@ -189,7 +189,7 @@ def build_shared_projection_plan(
         return None
     right = float(request.metrics.width - request.metrics.margin_right + 3)
     scale = scale_numerator / denominator
-    if policy.uses_shared_first_onset_grace_anchor:
+    if policy.has("shared_first_onset_grace_anchor"):
         shared_anchor_offset = policy.first_onset_grace_anchor_width
     elif mixed_origin_authority_index is not None:
         shared_anchor_offset = leading_pickup_slot_width * scale / 2.0
@@ -209,7 +209,7 @@ def build_shared_projection_plan(
         scale=scale,
         shared_anchor_offset=shared_anchor_offset,
         uses_measure_origin_spacing=(
-            policy.uses_compact_four_voice_grid or request.origin_offset > VOICE_GROUP_GUTTER
+            policy.has("compact_four_voice") or request.origin_offset > VOICE_GROUP_GUTTER
         ),
         dsb_union_grid=(
             dsb_union_widths is not None or overlapping_widths is not None
@@ -232,9 +232,9 @@ def project_shared_system(plan: SharedProjectionPlan) -> None:
     shared_anchor_offset = plan.shared_anchor_offset
     uses_measure_origin_spacing = plan.uses_measure_origin_spacing
     shared_grace_timeline = plan.grace_timeline
-    uses_compact_four_voice_grid = policy.uses_compact_four_voice_grid
-    uses_single_lyric_aligned_slot_grid = policy.uses_single_lyric_aligned_slot_grid
-    uses_primary_lyric_parallel_grid = policy.uses_primary_lyric_parallel_grid
+    uses_compact_four_voice_grid = policy.has("compact_four_voice")
+    uses_single_lyric_aligned_slot_grid = policy.has("single_lyric_aligned_slot")
+    uses_primary_lyric_parallel_grid = policy.has("primary_lyric_parallel")
     for row, row_interval_widths in zip(rows, reconciled_widths, strict=True):
         row[0].x = left + shared_anchor_offset
         measure_left = left + shared_anchor_offset

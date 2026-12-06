@@ -289,31 +289,35 @@ def run_shared_system_pipeline(
             skip_indices_by_row=skip_indices_by_row,
             shared_leading_accidental_reserve=shared_leading_accidental_reserve,
             policy=SharedProjectionPolicy(
-                mixed_origin_four_voice_grid=mixed_origin_four_voice_grid,
-                uses_primary_modified_ending_grid=uses_primary_modified_ending_grid,
-                uses_dominant_primary_lyric_grid=uses_dominant_primary_lyric_grid,
-                uses_primary_lyric_parallel_grid=uses_primary_lyric_parallel_grid,
-                uses_two_voice_tied_response_lyric_grid=(
-                    uses_two_voice_tied_response_lyric_grid
+                resolutions=frozenset(
+                    name
+                    for fired, name in (
+                        (mixed_origin_four_voice_grid, 'mixed_origin_four_voice'),
+                        (uses_primary_modified_ending_grid, 'primary_modified_ending'),
+                        (uses_dominant_primary_lyric_grid, 'dominant_primary_lyric'),
+                        (uses_primary_lyric_parallel_grid, 'primary_lyric_parallel'),
+                        (uses_two_voice_tied_response_lyric_grid, 'two_voice_tied_response_lyric'),
+                        (
+                            primary_call_response_starts_with_two_rests,
+                            "call_response_starts_with_two_rests",
+                        ),
+                        (
+                            uses_compound_aligned_two_voice_lyric_grid,
+                            "compound_aligned_two_voice_lyric",
+                        ),
+                        (uses_compact_four_voice_grid, 'compact_four_voice'),
+                        (uses_shared_first_onset_grace_anchor, 'shared_first_onset_grace_anchor'),
+                        (uses_multi_lyric_three_voice_grid, 'multi_lyric_three_voice'),
+                        (uses_three_authority_dotted_grid, 'three_authority_dotted'),
+                        (uses_two_voice_five_measure_lyric_grid, 'two_voice_five_measure_lyric'),
+                        (uses_primary_compound_beat_grid, 'primary_compound_beat'),
+                        (uses_four_beat_refinement_grid, 'four_beat_refinement'),
+                        (uses_lyricless_coarse_secondary_grid, 'lyricless_coarse_secondary'),
+                        (uses_single_lyric_aligned_slot_grid, 'single_lyric_aligned_slot')
+                    )
+                    if fired
                 ),
-                primary_call_response_starts_with_two_rests=(
-                    primary_call_response_starts_with_two_rests
-                ),
-                uses_compound_aligned_two_voice_lyric_grid=(
-                    uses_compound_aligned_two_voice_lyric_grid
-                ),
-                uses_compact_four_voice_grid=uses_compact_four_voice_grid,
-                uses_shared_first_onset_grace_anchor=uses_shared_first_onset_grace_anchor,
                 first_onset_grace_anchor_width=first_onset_grace_anchor_width,
-                uses_multi_lyric_three_voice_grid=uses_multi_lyric_three_voice_grid,
-                uses_three_authority_dotted_grid=uses_three_authority_dotted_grid,
-                uses_two_voice_five_measure_lyric_grid=(
-                    uses_two_voice_five_measure_lyric_grid
-                ),
-                uses_primary_compound_beat_grid=uses_primary_compound_beat_grid,
-                uses_four_beat_refinement_grid=uses_four_beat_refinement_grid,
-                uses_lyricless_coarse_secondary_grid=uses_lyricless_coarse_secondary_grid,
-                uses_single_lyric_aligned_slot_grid=uses_single_lyric_aligned_slot_grid,
             ),
         )
     )
