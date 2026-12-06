@@ -262,6 +262,21 @@ def _column_opens_with_accidental(plan: SharedProjectionPlan, previous_barline_x
     return False
 
 
+def _hidden_accidental_release(
+    plan: SharedProjectionPlan, group: list[LayoutEvent], anchor_x: float
+) -> bool:
+    """RES-HIDDEN-ACC-RELEASE: the shared visible column at ``anchor_x`` carries an
+    accidental reserve this hidden group does not own, so its anchored placement
+    steps one intrinsic reserve early. Registry rule; the two-owner and shadow-grid
+    variants keep their own measured units (see 4B design doc Option-1 recon #2).
+    """
+    return bool(
+        plan.dsb_union_grid
+        and not any(item.event.accidental is not None for item in group)
+        and _visible_accidental_at(plan, anchor_x)
+    )
+
+
 def _visible_accidental_at(plan: SharedProjectionPlan, x: float) -> bool:
     """Whether a visible event carrying an accidental sits at ``x``.
 
@@ -510,14 +525,8 @@ def _project_measure(
                         # barline plus the unshifted natural lead ([92] c3:
                         # visible rows step from 28.8, the hidden row keeps 25.2).
                         delta = previous_barline_x + _NATURAL_LEADING_GAP * plan.scale - group[0].x
-                elif (
-                    plan.dsb_union_grid
-                    and group_index > 0
-                    and not any(item.event.accidental is not None for item in group)
-                    and _visible_accidental_at(plan, target.x)
-                ):
-                    # The shared beat position carries an accidental reserve
-                    # this hidden group does not own; anchor one reserve early.
+                elif group_index > 0 and _hidden_accidental_release(plan, group, target.x):
+                    # RES-HIDDEN-ACC-RELEASE: anchor one reserve early.
                     delta -= _INTRINSIC_ACCIDENTAL_RESERVE * plan.scale
                 for item in group:
                     item.x += delta
@@ -587,14 +596,8 @@ def _project_measure(
                     # Ghost rows clear the zone's barline without the
                     # accidental addend that inflates the visible column.
                     cursor -= _INTRINSIC_ACCIDENTAL_RESERVE * plan.scale
-                elif (
-                    plan.dsb_union_grid
-                    and group_index > 0
-                    and not any(item.event.accidental is not None for item in group)
-                    and _visible_accidental_at(plan, target.x)
-                ):
-                    # The shared beat position carries an accidental reserve
-                    # this hidden group does not own; anchor one reserve early.
+                elif group_index > 0 and _hidden_accidental_release(plan, group, target.x):
+                    # RES-HIDDEN-ACC-RELEASE: anchor one reserve early.
                     cursor -= _INTRINSIC_ACCIDENTAL_RESERVE * plan.scale
             if (
                 plan.dsb_union_grid
