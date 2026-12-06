@@ -114,6 +114,7 @@ class TempBlock:
 class QLine:
     voice: int = 1
     name: str = ""
+    source_line: int | None = None  # the ``Q`` line this row was parsed from
     elements: list[Element] = field(default_factory=list)
     temps: list[TempBlock] = field(default_factory=list)
 
@@ -477,6 +478,7 @@ def adapt_rows(voice: VoiceModel) -> tuple[QLine, ...]:
             rows[source_line] = QLine(
                 voice=voice.voice or 1,
                 name=names.get(source_line, voice.name or ""),
+                source_line=source_line,
             )
         builder.add(event)
     for source_line, builder in builders.items():
