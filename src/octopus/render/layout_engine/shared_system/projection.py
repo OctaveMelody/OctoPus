@@ -8,8 +8,10 @@ from math import fsum
 from octopus.render.core.layout_types import LayoutEvent, PageMetrics
 from octopus.render.layout_engine.grid.beat_grid import GridEventKey
 from octopus.render.layout_engine.grid.shared_grid_policies import (
-    synthetic_hidden_rest_pre_barline_release_index,
     uses_compound_tied_grace_beat_expiry,
+)
+from octopus.render.layout_engine.grid.shared_grid_rules import (
+    synthetic_hidden_rest_pre_barline_release_index,
 )
 from octopus.render.layout_engine.hidden.hidden_streams import event_duration_fraction
 from octopus.render.layout_engine.rows.projection import project_interval_prefix

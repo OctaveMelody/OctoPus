@@ -6,10 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from octopus.render.core.layout_types import LayoutEvent
 
-from .shared_grid_rules import (
-    shared_grid_rule_matches,
-    synthetic_hidden_rest_pre_barline_release_index,
-)
+from .shared_grid_rules import shared_grid_rule_matches
 
 
 def _compound_flags(
@@ -189,12 +186,6 @@ def uses_two_voice_four_measure_compound_event_swap_grid(
     )
 
 
-def uses_synthetic_hidden_rest_pre_barline_release(row: Sequence[LayoutEvent]) -> bool:
-    """Released alignment placeholder after a slashed note before a barline."""
-    return shared_grid_rule_matches("synthetic_hidden_rest_pre_barline_release", [row])
-
-
-
 def uses_lyric_unequal_slot_duration_grid(
     rows: Sequence[Sequence[LayoutEvent]], visible_lyric_rows: Sequence[bool]
 ) -> bool:
@@ -231,7 +222,4 @@ def uses_alternating_four_voice_lyric_grid(
     )
 
 
-__all__ = [
-    *[name for name in globals() if name.startswith("uses_")],
-    "synthetic_hidden_rest_pre_barline_release_index",
-]
+__all__ = [name for name in globals() if name.startswith("uses_")]

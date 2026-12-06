@@ -314,10 +314,6 @@ def _four_beat_refinement_shape(ctx: RuleContext) -> bool:
     return False
 
 
-def _synthetic_release_shape(ctx: RuleContext) -> bool:
-    return synthetic_hidden_rest_pre_barline_release_index(ctx.rows[0]) is not None
-
-
 def _dual_lyric_unequal_slot_shape(ctx: RuleContext) -> bool:
     """Terminal/opener mark shapes that make a dual-lyric pair share one grid."""
     rows = ctx.rows
@@ -536,12 +532,6 @@ SHARED_GRID_RULES: tuple[SharedGridRule, ...] = (
         n_rows=None,
         extra=_four_beat_refinement_shape,
         evidence=("six-event quarter run against a four-quarter measure pair",),
-    ),
-    SharedGridRule(
-        name="synthetic_hidden_rest_pre_barline_release",
-        n_rows=1,
-        extra=_synthetic_release_shape,
-        evidence=("released alignment placeholder after a slashed note",),
     ),
 )
 
