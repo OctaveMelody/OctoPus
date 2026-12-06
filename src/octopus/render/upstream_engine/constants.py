@@ -1,0 +1,89 @@
+"""Layout constants transcribed verbatim from jianpu-spec/bin/jps2svg.py:59-213.
+
+Normative source is that file; values carry its measured semantics (comments cite the
+upstream lines). Do not "normalize" or unit-convert anything here: R2 parity is defined
+against these exact numbers at REF_W=1000 scale.
+"""
+
+from __future__ import annotations
+
+REF_W = 1000.0                    # jps2svg.py:59  A4 reference width
+PX_PER_MM = REF_W / 210.0         # jps2svg.py:60
+
+MARGIN = 80                       # :73  text margin
+PAGE_TOP = 130                    # :74  continuation-page first-voice baseline
+MUSIC_L = 83                      # :75  single-voice music left edge
+MUSIC_L_MV = 103                  # :76  multi-voice left edge (voice bracket room)
+MUSIC_R = 923                     # :77  music right edge
+LABEL_RIGHT = 106                 # :78  voice-name right end (right-aligned)
+
+TITLE_Y = 140                     # :80
+SUB_Y = 183                       # :81
+KEY_Y = 187                       # :82
+TEMPO_Y = 222                     # :83
+AUTH_BOTTOM_J = 226               # :84  author block bottom with tempo line
+AUTH_BOTTOM = 196                 # :85
+AUTH_GAP = 21                     # :86
+FIRST_GAP = 40                    # :87  header bottom -> first baseline
+DYN_PAD = 12                      # :88  extra clearance for first-row dynamics
+
+HOUSE_PAD = 30                    # :89
+HOUSE_STEP = 10                   # :90  per extra "+"
+HOUSE_CLEAR = 14                  # :91  min gap above note-row content
+HOUSE_RESERVE = 12                # :92  row-top extra height with a house
+HOUSE_CLAMP = 25                  # :93  min distance above previous row bottom
+HOUSE_TICK = 10                   # :94
+HOUSE_GAP = 4                     # :95
+
+TITLE_SIZE = 36                   # :97
+SUB_SIZE = 20                     # :98
+AUTH_SIZE = 16                    # :99
+KEY_SIZE = 27                     # :100
+PAI_SIZE = 16                     # :101
+TEMPO_SIZE = 16                   # :102
+NOTE_SIZE = 26                    # :103
+LYRIC_SIZE = 18                   # :104
+ANNOT_SIZE = 16                   # :105
+SMALL = 13                        # :106
+DOT_R = 1.7                       # :107
+FUDIAN_DX = 11                    # :108
+FUDIAN_R = 2.4                    # :109
+FUDIAN_Y = 0.5                    # :110
+
+VOICE_GAP = 78                    # :115
+LYRIC_OFF = 44                    # :116
+LYRIC_LINE = 28                   # :127
+BAR_UP = 14.5                     # :129
+BAR_DN = 14.5                     # :130
+UL_Y = 12                         # :131
+UL_GAP = 5                        # :132
+OCT_HIGH = 13                     # :133
+OCT_LOW = 13                      # :134
+OCT_STEP = 9                      # :135
+
+# Horizontal unit coefficients (half of the reference px; u_default = 25*k).
+UNIT_SAME_BEAM = 1.0              # :138
+UNIT_SHORT = 1.5                  # :139
+UNIT_LONG = 2.0                   # :140 (unused by coef(); kept for fidelity)
+UNIT_BAR = 1.4                    # :141
+UNIT_END = 1.80                   # :142
+SLASH_END_UNIT = 0.06             # :143  tail shrinks per slash of the last note
+UNIT_PAI = 1.0                    # :144  temp time-signature width
+FUDIAN_UNIT = 0.5                 # :111
+ACC_UNIT = 0.2                    # :112
+GRACE_UNIT = 0.28                 # :113
+
+MELISMA_UNIT = 1.111              # :145  per extra syllable of one melisma word
+MELISMA_PAD = 0.113               # :146
+TEMP_DY = 28                      # :147  {dsb} main down / temp up
+TEMP_DY_BZ = 40                   # :148  {bz} temp voice above main
+TEMP_SCALE_BZ = 0.78              # :149
+TEMP_PAD = 20                     # :150  fixed px each side of a {dsb} brace
+SBF_PAD = 20                      # :151  after an &sbf barline
+
+# Grace-note geometry (:63-70 of the grace block).
+GRACE_DX = 12.0
+GRACE_STEP = 7.0
+GRACE_SIZE = 12.5
+GRACE_BASE = 14.0
+GRACE_UNDER = 3.5
