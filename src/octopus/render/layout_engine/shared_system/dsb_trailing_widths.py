@@ -257,33 +257,12 @@ def _model_segment(
                     binding=structural or directly_strong.get(previous_onset, False),
                 )
         regular_here = _has_regular_marker(placed, cursor, onset)
-        for start_onset, start_x, duration, projects in dotted_notes:
-            if not (start_onset < onset < start_onset + duration):
-                continue
-            if duration == Fraction(3, 4):
-                if not regular_here:
-                    continue
-            elif not projects:
-                continue
-            base = sum(
-                _base_step(u) for u in union_onsets if start_onset < u <= onset
-            )
-            tracker.note(start_x + base + _DOT_SPAN_EXTRA, direct=True, binding=True)
+        _register_dotted_span_candidates(
+            dotted_notes, onset, regular_here, union_onsets, tracker
+        )
         column = max(tracker.candidates)
         columns[onset] = column
-        # A column is directly strong only when every candidate that reaches
-        # its value is structural; a plain step tying a dot span leaves the
-        # onset unbound (As-Wished p1 post-zone b3.25: 165.6 from both).
-        directly_strong[onset] = (
-            tracker.direct_max is not None
-            and abs(column - tracker.direct_max) < GEOMETRY_EPSILON
-            and (
-                tracker.non_direct_max is None
-                or column > tracker.non_direct_max + GEOMETRY_EPSILON
-            )
-        )
-        bound = tracker.bound_max
-        binding_max[onset] = bound if bound is not None else float("-inf")
+        directly_strong[onset], binding_max[onset] = _column_strength(tracker, column)
         previous_onset_global = onset
         slots = sorted(set(slots) | {column})
 
@@ -346,14 +325,9 @@ def _model_segment(
                 accidental_debt[row_index] = False
         previous_column = column
 
-        for _row_index, _, item in placed:
-            if item.event.kind not in _CHAIN_KINDS:
-                continue
-            duration = event_duration_fraction(item.event)
-            if duration not in _STEP_OUT_BY_DURATION or onset == first_onset:
-                continue
-            projects = _dotted_span_projects(duration, onset, union_onsets)
-            dotted_notes.append((onset, column, duration, projects))
+        _register_dotted_spans(
+            placed, onset, first_onset, column, union_onsets, dotted_notes
+        )
 
     last_column = columns[union_onsets[-1]]
     leading_gap = 0.0
@@ -366,6 +340,67 @@ def _model_segment(
         ):
             leading_gap += _ACCIDENTAL_UNIT
     return last_column, leading_gap
+
+
+def _register_dotted_span_candidates(
+    dotted_notes: list[tuple[Fraction, float, Fraction, bool]],
+    onset: Fraction,
+    regular_here: bool,
+    union_onsets: list[Fraction],
+    tracker: OnsetMaxTracker,
+) -> None:
+    """Propagate active dotted spans into the onset's candidates (trailing and
+    mid-row share this law): interior base-step sum + span extra, with the
+    3/4-duration gating on a regular marker and the decoded eligibility flag.
+    """
+    for start_onset, start_x, duration, projects in dotted_notes:
+        if not (start_onset < onset < start_onset + duration):
+            continue
+        if duration == Fraction(3, 4):
+            if not regular_here:
+                continue
+        elif not projects:
+            continue
+        base = sum(_base_step(u) for u in union_onsets if start_onset < u <= onset)
+        tracker.note(start_x + base + _DOT_SPAN_EXTRA, direct=True, binding=True)
+
+
+def _column_strength(tracker: OnsetMaxTracker, column: float) -> tuple[bool, float]:
+    """(directly_strong, binding_max) for a just-settled column.
+
+    A column is directly strong only when every candidate that reaches its
+    value is structural; a plain step tying a dot span leaves the onset
+    unbound (As-Wished p1 post-zone b3.25: 165.6 from both).
+    """
+    directly_strong = (
+        tracker.direct_max is not None
+        and abs(column - tracker.direct_max) < GEOMETRY_EPSILON
+        and (
+            tracker.non_direct_max is None
+            or column > tracker.non_direct_max + GEOMETRY_EPSILON
+        )
+    )
+    bound = tracker.bound_max
+    return directly_strong, (bound if bound is not None else float("-inf"))
+
+
+def _register_dotted_spans(
+    placed: list[tuple[int, int, LayoutEvent]],
+    onset: Fraction,
+    first_onset: Fraction,
+    column: float,
+    union_onsets: list[Fraction],
+    dotted_notes: list[tuple[Fraction, float, Fraction, bool]],
+) -> None:
+    """Track chain notes started at this onset whose span reserve projects."""
+    for _row_index, _, item in placed:
+        if item.event.kind not in _CHAIN_KINDS:
+            continue
+        duration = event_duration_fraction(item.event)
+        if duration not in _STEP_OUT_BY_DURATION or onset == first_onset:
+            continue
+        projects = _dotted_span_projects(duration, onset, union_onsets)
+        dotted_notes.append((onset, column, duration, projects))
 
 
 def _union_span_step(
@@ -405,7 +440,10 @@ def _gap_step(
 
 
 __all__ = [
+    "_column_strength",
     "_dotted_span_projects",
+    "_register_dotted_span_candidates",
+    "_register_dotted_spans",
     "_gap_step",
     "_has_regular_marker",
     "_model_segment",
