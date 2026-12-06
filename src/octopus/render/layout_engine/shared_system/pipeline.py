@@ -179,18 +179,18 @@ def run_shared_system_pipeline(
     )
     visible_lyric_profile_indices = authority_state.visible_indices
     uses_primary_ascii_dual_verse_dsb_grid = (
-        authority_state.uses_primary_ascii_dual_verse_dsb_grid
+        "primary_ascii_dual_verse_dsb" in authority_state.resolutions
     )
-    uses_primary_lyric_parallel_grid = authority_state.uses_primary_lyric_parallel_grid
-    uses_multi_lyric_three_voice_grid = authority_state.uses_multi_lyric_three_voice_grid
-    uses_three_authority_dotted_grid = authority_state.uses_three_authority_dotted_grid
-    uses_two_authority_dotted_grid = authority_state.uses_two_authority_dotted_grid
-    uses_one_authority_terminal_grid = authority_state.uses_one_authority_terminal_grid
-    uses_primary_modified_ending_grid = authority_state.uses_primary_modified_ending_grid
-    uses_four_beat_refinement_grid = authority_state.uses_four_beat_refinement_grid
-    uses_dominant_primary_lyric_grid = authority_state.uses_dominant_primary_lyric_grid
+    uses_primary_lyric_parallel_grid = "primary_lyric_parallel" in authority_state.resolutions
+    uses_multi_lyric_three_voice_grid = "multi_lyric_three_voice" in authority_state.resolutions
+    uses_three_authority_dotted_grid = "three_authority_dotted" in authority_state.resolutions
+    uses_two_authority_dotted_grid = "two_authority_dotted" in authority_state.resolutions
+    uses_one_authority_terminal_grid = "one_authority_terminal" in authority_state.resolutions
+    uses_primary_modified_ending_grid = "primary_modified_ending" in authority_state.resolutions
+    uses_four_beat_refinement_grid = "four_beat_refinement" in authority_state.resolutions
+    uses_dominant_primary_lyric_grid = "dominant_primary_lyric" in authority_state.resolutions
     uses_lyricless_coarse_secondary_grid = (
-        authority_state.uses_lyricless_coarse_secondary_grid
+        "lyricless_coarse_secondary" in authority_state.resolutions
     )
     phrase_pattern_state = apply_phrase_pattern_policies(
         rows,
