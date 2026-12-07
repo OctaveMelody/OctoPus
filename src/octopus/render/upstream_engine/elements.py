@@ -9,8 +9,8 @@ parse).  This module maps the normalized IR onto the upstream decomposition, so
 the element stream here must match what upstream's ``parse_jps`` builds from the
 same source text; ``tools.upstream_elements_census`` measures exactly that.
 
-Deferred on purpose (later slices, spec §6): ``cresc``/``cresc_end``,
-``beat_up``/``beat_join`` and the lyric model.
+Deferred on purpose (later slices, spec §6): ``beat_up``/``beat_join`` and the
+tie/slur ``opens``/``closes`` pairing beyond the tuplet law.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from octopus.normalization.types import MusicEvent, SystemModel, VoiceModel
 from octopus.parser.ast import MusicTokenKind
 
 REST_DIGITS = ("0", "8")  # :527 is_rest
+DYNAMIC_MARKS = ("pp", "p", "mp", "mf", "f", "ff", "fff", "sf", "fp", "sfp")  # :540-545
 _BAR_ALIASES = frozenset("nyzlsw")  # normalization.token_code._BARLINE_CODE_MAP
 
 
@@ -53,6 +54,8 @@ class NoteEl:
     grace_front: tuple[tuple[Grace, ...], ...] = ()
     grace_back: tuple[tuple[Grace, ...], ...] = ()
     text: str = ""
+    cresc: tuple[str, int] | None = None  # ('<'|'>', plus count) hairpin (:935-939)
+    cresc_end: bool = False               # '!' ends a hairpin
     opens: int = 0
     closes: int = 0
     multi: bool = False
@@ -74,6 +77,14 @@ class NoteEl:
     @property
     def sung(self) -> bool:
         return self.pitch is not None
+
+    @property
+    def dynamics(self) -> tuple[str, ...]:
+        return tuple(mark for mark in self.marks if mark in DYNAMIC_MARKS)
+
+    @property
+    def articulations(self) -> tuple[str, ...]:
+        return tuple(mark for mark in self.marks if mark not in DYNAMIC_MARKS)
 
 
 @dataclass(slots=True)
@@ -172,6 +183,9 @@ def _digit(event: MusicEvent) -> str:
 def note_el(event: MusicEvent) -> NoteEl:
     """One duration-bearing IR event (note/rest/extension) as a ``NoteEl``."""
     pitch = "-" if event.kind is MusicTokenKind.EXTENSION else _digit(event)
+    # The hairpin marks live in the source token; ``code`` is the renderer-facing
+    # spelling and drops them, while upstream reads ``<``/``>``/``!`` off the token.
+    token = event.raw
     return NoteEl(
         pitch=pitch,
         octave=event.octave,
@@ -179,7 +193,20 @@ def note_el(event: MusicEvent) -> NoteEl:
         slashes=event.duration_slashes,
         acc=event.accidental,
         marks=tuple(event.decorations),
+        cresc=_hairpin(token),
+        cresc_end="!" in token,
     )
+
+
+def _hairpin(code: str) -> tuple[str, int] | None:
+    """Upstream :935-939: ``<``/``>`` plus its ``+`` count, read off the token text."""
+    for index, char in enumerate(code):
+        if char in "<>":
+            plus = 0
+            while index + 1 + plus < len(code) and code[index + 1 + plus] == "+":
+                plus += 1
+            return char, plus
+    return None
 
 
 def bar_el(event: MusicEvent) -> BarEl:
@@ -361,6 +388,17 @@ class _RowBuilder:
             host = _previous_note(self.sink)
             if host is not None:
                 host.closes += 1
+        elif kind is MusicTokenKind.MODIFIER:
+            # The IR keeps a hairpin as a mark attached to the previous note where
+            # upstream reads it inside the same token: ``<``/``>`` open one and
+            # ``!`` closes it.  Dot and ``+`` modifiers carry no hairpin.
+            host = _previous_note(self.sink)
+            if host is not None:
+                hairpin = _hairpin(event.raw)
+                if hairpin is not None:
+                    host.cresc = hairpin
+                if "!" in event.raw:
+                    host.cresc_end = True
         elif kind is MusicTokenKind.DECORATION:
             host = _previous_note(self.sink)
             if host is not None:

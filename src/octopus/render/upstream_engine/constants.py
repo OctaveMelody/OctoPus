@@ -50,6 +50,19 @@ FUDIAN_DX = 11                    # :108
 FUDIAN_R = 2.4                    # :109
 FUDIAN_Y = 0.5                    # :110
 
+# Tie heights above the note row (:160-162, :2635).
+TUP_NUM_DY = 7.0                  # :160  tuplet number center above the arc
+TUP_NUM_H = 9.1                   # :162  white backing height of that number
+TIE_MARK_OFF: dict[str, float] = {"bc": 2.0, "yc": 7.0}  # :2635
+
+# Lyric-row style families (:123-126). "b" is the reference spacing; "c" is the
+# tight variant whose header/annotation handling is still M2b.
+NOTE_STYLES: dict[str, tuple[float, float, float]] = {
+    "b": (78.0, 28.0, 44.0),   # vgap, lead, off
+    "c": (68.0, 25.0, 41.0),
+}
+PAGE_BOTTOM_GUARD = 20.0       # :1678  last y that still fits on the page
+
 VOICE_GAP = 78                    # :115
 LYRIC_OFF = 44                    # :116
 LYRIC_LINE = 28                   # :127
