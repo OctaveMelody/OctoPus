@@ -119,3 +119,14 @@ GRACE_DOT_DOWN = 6.0              # :2488  first octave dot below the grace base
 GRACE_DOT_STEP = 6.0              # :2486,:2488  dot spacing
 GRACE_DOT_R = 0.85                # :2486,:2488  grace dot radius, times DOT_R
 NOTE_SINK = NOTE_SIZE * 0.36      # :2335  digit text baseline sinks fs*0.36 below nb
+
+# The reference centers text on its nominal y by sinking the *text baseline* half
+# the cap height, 0.36 of that text's own size: :2335 (fs = NOTE_SIZE * k) and
+# :2916 (+4.0 * k on an 11 * k number, 4.0 / 11 = 0.364). Registry glyphs are
+# centered on their own anchor (each asset carries transform="translate(-50,-50)"),
+# so the y we emit is the reference's text y minus 0.36 * its size -- per element,
+# never one size for all.
+TEXT_SINK = 0.36                  # :2335, :2916
+TUP_NUM_SIZE = 11.0               # :2916  tuplet number font size
+PAI_TEXT_RATIO = 1.1              # :2546  temporary time signature is PAI_SIZE * 1.1
+PAI_SINK_RATIO = 0.35             # :2548  that text sinks font_size * 0.35

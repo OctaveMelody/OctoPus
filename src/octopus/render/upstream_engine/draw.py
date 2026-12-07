@@ -41,6 +41,7 @@ from octopus.render.upstream_engine.constants import (
     GRACE_DOT_UP,
     GRACE_DX,
     GRACE_GROUP_STEP,
+    GRACE_SIZE,
     GRACE_SLASH_STEP,
     GRACE_SLASH_W,
     GRACE_SLASH_Y,
@@ -49,12 +50,15 @@ from octopus.render.upstream_engine.constants import (
     HOUSE_GAP,
     HOUSE_TICK,
     LYRIC_SIZE,
-    NOTE_SINK,
+    PAI_SINK_RATIO,
     PAI_SIZE,
+    PAI_TEXT_RATIO,
     SMALL,
     TEMP_DY,
     TEMP_DY_BZ,
+    TEXT_SINK,
     TUP_NUM_DY,
+    TUP_NUM_SIZE,
     UNIT_PAI,
 )
 from octopus.render.upstream_engine.elements import BarEl, Grace, NoteEl
@@ -86,10 +90,8 @@ def number_element(
 ) -> SvgElement:
     """One registry number glyph — tuplet and ending numbers share this shape.
 
-    The reference draws both as ``<text>`` at its text baseline; every digit we
-    emit therefore sits one ``NOTE_SINK`` above the reference text attribute, the
-    same layer constant as note digits (:2335, see ``_grace_group``), so a row
-    still correlates after one origin alignment.
+    The reference draws both as ``<text>``, so the anchor is that text's ink
+    center: ``ink_y`` with the element's own font size.
     """
     return SvgElement(
         tag="use",
@@ -124,10 +126,15 @@ def tuplet_number_elements(
         digit = str(spec.count)
         if start is None or end is None or len(digit) != 1:
             continue
-        ny = min(start[1], end[1]) - (spec.lift + TUP_NUM_DY - 4.0) * k
+        # The arc sits ``spec.lift`` over the row; the number's center is
+        # ``TUP_NUM_DY`` above the arc (:160, :2913) and its text baseline 4.0*k
+        # lower on an 11*k font (:2916).
+        text_y = min(start[1], end[1]) - (spec.lift + TUP_NUM_DY - 4.0) * k
         mid = (start[0] + end[0]) / 2.0
         elements.append(
-            number_element(f"lianyin_shuzi_{digit}", digit, mid, ny - NOTE_SINK * k)
+            number_element(
+                f"lianyin_shuzi_{digit}", digit, mid, ink_y(text_y, TUP_NUM_SIZE * k)
+            )
         )
     return elements
 
@@ -146,7 +153,7 @@ def ending_number_element(text: str, x: float, y: float, k: float) -> SvgElement
             layer="house",
             attrs=(
                 ("x", f"{x:.6g}"),
-                ("y", f"{y - NOTE_SINK * k:.6g}"),
+                ("y", f"{y:.6g}"),
                 ("text-anchor", "start"),
                 ("fill", "#1b1b1b"),
                 ("font-size", f"{SMALL * k:.6g}"),
@@ -155,8 +162,19 @@ def ending_number_element(text: str, x: float, y: float, k: float) -> SvgElement
         )
     for glyph in (f"linshi_paihao_shuzi_{text}", f"shuzi_b_bian_{text}", f"shuzi_b_{text}"):
         if load_glyph(glyph) is not None:
-            return number_element(glyph, text, x, y - NOTE_SINK * k, layer="house")
+            return number_element(glyph, text, x, ink_y(y, SMALL * k), layer="house")
     raise AssertionError(f"no number glyph for {text!r}")
+
+
+def ink_y(text_y: float, font_size: float) -> float:
+    """Where to anchor a centered registry glyph for reference text at ``text_y``.
+
+    The reference puts a text baseline at ``text_y`` and its ink center half a cap
+    above it -- ``0.36`` of *that* text's size (:2335, and :2916 where ``+4.0 * k``
+    on an ``11 * k`` number is the same ratio). Our glyphs are authored centered on
+    their anchor, so the anchor is the reference ink center.
+    """
+    return text_y - TEXT_SINK * font_size
 
 
 def note_code(note: NoteEl) -> str:
@@ -254,12 +272,11 @@ def _grace_group(
             )
         )
     radius = DOT_R * GRACE_DOT_R * k
-    # The reference grace digit is plain text on the grace baseline (:2479), while its
-    # main digits sit NOTE_SINK lower (:2335). Our ``<use>`` digit layer is that same
-    # NOTE_SINK above the reference text layer everywhere (see row_elements), so the
-    # grace digits carry the sink too — the geometry scoreboard then correlates every
-    # digit of the row with one origin alignment.
-    digit_y = base - NOTE_SINK * k
+    # The reference grace digit is plain text on the grace baseline with no nominal
+    # centering of its own (:2479, ``size = GRACE_SIZE * k``), so its ink center is
+    # 0.36 * GRACE_SIZE above that baseline -- a different amount from the main
+    # digit's (:2335), because the font is smaller.
+    digit_y = ink_y(base, GRACE_SIZE * k)
     for x, grace in zip(xs, group, strict=True):
         digit = digit_element(
             NoteEl(pitch=grace.digit, octave=grace.octave), x, digit_y, font, small=True
@@ -351,25 +368,26 @@ def pai_elements(bar: BarEl, cx: float, nb: float, u: float, k: float) -> list[S
     above and denominator ``10k`` below, each text baseline sunk ``fs*0.35`` of
     ``fs = PAI_SIZE*k*1.1`` — and the measure's first note cedes ``UNIT_PAI``
     units (grid.py already does). Both digits are ``<text>`` in the reference,
-    so the scoreboard counts them and our digits keep the usual ``NOTE_SINK``
-    layer offset. Multi-character members are plain text there and uncounted.
+    so the scoreboard counts them, and their glyphs are anchored at the reference
+    ink center like every other digit. Multi-character members are plain text there
+    and uncounted.
     """
     if not bar.pai or "/" not in bar.pai:
         return []
     if bar.hide and not bar.hide_space:  # _draw_bar's own guard (:2505)
         return []
     numerator, denominator = bar.pai.split("/", 1)
-    font_size = PAI_SIZE * k * 1.1
+    font_size = PAI_SIZE * k * PAI_TEXT_RATIO
     px = cx + UNIT_PAI * u
     elements = [house_line(px - 6.9 * k, nb, px + 6.9 * k, nb, k, width=1.0)]
     for token, y in (
-        (numerator, nb - 10.0 * k + font_size * 0.35),
-        (denominator, nb + 10.0 * k + font_size * 0.35),
+        (numerator, nb - 10.0 * k + font_size * PAI_SINK_RATIO),
+        (denominator, nb + 10.0 * k + font_size * PAI_SINK_RATIO),
     ):
         if len(token) == 1 and token.isdigit():
             elements.append(
                 number_element(
-                    digit_glyph(token, "b", small=True), token, px, y - NOTE_SINK * k
+                    digit_glyph(token, "b", small=True), token, px, ink_y(y, font_size)
                 )
             )
         else:
@@ -380,7 +398,7 @@ def pai_elements(bar: BarEl, cx: float, nb: float, u: float, k: float) -> list[S
                     layer="construct",
                     attrs=(
                         ("x", f"{px:.6g}"),
-                        ("y", f"{y - NOTE_SINK * k:.6g}"),
+                        ("y", f"{y:.6g}"),
                         ("text-anchor", "middle"),
                         ("fill", "#1b1b1b"),
                         ("font-size", f"{font_size:.6g}"),
