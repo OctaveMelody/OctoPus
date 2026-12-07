@@ -10,6 +10,14 @@ from __future__ import annotations
 REF_W = 1000.0                    # jps2svg.py:59  A4 reference width
 PX_PER_MM = REF_W / 210.0         # jps2svg.py:60
 
+# Paper sizes in reference px (:61-66). k = width / REF_W rescales every constant.
+PAGE_SIZES: dict[str, tuple[float, float]] = {
+    "A4": (210 * PX_PER_MM, 297 * PX_PER_MM),
+    "A3": (297 * PX_PER_MM, 420 * PX_PER_MM),
+    "B5": (176 * PX_PER_MM, 250 * PX_PER_MM),
+    "Letter": (8.5 * 25.4 * PX_PER_MM, 11 * 25.4 * PX_PER_MM),
+}
+
 MARGIN = 80                       # :73  text margin
 PAGE_TOP = 130                    # :74  continuation-page first-voice baseline
 MUSIC_L = 83                      # :75  single-voice music left edge

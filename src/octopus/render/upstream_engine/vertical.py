@@ -40,6 +40,7 @@ from octopus.render.upstream_engine.constants import (
 from octopus.render.upstream_engine.elements import BarEl, NoteEl, QLine
 from octopus.render.upstream_engine.grid import SystemLayout, TempGrid, collect_temps, layout_items
 from octopus.render.upstream_engine.lyrics import LyricLine
+from octopus.render.upstream_engine.page import PageGeometry
 from octopus.render.upstream_engine.systems import Item
 from octopus.render.upstream_engine.ties import tie_specs, tie_top
 
@@ -313,23 +314,24 @@ def layout_system(
 def layout_score(
     items: Sequence[Item],
     *,
-    k: float,
+    geometry: PageGeometry,
     lyrics: Mapping[int, LyricLine],
-    first_base: float,
-    page_top: float,
-    page_height: float,
     style: NoteStyle | None = None,
 ) -> tuple[list[SystemLayout], list[SystemVertical]]:
     """Solve a whole score: horizontal first (one ``u`` across the piece), then the stack.
 
-    ``first_base``/``page_top`` come from the header block (spec §1, M2b); upstream
-    resets ``y`` to ``PAGE_TOP`` at a ``[fenye]`` but deliberately keeps the bottom
-    clamp value, so only the overflow fallback inside a system clears it.
+    ``geometry`` comes from :mod:`.page` (paper, scale, header bottom). Upstream resets
+    ``y`` to ``PAGE_TOP`` at a ``[fenye]`` but deliberately keeps the bottom clamp value,
+    so only the overflow fallback inside a system clears it.
     """
+    k = geometry.k
     layouts = layout_items(items, k=k, lyrics=lyrics)
     solved = {layout.item_index: layout for layout in layouts}
     state = PageState(
-        k=k, page_height=page_height, first_base=first_base, page_top=page_top
+        k=k,
+        page_height=geometry.page_height,
+        first_base=geometry.first_base,
+        page_top=geometry.page_top,
     )
     verticals: list[SystemVertical] = []
     for index, item in enumerate(items):
