@@ -8,9 +8,10 @@ R2 target is accepted on **geometry**, not on markup (Owner decision 2026-12-06,
 The reference's ``<text>``/font-family markup is deliberately not mirrored.
 
 Scope of this increment, exactly as spec §7 item 6 puts it: note digits, barlines,
-lyric slots and grace groups. Duration lines, octave dots, accidentals, ties/hairpins
-and the header block are later slices; this is the page that lets the geometry
-scoreboard be measured end to end (``tools/upstream_svg_census.py``).
+lyric slots, grace groups, tuplet numbers, repeat-ending brackets with their
+numbers, and temporary time signatures. Duration lines, octave dots, accidentals,
+tie/hairpin arcs and the header block are later slices; this is the page that lets
+the geometry scoreboard be measured end to end (``tools/upstream_svg_census.py``).
 
 Placement laws used here (``jianpu-spec/bin/jps2svg.py``): a barline sits at its measure
 end (:1980 ``barx[vi][m] = (mend[m+1], bar)``) spanning ``BAR_UP`` above and ``BAR_DN``
@@ -27,7 +28,7 @@ from collections.abc import Sequence
 
 from octopus.normalization.types import ScoreModel
 from octopus.render.core.elements import SvgElement
-from octopus.render.core.glyphs import note_glyph_id
+from octopus.render.core.glyphs import load_glyph, note_glyph_id
 from octopus.render.svg_engine.serialize import render_svg_element
 from octopus.render.upstream_engine.constants import (
     BAR_DN,
@@ -45,10 +46,16 @@ from octopus.render.upstream_engine.constants import (
     GRACE_SLASH_Y,
     GRACE_STEP,
     GRACE_UNDER,
+    HOUSE_GAP,
+    HOUSE_TICK,
     LYRIC_SIZE,
     NOTE_SINK,
+    PAI_SIZE,
+    SMALL,
     TEMP_DY,
     TEMP_DY_BZ,
+    TUP_NUM_DY,
+    UNIT_PAI,
 )
 from octopus.render.upstream_engine.elements import BarEl, Grace, NoteEl
 from octopus.render.upstream_engine.grid import (
@@ -61,7 +68,8 @@ from octopus.render.upstream_engine.grid import (
 )
 from octopus.render.upstream_engine.lyrics import LyricLine, adapt_lyrics
 from octopus.render.upstream_engine.page import PageGeometry, header_from_model
-from octopus.render.upstream_engine.systems import Item, adapt_items
+from octopus.render.upstream_engine.systems import Item, QLine, adapt_items
+from octopus.render.upstream_engine.ties import tie_specs
 from octopus.render.upstream_engine.vertical import (
     NoteStyle,
     SystemVertical,
@@ -71,6 +79,84 @@ from octopus.render.upstream_engine.vertical import (
 
 INKLESS = (None, "", "8", "-")  # hidden rests and extensions draw no digit
 Measure = tuple[list[NoteEl], BarEl | None]
+
+
+def number_element(
+    href: str, code: str, x: float, y: float, *, layer: str = "construct"
+) -> SvgElement:
+    """One registry number glyph — tuplet and ending numbers share this shape.
+
+    The reference draws both as ``<text>`` at its text baseline; every digit we
+    emit therefore sits one ``NOTE_SINK`` above the reference text attribute, the
+    same layer constant as note digits (:2335, see ``_grace_group``), so a row
+    still correlates after one origin alignment.
+    """
+    return SvgElement(
+        tag="use",
+        source_event_index=None,
+        layer="construct",
+        attrs=(
+            ("x", f"{x:.6g}"),
+            ("y", f"{y:.6g}"),
+            ("xlink:href", f"#{href}"),
+            ("code", code),
+            ("xmlns:xlink", "http://www.w3.org/1999/xlink"),
+        ),
+    )
+
+
+def tuplet_number_elements(
+    notes: Sequence[NoteEl], idpos: dict[int, tuple[float, float]], k: float
+) -> list[SvgElement]:
+    """The multi-tuplet count at each arc's midpoint (:2908-2916).
+
+    The white backing that punches the notch in the arc is baked into the
+    ``lianyin_shuzi_*`` registry glyph. The reference writes ``str(count)``, so
+    counts of ten or more are multi-character text the scoreboard never counts;
+    they arrive with the tie-arc slice.
+    """
+    elements: list[SvgElement] = []
+    for spec in tie_specs(notes):
+        if not spec.multi:
+            continue
+        start = idpos.get(id(spec.start))
+        end = idpos.get(id(spec.end))
+        digit = str(spec.count)
+        if start is None or end is None or len(digit) != 1:
+            continue
+        ny = min(start[1], end[1]) - (spec.lift + TUP_NUM_DY - 4.0) * k
+        mid = (start[0] + end[0]) / 2.0
+        elements.append(
+            number_element(f"lianyin_shuzi_{digit}", digit, mid, ny - NOTE_SINK * k)
+        )
+    return elements
+
+
+def ending_number_element(text: str, x: float, y: float, k: float) -> SvgElement:
+    """A house number under the bracket's left end (:2953-2955).
+
+    The reference anchors plain sans text at ``start``; our registry carries the
+    purpose-built ``linshi_paihao_shuzi_*`` digits, with the small and ordinary
+    note families as fallbacks for the endings it lacks (``1`` and ``5``).
+    """
+    if len(text) != 1 or not text.isdigit():
+        return SvgElement(
+            tag="text",
+            source_event_index=None,
+            layer="house",
+            attrs=(
+                ("x", f"{x:.6g}"),
+                ("y", f"{y - NOTE_SINK * k:.6g}"),
+                ("text-anchor", "start"),
+                ("fill", "#1b1b1b"),
+                ("font-size", f"{SMALL * k:.6g}"),
+            ),
+            text=text,
+        )
+    for glyph in (f"linshi_paihao_shuzi_{text}", f"shuzi_b_bian_{text}", f"shuzi_b_{text}"):
+        if load_glyph(glyph) is not None:
+            return number_element(glyph, text, x, y - NOTE_SINK * k, layer="house")
+    raise AssertionError(f"no number glyph for {text!r}")
 
 
 def note_code(note: NoteEl) -> str:
@@ -258,6 +344,53 @@ def temp_baseline(baseline: float, kind: str, k: float) -> float:
     return baseline - (TEMP_DY if kind == "dsb" else TEMP_DY_BZ) * k
 
 
+def pai_elements(bar: BarEl, cx: float, nb: float, u: float, k: float) -> list[SvgElement]:
+    """A temporary time signature right of its barline (:2543-2554).
+
+    The fraction hangs at the row line itself — bar at ``nb``, numerator ``10k``
+    above and denominator ``10k`` below, each text baseline sunk ``fs*0.35`` of
+    ``fs = PAI_SIZE*k*1.1`` — and the measure's first note cedes ``UNIT_PAI``
+    units (grid.py already does). Both digits are ``<text>`` in the reference,
+    so the scoreboard counts them and our digits keep the usual ``NOTE_SINK``
+    layer offset. Multi-character members are plain text there and uncounted.
+    """
+    if not bar.pai or "/" not in bar.pai:
+        return []
+    if bar.hide and not bar.hide_space:  # _draw_bar's own guard (:2505)
+        return []
+    numerator, denominator = bar.pai.split("/", 1)
+    font_size = PAI_SIZE * k * 1.1
+    px = cx + UNIT_PAI * u
+    elements = [house_line(px - 6.9 * k, nb, px + 6.9 * k, nb, k, width=1.0)]
+    for token, y in (
+        (numerator, nb - 10.0 * k + font_size * 0.35),
+        (denominator, nb + 10.0 * k + font_size * 0.35),
+    ):
+        if len(token) == 1 and token.isdigit():
+            elements.append(
+                number_element(
+                    digit_glyph(token, "b", small=True), token, px, y - NOTE_SINK * k
+                )
+            )
+        else:
+            elements.append(
+                SvgElement(
+                    tag="text",
+                    source_event_index=None,
+                    layer="construct",
+                    attrs=(
+                        ("x", f"{px:.6g}"),
+                        ("y", f"{y - NOTE_SINK * k:.6g}"),
+                        ("text-anchor", "middle"),
+                        ("fill", "#1b1b1b"),
+                        ("font-size", f"{font_size:.6g}"),
+                    ),
+                    text=token,
+                )
+            )
+    return elements
+
+
 def row_elements(
     grid: SystemGrid,
     measures: Sequence[Measure],
@@ -268,8 +401,10 @@ def row_elements(
     temps: Sequence[TempGrid] = (),
     voice: int = 0,
 ) -> list[SvgElement]:
-    """Digits and barlines of one voice row."""
+    """Digits, barlines and tuplet numbers of one voice row."""
     elements: list[SvgElement] = []
+    row_notes: list[NoteEl] = []
+    idpos: dict[int, tuple[float, float]] = {}
     for measure, (notes, bar) in enumerate(measures):
         _coefs, onsets = measure_coefs(notes, bar)
         dy = dsb_shift(temps, voice, measure, k)
@@ -279,24 +414,32 @@ def row_elements(
             if element is not None:
                 elements.append(element)
             elements.extend(grace_elements(note, x, baseline + dy, k=k, font=font))
-        if isinstance(bar, BarEl) and not bar.hide and bar.lines and measure + 1 < len(grid.mend):
-            x = grid.mend[measure + 1]
-            elements.append(
-                SvgElement(
-                    tag="line",
-                    source_event_index=None,
-                    layer="barline",
-                    attrs=(
-                        ("x1", f"{x:.6g}"),
-                        ("y1", f"{baseline - BAR_UP * k:.6g}"),
-                        ("x2", f"{x:.6g}"),
-                        ("y2", f"{baseline + BAR_DN * k:.6g}"),
-                        ("stroke", "#1b1b1b"),
-                        ("stroke-width", f"{(2.4 if bar.lines > 1 else 1.5) * k:.6g}"),
-                        ("code", "|" * bar.lines),
-                    ),
+            row_notes.append(note)
+            idpos[id(note)] = (x, baseline + dy)
+        if isinstance(bar, BarEl) and not (bar.hide and not bar.hide_space):
+            if bar.lines and measure + 1 < len(grid.mend):
+                x = grid.mend[measure + 1]
+                elements.append(
+                    SvgElement(
+                        tag="line",
+                        source_event_index=None,
+                        layer="barline",
+                        attrs=(
+                            ("x1", f"{x:.6g}"),
+                            ("y1", f"{baseline - BAR_UP * k:.6g}"),
+                            ("x2", f"{x:.6g}"),
+                            ("y2", f"{baseline + BAR_DN * k:.6g}"),
+                            ("stroke", "#1b1b1b"),
+                            ("stroke-width", f"{(2.4 if bar.lines > 1 else 1.5) * k:.6g}"),
+                            ("code", "|" * bar.lines),
+                        ),
+                    )
                 )
-            )
+            if measure + 1 < len(grid.mend):
+                elements.extend(
+                    pai_elements(bar, grid.mend[measure + 1], baseline + dy, grid.u, k)
+                )
+    elements.extend(tuplet_number_elements(row_notes, idpos, k))
     return elements
 
 
@@ -312,6 +455,8 @@ def temp_elements(
     ink_baseline = temp_baseline(baseline, temp.block.kind, k)
     small = temp.block.kind == "bz"
     elements: list[SvgElement] = []
+    row_notes: list[NoteEl] = []
+    idpos: dict[int, tuple[float, float]] = {}
     for index, (notes, _bar) in enumerate(temp.measures):
         _coefs, onsets = measure_coefs(notes, _bar)
         for position, note in enumerate(notes):
@@ -325,6 +470,10 @@ def temp_elements(
             elements.extend(
                 grace_elements(note, x, ink_baseline, k=k, font=font)
             )
+            row_notes.append(note)
+            idpos[id(note)] = (x, ink_baseline)
+    # Ties of a temp block are drawn against the block's own note positions (:2148).
+    elements.extend(tuplet_number_elements(row_notes, idpos, k))
     return elements
 
 
@@ -359,6 +508,76 @@ def lyric_elements(
     return elements
 
 
+def house_line(
+    x1: float, y1: float, x2: float, y2: float, k: float, width: float = 1.2
+) -> SvgElement:
+    return SvgElement(
+        tag="line",
+        source_event_index=None,
+        layer="house",
+        attrs=(
+            ("x1", f"{x1:.6g}"),
+            ("y1", f"{y1:.6g}"),
+            ("x2", f"{x2:.6g}"),
+            ("y2", f"{y2:.6g}"),
+            ("stroke", "#1b1b1b"),
+            ("stroke-width", f"{width * k:.6g}"),
+            ("stroke-linecap", "round"),
+        ),
+    )
+
+
+def house_elements(
+    voices: Sequence[QLine], grid: SystemGrid, house_y: float, k: float
+) -> list[SvgElement]:
+    """Repeat-ending brackets and their numbers (:2920-2967).
+
+    One scan per system: at each measure the first voice that has a barline owns
+    the house flags there, exactly as upstream reads ``q.measures[m][1]``; the
+    bracket closes at the measure end with two hanging ticks and the number below
+    its left end. Consecutive houses sharing one barline each cede ``HOUSE_GAP/2``.
+    """
+    elements: list[SvgElement] = []
+    half = HOUSE_GAP * k / 2.0
+    open_bar: BarEl | None = None
+    xa = 0.0
+    last_end: float | None = None
+    for measure in range(grid.nmeas):
+        bar: BarEl | None = None
+        for line in voices:
+            measures = line.measures
+            if measure < len(measures) and measures[measure][1] is not None:
+                bar = measures[measure][1]
+                break
+        if bar is None or measure + 1 >= len(grid.mend):
+            continue
+        if bar.house_close and open_bar is not None:
+            xb = grid.mend[measure + 1]
+            xe = xb - (half if bar.house_open else 0.0)
+            elements.append(house_line(xa, house_y, xe, house_y, k))
+            elements.append(house_line(xa, house_y, xa, house_y + HOUSE_TICK * k, k))
+            if not (bar.house_unclosed or open_bar.house_unclosed):
+                elements.append(house_line(xe, house_y, xe, house_y + HOUSE_TICK * k, k))
+            if open_bar.house_text:
+                elements.append(
+                    ending_number_element(
+                        open_bar.house_text,
+                        xa + 3 * k,
+                        house_y + (HOUSE_TICK + 6) * k,
+                        k,
+                    )
+                )
+            open_bar = None
+            last_end = xb
+        if bar.house_open:
+            open_bar = bar
+            x0 = grid.mend[measure + 1]
+            if last_end is not None and abs(x0 - last_end) < 1.0:
+                x0 += half
+            xa = x0
+    return elements
+
+
 def system_elements(
     item: Item,
     grid: SystemGrid,
@@ -390,6 +609,8 @@ def system_elements(
         if voice_baseline is None:
             continue
         elements.extend(temp_elements(grid, temp, voice_baseline, k=grid.k, font=font))
+    if vertical.house_y is not None:
+        elements.extend(house_elements(item.voices, grid, vertical.house_y, grid.k))
     for position, cluster in enumerate(clusters):
         if not cluster.lyrics or cluster.voice is None:
             continue
@@ -409,16 +630,18 @@ def render_pages(
     items = adapt_items(model)
     lyrics = adapt_lyrics(model.code)
     layouts, verticals = layout_score(items, geometry=geometry, lyrics=lyrics, style=style)
+    # Page membership is the vertical layout's: an explicit ``[fenye]`` and the
+    # overflow fallback (:1661-1668) both advance ``SystemVertical.page``, and each
+    # system's baselines are already page-relative.
     pages: list[list[SvgElement]] = [[]]
     for layout, vertical in zip(layouts, verticals, strict=True):
-        pages[-1].extend(
+        while len(pages) <= vertical.page:
+            pages.append([])
+        pages[vertical.page].extend(
             system_elements(
                 items[vertical.item_index], layout.grid, vertical, lyrics, font=note_font
             )
         )
-        following = vertical.item_index + 1
-        if following < len(items) and items[following].is_pagebreak:
-            pages.append([])
     return [_page(elements, geometry) for elements in pages]
 
 
