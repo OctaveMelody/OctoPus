@@ -7,16 +7,18 @@ serialized by :func:`octopus.render.svg_engine.serialize.render_svg_element` —
 R2 target is accepted on **geometry**, not on markup (Owner decision 2026-12-06, D1-A).
 The reference's ``<text>``/font-family markup is deliberately not mirrored.
 
-Scope of this increment, exactly as spec §7 item 6 puts it: note digits, barlines and
-lyric slots. Duration lines, octave dots, accidentals, ties/hairpins and the header block
-are later slices; this is the page that lets the geometry scoreboard be measured end to
-end (``tools/upstream_svg_census.py``).
+Scope of this increment, exactly as spec §7 item 6 puts it: note digits, barlines,
+lyric slots and grace groups. Duration lines, octave dots, accidentals, ties/hairpins
+and the header block are later slices; this is the page that lets the geometry
+scoreboard be measured end to end (``tools/upstream_svg_census.py``).
 
 Placement laws used here (``jianpu-spec/bin/jps2svg.py``): a barline sits at its measure
 end (:1980 ``barx[vi][m] = (mend[m+1], bar)``) spanning ``BAR_UP`` above and ``BAR_DN``
 below the row baseline (:129-130); lyric slots land under the notes that own them
 (:2196-2210 — one slot per ``is_lyric_slot`` note, ``@`` skips a slot, the glyph starts
-half a lyric size left of the note column); a hidden rest ``8`` gets no ink (:2333).
+half a lyric size left of the note column); a hidden rest ``8`` gets no ink (:2333);
+grace groups hang off their host note digit (:2367-2371, :2462-2499 — see
+:func:`grace_elements`).
 """
 
 from __future__ import annotations
@@ -30,11 +32,25 @@ from octopus.render.svg_engine.serialize import render_svg_element
 from octopus.render.upstream_engine.constants import (
     BAR_DN,
     BAR_UP,
+    DOT_R,
+    GRACE_BASE,
+    GRACE_DOT_DOWN,
+    GRACE_DOT_R,
+    GRACE_DOT_STEP,
+    GRACE_DOT_UP,
+    GRACE_DX,
+    GRACE_GROUP_STEP,
+    GRACE_SLASH_STEP,
+    GRACE_SLASH_W,
+    GRACE_SLASH_Y,
+    GRACE_STEP,
+    GRACE_UNDER,
     LYRIC_SIZE,
+    NOTE_SINK,
     TEMP_DY,
     TEMP_DY_BZ,
 )
-from octopus.render.upstream_engine.elements import BarEl, NoteEl
+from octopus.render.upstream_engine.elements import BarEl, Grace, NoteEl
 from octopus.render.upstream_engine.grid import (
     SystemGrid,
     TempGrid,
@@ -92,6 +108,131 @@ def digit_element(
     )
 
 
+def grace_elements(
+    note: NoteEl, cx: float, baseline: float, *, k: float, font: str
+) -> list[SvgElement]:
+    """A host note's grace groups, front left and back right (:2367-2371).
+
+    Each group's *closest* digit sits ``GRACE_DX`` from the host center, and each
+    further group cedes another ``GRACE_GROUP_STEP``. A hidden rest host gets no
+    ink at all (:2332) — including its graces — which is the reference's only
+    skip: hold ``-`` hosts draw theirs, temp voices draw theirs unscaled.
+    """
+    if note.pitch is None or note.pitch in ("", "8"):
+        return []
+    elements: list[SvgElement] = []
+    for i, group in enumerate(note.grace_front):
+        group_cx = cx - (GRACE_DX + i * GRACE_GROUP_STEP) * k
+        elements.extend(_grace_group(group, group_cx, baseline, back=False, k=k, font=font))
+    for i, group in enumerate(note.grace_back):
+        group_cx = cx + (GRACE_DX + i * GRACE_GROUP_STEP) * k
+        elements.extend(_grace_group(group, group_cx, baseline, back=True, k=k, font=font))
+    return elements
+
+
+def _grace_group(
+    group: Sequence[Grace], cx: float, nb: float, *, back: bool, k: float, font: str
+) -> list[SvgElement]:
+    """One group: small digits, slash lines, octave dots and a hook (:2462-2499).
+
+    ``cx`` is the center of the digit nearest the host; the group recedes from the
+    host in ``GRACE_STEP`` strides, so a front group runs right-to-left and a back
+    group left-to-right in reading order.
+    """
+    if not group:
+        return []
+    if back:
+        xs = [cx + i * GRACE_STEP * k for i in range(len(group))]
+    else:
+        xs = sorted(cx - i * GRACE_STEP * k for i in range(len(group)))
+    base = nb - GRACE_BASE * k
+    elements: list[SvgElement] = []
+    left = xs[0] - GRACE_UNDER * k
+    right = xs[-1] + GRACE_UNDER * k
+    for level in range(1 + max(grace.slashes for grace in group)):  # bottom up
+        y = nb - (GRACE_SLASH_Y - level * GRACE_SLASH_STEP) * k
+        elements.append(
+            SvgElement(
+                tag="line",
+                source_event_index=None,
+                layer="grace",
+                attrs=(
+                    ("x1", f"{left:.6g}"),
+                    ("y1", f"{y:.6g}"),
+                    ("x2", f"{right:.6g}"),
+                    ("y2", f"{y:.6g}"),
+                    ("stroke", "#1b1b1b"),
+                    ("stroke-width", f"{GRACE_SLASH_W * k:.6g}"),
+                    ("stroke-linecap", "round"),
+                ),
+            )
+        )
+    radius = DOT_R * GRACE_DOT_R * k
+    # The reference grace digit is plain text on the grace baseline (:2479), while its
+    # main digits sit NOTE_SINK lower (:2335). Our ``<use>`` digit layer is that same
+    # NOTE_SINK above the reference text layer everywhere (see row_elements), so the
+    # grace digits carry the sink too — the geometry scoreboard then correlates every
+    # digit of the row with one origin alignment.
+    digit_y = base - NOTE_SINK * k
+    for x, grace in zip(xs, group, strict=True):
+        digit = digit_element(
+            NoteEl(pitch=grace.digit, octave=grace.octave), x, digit_y, font, small=True
+        )
+        if digit is not None:
+            elements.append(digit)
+        for i in range(grace.octave):
+            elements.append(
+                _grace_dot(x, base - (GRACE_DOT_UP + i * GRACE_DOT_STEP) * k, radius)
+            )
+        for i in range(-grace.octave):
+            elements.append(
+                _grace_dot(x, base + (GRACE_DOT_DOWN + i * GRACE_DOT_STEP) * k, radius)
+            )
+    elements.append(
+        _grace_hook(xs[-1] if not back else xs[0], nb, back=back, k=k)
+    )
+    return elements
+
+
+def _grace_dot(x: float, y: float, radius: float) -> SvgElement:
+    return SvgElement(
+        tag="circle",
+        source_event_index=None,
+        layer="grace",
+        attrs=(
+            ("cx", f"{x:.6g}"),
+            ("cy", f"{y:.6g}"),
+            ("r", f"{radius:.6g}"),
+            ("fill", "#1b1b1b"),
+        ),
+    )
+
+
+def _grace_hook(gx: float, nb: float, *, back: bool, k: float) -> SvgElement:
+    """The small stroke curving from under the innermost digit toward the host
+    (reference ``yiyinxian_qian``, :2491-2499)."""
+    sgn = -1.0 if back else 1.0
+    start_x, start_y = gx - 0.5 * k, nb - 9.0 * k
+    control_x, control_y = gx + sgn * 1.2 * k, nb - 5.0 * k
+    end_x, end_y = gx + sgn * 4.4 * k, nb - 4.4 * k
+    return SvgElement(
+        tag="path",
+        source_event_index=None,
+        layer="grace",
+        attrs=(
+            (
+                "d",
+                f"M {start_x:.2f} {start_y:.2f} C {start_x:.2f} {start_y:.2f} "
+                f"{control_x:.2f} {control_y:.2f} {end_x:.2f} {end_y:.2f}",
+            ),
+            ("fill", "none"),
+            ("stroke", "#1b1b1b"),
+            ("stroke-width", f"{GRACE_SLASH_W * k:.6g}"),
+            ("stroke-linecap", "round"),
+        ),
+    )
+
+
 def note_columns(grid: SystemGrid, measures: Sequence[Measure]) -> list[float]:
     """X of every lyric-owning note of one row, in reading order."""
     columns: list[float] = []
@@ -133,11 +274,11 @@ def row_elements(
         _coefs, onsets = measure_coefs(notes, bar)
         dy = dsb_shift(temps, voice, measure, k)
         for index, note in enumerate(notes):
-            element = digit_element(
-                note, note_x(grid, 0, measure, onsets[index]), baseline + dy, font
-            )
+            x = note_x(grid, 0, measure, onsets[index])
+            element = digit_element(note, x, baseline + dy, font)
             if element is not None:
                 elements.append(element)
+            elements.extend(grace_elements(note, x, baseline + dy, k=k, font=font))
         if isinstance(bar, BarEl) and not bar.hide and bar.lines and measure + 1 < len(grid.mend):
             x = grid.mend[measure + 1]
             elements.append(
@@ -174,15 +315,16 @@ def temp_elements(
     for index, (notes, _bar) in enumerate(temp.measures):
         _coefs, onsets = measure_coefs(notes, _bar)
         for position, note in enumerate(notes):
-            element = digit_element(
-                note,
-                temp_note_x(grid, temp, index, onsets[position]),
-                ink_baseline,
-                font,
-                small=small,
-            )
+            x = temp_note_x(grid, temp, index, onsets[position])
+            element = digit_element(note, x, ink_baseline, font, small=small)
             if element is not None:
                 elements.append(element)
+            # The reference scales a {bz} group about the host anchor, which leaves
+            # every child's x/y attributes at the unscaled coordinates (:2322-2331);
+            # emitting the graces unscaled matches those attributes exactly.
+            elements.extend(
+                grace_elements(note, x, ink_baseline, k=k, font=font)
+            )
     return elements
 
 

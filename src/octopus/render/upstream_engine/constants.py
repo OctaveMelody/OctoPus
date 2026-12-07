@@ -108,3 +108,14 @@ GRACE_STEP = 7.0
 GRACE_SIZE = 12.5
 GRACE_BASE = 14.0
 GRACE_UNDER = 3.5
+
+# Grace drawing offsets (:2367-2371 host placement, :2462-2499 _draw_grace).
+GRACE_GROUP_STEP = 9.0            # :2369  extra clearance per additional group
+GRACE_SLASH_Y = 10.5              # :2482  first slash line above the row baseline
+GRACE_SLASH_STEP = 2.0            # :2482  per additional slash line, bottom up
+GRACE_SLASH_W = 1.0               # :2483  slash stroke width
+GRACE_DOT_UP = 10.5               # :2486  first octave dot above the grace baseline
+GRACE_DOT_DOWN = 6.0              # :2488  first octave dot below the grace baseline
+GRACE_DOT_STEP = 6.0              # :2486,:2488  dot spacing
+GRACE_DOT_R = 0.85                # :2486,:2488  grace dot radius, times DOT_R
+NOTE_SINK = NOTE_SIZE * 0.36      # :2335  digit text baseline sinks fs*0.36 below nb
