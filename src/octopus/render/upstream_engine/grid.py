@@ -12,7 +12,7 @@ per-system optimizer and none of the shared-grid machinery the editor engine car
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from octopus.render.upstream_engine.constants import (
@@ -41,6 +41,7 @@ from octopus.render.upstream_engine.elements import (
     TempBlock,
     duration,
 )
+from octopus.render.upstream_engine.lyrics import LyricLine, system_slot_k
 from octopus.render.upstream_engine.systems import Item
 
 MEASURE = tuple[list[NoteEl], BarEl | None]
@@ -465,14 +466,25 @@ class SystemLayout:
     u: float
 
 
-def layout_items(items: Sequence[Item], *, k: float = 1.0) -> list[SystemLayout]:
-    """Solve every system of a page/score in order: ``u`` persists across systems."""
+def layout_items(
+    items: Sequence[Item],
+    *,
+    k: float = 1.0,
+    lyrics: Mapping[int, LyricLine] | None = None,
+) -> list[SystemLayout]:
+    """Solve every system of a page/score in order: ``u`` persists across systems.
+
+    ``lyrics`` enables the melisma widening (§3.1); without it a slot is never
+    wider than one syllable, which is exactly upstream's behaviour for a
+    lyric-less row.
+    """
     state = UnitState()
     layouts: list[SystemLayout] = []
     systems = [index for index, item in enumerate(items) if not item.is_pagebreak]
     for position, index in enumerate(systems):
         item = items[index]
-        grid = system_grid(item.voices, k=k, last=position == len(systems) - 1)
+        slot_k = system_slot_k(item, lyrics) if lyrics else None
+        grid = system_grid(item.voices, k=k, last=position == len(systems) - 1, slot_k=slot_k)
         if grid.nmeas == 0:  # upstream returns before touching the unit state (:1569)
             continue
         justify(grid, state)

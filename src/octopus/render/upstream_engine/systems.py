@@ -26,7 +26,7 @@ from octopus.render.upstream_engine.elements import QLine, adapt_rows
 ItemKind = Literal["system", "pagebreak"]
 
 # Upstream parse_jps :1203 line dispatch.
-_ROW_RE = re.compile(r'^(?P<kind>Q|C)(?P<voice>\d*)("(?P<name>[^"]*)")?\s*:')
+_ROW_RE = re.compile(r'^(?P<kind>Q|C)(?P<voice>\d*)("(?P<name>[^"]*)")?\s*:(?P<body>.*)$')
 _HEADER_RE = re.compile(r"^[VBZDPJXH]\s*:")
 
 
@@ -39,6 +39,7 @@ class SourceRow:
     numbered: bool = False
     voice: int = 1
     name: str = ""
+    body: str = ""  # everything after the row label, as upstream reads it
 
 
 def classify_rows(code: str) -> tuple[SourceRow, ...]:
@@ -66,6 +67,7 @@ def classify_rows(code: str) -> tuple[SourceRow, ...]:
                 numbered=bool(digits),
                 voice=int(digits) if digits else 1,
                 name=match.group("name") or "",
+                body=match.group("body"),
             )
         )
     return tuple(rows)
