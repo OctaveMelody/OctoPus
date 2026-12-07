@@ -44,6 +44,15 @@ from octopus.render.upstream_engine.page import PageGeometry
 from octopus.render.upstream_engine.systems import Item
 from octopus.render.upstream_engine.ties import tie_specs, tie_top
 
+UPSTREAM_NOTE_FONT = "b"
+"""The one note family the R2 target implements (Owner decision 2026-12-06, D3-A).
+
+Upstream also ships a tighter ``c`` family (with ``style_tight`` lyric leading) that the
+reference CLI selects; it has no oracle evidence in this corpus, so it stays an
+editor-target style rather than being half-ported here. The family table itself remains
+transcribed in :mod:`.constants`, so widening this is a lookup plus new evidence.
+"""
+
 
 @dataclass(slots=True)
 class NoteStyle:
@@ -56,7 +65,12 @@ class NoteStyle:
 
     @classmethod
     def named(cls, name: str) -> NoteStyle:
-        vgap, lead, off = NOTE_STYLES.get(name, NOTE_STYLES["b"])
+        if name != UPSTREAM_NOTE_FONT:
+            raise ValueError(
+                f"the upstream target supports note font {UPSTREAM_NOTE_FONT!r} only; "
+                f"{name!r} is an editor-target style (decision D3-A)"
+            )
+        vgap, lead, off = NOTE_STYLES[name]
         return cls(vgap=vgap, lead=lead, off=off, tight=name == "c")
 
 
