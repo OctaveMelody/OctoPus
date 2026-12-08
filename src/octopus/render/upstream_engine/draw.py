@@ -527,6 +527,10 @@ def row_elements(
         if isinstance(bar, BarEl) and not (bar.hide and not bar.hide_space):
             if bar.lines and measure + 1 < len(grid.mend):
                 x = grid.mend[measure + 1]
+                # The reference draws the bar at ``nb + span_dy`` (:2103-2110), so a
+                # {dsb} span moves its barlines with their notes; a repeat bar also
+                # carries a pair of dots beside the line (:2531-2537).
+                bar_nb = baseline + dy
                 elements.append(
                     SvgElement(
                         tag="line",
@@ -534,15 +538,16 @@ def row_elements(
                         layer="barline",
                         attrs=(
                             ("x1", f"{x:.6g}"),
-                            ("y1", f"{baseline - BAR_UP * k:.6g}"),
+                            ("y1", f"{bar_nb - BAR_UP * k:.6g}"),
                             ("x2", f"{x:.6g}"),
-                            ("y2", f"{baseline + BAR_DN * k:.6g}"),
+                            ("y2", f"{bar_nb + BAR_DN * k:.6g}"),
                             ("stroke", "#1b1b1b"),
                             ("stroke-width", f"{(2.4 if bar.lines > 1 else 1.5) * k:.6g}"),
                             ("code", "|" * bar.lines),
                         ),
                     )
                 )
+                elements.extend(repeat_dot_elements(bar, x, bar_nb, k))
             if measure + 1 < len(grid.mend):
                 elements.extend(
                     pai_elements(bar, grid.mend[measure + 1], baseline + dy, grid.u, k)
@@ -1151,3 +1156,23 @@ def _beam_group(
             )
             start = stop
     return elements
+
+
+def repeat_dot_elements(bar: BarEl, cx: float, nb: float, k: float) -> list[SvgElement]:
+    """The two circles of a repeat sign (:2531-2537).
+
+    ``|:`` puts them 4 px right of the line, ``:|`` 5 px left, at ``nb - 6k`` and
+    ``nb + 4k``. That offset is deliberately asymmetric about the row, which is what lets
+    the vector census separate repeats from octave stacks: both use the octave radius
+    ``DOT_R * k``, so size alone cannot tell the two features apart.
+    """
+    if not (bar.left_rep or bar.right_rep):
+        return []
+    # Both branches of :2531-2537 can fire on one bar (a `:|:` style boundary carries
+    # dots on both sides), so this is a list of offsets, not a choice.
+    offsets = ([4.0] if bar.left_rep else []) + ([-5.0] if bar.right_rep else [])
+    return [
+        dot_element(cx + offset * k, nb + dy * k, DOT_R * k, layer="repeat")
+        for offset in offsets
+        for dy in (-6.0, 4.0)
+    ]
