@@ -49,10 +49,18 @@ from octopus.render.upstream_engine.constants import (
     GRACE_SLASH_Y,
     GRACE_STEP,
     GRACE_UNDER,
+    HAIRPIN_HALF,
+    HAIRPIN_PLUS,
+    HAIRPIN_REACH,
+    HAIRPIN_RISE,
+    HAIRPIN_STROKE,
+    HOOK_ANCHOR,
+    HOOK_RISE,
     HOUSE_GAP,
     HOUSE_TARGET_EXTENT,
     HOUSE_TICK,
     LYRIC_SIZE,
+    MUSIC_L,
     PAI_INK_SCALE,
     PAI_SINK_RATIO,
     PAI_SIZE,
@@ -61,6 +69,11 @@ from octopus.render.upstream_engine.constants import (
     TEMP_DY,
     TEMP_DY_BZ,
     TEXT_SINK,
+    TIE_ARC_STROKE,
+    TIE_CTRL,
+    TIE_FLAT_MIN,
+    TIE_INSET,
+    TIE_LINE_STROKE,
     TUP_NUM_DY,
     TUP_NUM_SIZE,
     UNIT_PAI,
@@ -78,7 +91,11 @@ from octopus.render.upstream_engine.grid import (
 from octopus.render.upstream_engine.lyrics import LyricLine, adapt_lyrics
 from octopus.render.upstream_engine.page import PageGeometry, header_from_model
 from octopus.render.upstream_engine.systems import Item, QLine, adapt_items
-from octopus.render.upstream_engine.ties import tie_specs
+from octopus.render.upstream_engine.ties import (
+    tie_carries,
+    tie_obstacle,
+    tie_specs,
+)
 from octopus.render.upstream_engine.vertical import (
     NoteStyle,
     SystemVertical,
@@ -664,22 +681,30 @@ def system_elements(
     lyrics: dict[int, LyricLine],
     *,
     font: str,
+    carries: dict[int, tuple[int, int]] | None = None,
 ) -> list[SvgElement]:
     """Every element one system contributes to its page."""
     elements: list[SvgElement] = []
     clusters = clusters_of(item, lyrics)
     temps = collect_temps(item.voices, grid.nmeas)
+    idpos: dict[int, tuple[float, float]] = {}
+    drawn_rows: list[tuple[QLine, float]] = []
     for position, cluster in enumerate(clusters):
         baseline = vertical.voice_y[position]
         if cluster.voice is None or baseline is None:
             continue
         line = item.voices[cluster.voice]
+        idpos.update(
+            row_idpos(grid, line.measures, baseline, k=grid.k, temps=temps,
+                      voice=cluster.voice)
+        )
         elements.extend(
             row_elements(
                 grid, line.measures, baseline, k=grid.k, font=font,
                 temps=temps, voice=cluster.voice,
             )
         )
+        drawn_rows.append((line, baseline))
     for temp in temps:
         position = next(
             index for index, cluster in enumerate(clusters) if cluster.voice == temp.voice
@@ -688,8 +713,31 @@ def system_elements(
         if voice_baseline is None:
             continue
         elements.extend(temp_elements(grid, temp, voice_baseline, k=grid.k, font=font))
+        for measure_index, (notes, _bar) in enumerate(temp.measures):
+            _coefs, onsets = measure_coefs(notes, _bar)
+            for note_index, note in enumerate(notes):
+                idpos[id(note)] = (
+                    temp_note_x(grid, temp, measure_index, onsets[note_index]),
+                    temp_baseline(voice_baseline, temp.block.kind, grid.k),
+                )
     if vertical.house_y is not None:
         elements.extend(house_elements(item.voices, grid, vertical.house_y, grid.k))
+    # Hairpins are drawn per voice row, on that row's baseline (:2113).
+    for line, baseline in drawn_rows:
+        elements.extend(hairpins_for_row(line.elements, idpos, baseline, grid.k))
+    # Ties come after every voice is placed, because a tie may span rows of the same
+    # voice and the hooks need the system's right edge (:2186-2189).
+    for line, _baseline in drawn_rows:
+        carry_in, carry_out = (carries or {}).get(id(line), (0, 0))
+        elements.extend(
+            tie_row_primitives(
+                line.elements, idpos, grid.k,
+                carry_in=carry_in, carry_out=carry_out, right=grid.right + 1.0 * grid.k,
+            )
+        )
+    # Temp blocks draw their own ties with no carry (:2148).
+    for temp in temps:
+        elements.extend(tie_row_primitives(temp.block.elements, idpos, grid.k))
     for position, cluster in enumerate(clusters):
         if not cluster.lyrics or cluster.voice is None:
             continue
@@ -709,6 +757,7 @@ def render_pages(
     items = adapt_items(model)
     lyrics = adapt_lyrics(model.code)
     layouts, verticals = layout_score(items, geometry=geometry, lyrics=lyrics, style=style)
+    carries = tie_carries(items)
     # Page membership is the vertical layout's: an explicit ``[fenye]`` and the
     # overflow fallback (:1661-1668) both advance ``SystemVertical.page``, and each
     # system's baselines are already page-relative.
@@ -718,7 +767,8 @@ def render_pages(
             pages.append([])
         pages[vertical.page].extend(
             system_elements(
-                items[vertical.item_index], layout.grid, vertical, lyrics, font=note_font
+                items[vertical.item_index], layout.grid, vertical, lyrics,
+                font=note_font, carries=carries,
             )
         )
     return [_page(elements, geometry) for elements in pages]
@@ -737,3 +787,226 @@ def _page(body: Sequence[SvgElement], geometry: PageGeometry) -> str:
             "</svg>",
         )
     )
+
+
+# --- ties and hairpins (:2606-2622, :2808-2912) ------------------------------------
+
+
+def _stroke(width: float, k: float) -> tuple[tuple[str, str], ...]:
+    return (("stroke", "#1b1b1b"), ("stroke-width", f"{width * k:.2f}px"))
+
+
+def _polyline(x1: float, y1: float, x2: float, y2: float, width: float, k: float,
+              *, layer: str) -> SvgElement:
+    return SvgElement(
+        tag="line",
+        source_event_index=None,
+        layer=layer,
+        attrs=(
+            ("x1", f"{x1:.6g}"),
+            ("y1", f"{y1:.6g}"),
+            ("x2", f"{x2:.6g}"),
+            ("y2", f"{y2:.6g}"),
+            *_stroke(width, k),
+            ("stroke-linecap", "round"),
+        ),
+    )
+
+
+def _path(d: str, width: float, k: float, *, layer: str, fill: bool = False) -> SvgElement:
+    """A stroked path. The tie arc deliberately carries **no** ``fill`` (:2903): the
+    reference relies on the default fill to close the 1 px gap between its two reversed
+    subpaths, which is what makes the arc look slightly thicker than its 0.5 px stroke."""
+    attrs: list[tuple[str, str]] = [("d", d), *_stroke(width, k)]
+    if fill:
+        attrs.append(("fill", "none"))
+    attrs.append(("stroke-linecap", "round"))
+    return SvgElement(
+        tag="path", source_event_index=None, layer=layer, attrs=tuple(attrs)
+    )
+
+
+def hook_path(x: float, y: float, k: float, *, left: bool = True) -> SvgElement:
+    """The end hooks of a long tie, ``lianyinxian_zuo`` / ``_you`` (:2808-2827).
+
+    Starts at ``(x + 0.75k, y + 0.75k)`` and falls 11.5 px away and 8.9 px down, landing
+    just above the note center.
+    """
+    sx, sy = x + 0.75 * k, y + 0.75 * k
+    if left:
+        c1x, c1y, ex, ey = x - 7.64 * k, y + 1.32 * k, x - 11.47 * k, y + 9.63 * k
+    else:
+        c1x, c1y, ex, ey = x + 8.39 * k, y + 1.32 * k, x + 11.87 * k, y + 9.63 * k
+    return _path(
+        f"M {sx:.2f} {sy:.2f} C {sx:.2f} {sy:.2f} {c1x:.2f} {c1y:.2f} {ex:.2f} {ey:.2f}",
+        TIE_LINE_STROKE,
+        k,
+        layer="tie",
+        fill=True,
+    )
+
+
+def tie_primitives(a: tuple[float, float], b: tuple[float, float], lift: float,
+                   multi: bool, k: float, level: int = 0) -> list[SvgElement]:
+    """One tie: the thin double-run arc, or a flat line with end hooks (:2875-2911)."""
+    x1, y1 = a
+    x2, y2 = b
+    y = min(y1, y2) - lift * k
+    if multi or abs(x2 - x1) <= TIE_FLAT_MIN * k:
+        x1 += TIE_INSET * k
+        x2 -= TIE_INSET * k
+        span = abs(x2 - x1)
+        sgn = 1.0 if x2 > x1 else -1.0
+        offset = 0.3 * span - 0.4 * k
+        c1, c2 = x1 + sgn * offset, x2 - sgn * offset
+        top = TIE_CTRL * k
+        path = (
+            f"M {x1:.2f} {y:.2f} C {c1:.2f} {y - top:.2f} {c2:.2f} {y - top:.2f} "
+            f"{x2:.2f} {y:.2f} "
+            f"M {x2:.2f} {y:.2f} C {c2:.2f} {y - top + k:.2f} {c1:.2f} "
+            f"{y - top + k:.2f} {x1:.2f} {y:.2f}"
+        )
+        return [_path(path, TIE_ARC_STROKE, k, layer="tie")]
+    ay = y + 4.0 * level * k - HOOK_RISE * k
+    return [
+        hook_path(x1 + HOOK_ANCHOR * k, ay, k, left=True),
+        hook_path(x2 - HOOK_ANCHOR * k, ay, k, left=False),
+        _polyline(
+            x1 + (HOOK_ANCHOR + 0.8) * k,
+            ay + 0.75 * k,
+            x2 - (HOOK_ANCHOR - 1.0) * k,
+            ay + 0.75 * k,
+            TIE_LINE_STROKE,
+            k,
+            layer="tie",
+        ),
+    ]
+
+
+def hairpin_primitives(
+    start: NoteEl,
+    a: tuple[float, float] | None,
+    b: tuple[float, float] | None,
+    nb: float,
+    k: float,
+) -> list[SvgElement]:
+    """The ``<`` / ``>`` wedge: two open diagonals, unclosed at the wide end (:2606-2622).
+
+    Spans 7 px beyond each note center, apex ``30 + 7 * plus`` above the row, half
+    opening 5 px. ``plus`` comes from the source's ``<+`` form and lifts the wedge so a
+    second hairpin on the same span clears the first.
+    """
+    cresc = start.cresc
+    if cresc is None or a is None or b is None:
+        return []
+    shape, plus = cresc
+    x1, x2 = a[0] - HAIRPIN_REACH * k, b[0] + HAIRPIN_REACH * k
+    y = nb - (HAIRPIN_RISE + HAIRPIN_PLUS * plus) * k
+    sp = HAIRPIN_HALF * k
+    ax, bx = (x1, x2) if shape == "<" else (x2, x1)
+    return [
+        _polyline(ax, y, bx, y - sp, HAIRPIN_STROKE, k, layer="hairpin"),
+        _polyline(ax, y, bx, y + sp, HAIRPIN_STROKE, k, layer="hairpin"),
+    ]
+
+
+def hairpins_for_row(
+    elements_row: Sequence[object], idpos: dict[int, tuple[float, float]], nb: float, k: float
+) -> list[SvgElement]:
+    """Upstream ``_draw_hairpins`` (:2595-2606): pair ``<`` with the next ``!``."""
+    elements: list[SvgElement] = []
+    start: NoteEl | None = None
+    for element in elements_row:
+        if not isinstance(element, NoteEl):
+            continue
+        if element.cresc and start is None:
+            start = element
+        if element.cresc_end and start is not None:
+            elements.extend(
+                hairpin_primitives(start, idpos.get(id(start)), idpos.get(id(element)), nb, k)
+            )
+            start = None
+    return elements
+
+
+def tie_row_primitives(
+    row_elements: Sequence[object],
+    idpos: dict[int, tuple[float, float]],
+    k: float,
+    *,
+    carry_in: int = 0,
+    carry_out: int = 0,
+    right: float | None = None,
+) -> list[SvgElement]:
+    """Upstream ``_draw_ties`` (:2844-2873): the row's ties plus its crossing hooks."""
+    elements: list[SvgElement] = []
+    for spec in tie_specs(row_elements):
+        a, b = idpos.get(id(spec.start)), idpos.get(id(spec.end))
+        if a is not None and b is not None:
+            elements.extend(tie_primitives(a, b, spec.lift, spec.multi, k, spec.level))
+    notes = [element for element in row_elements if isinstance(element, NoteEl)]
+    inked = [element for element in notes if id(element) in idpos]
+    if not inked:
+        return elements
+    if carry_in:
+        # Row start: a right hook at the page margin only (12 px left of the note area);
+        # the reference draws no flat line here.
+        first = inked[0]
+        x, y = idpos[id(first)]
+        lift = 16.0 + tie_obstacle(first)
+        elements.append(
+            hook_path(MUSIC_L - 12.0 * k, y - (lift + HOOK_RISE) * k, k, left=False)
+        )
+    if carry_out:
+        # Row end: the rising hook belongs at the note that *opened* the crossing tie,
+        # which is not the last note when the last note only closes someone else's.
+        opener = open_tie_start(row_elements) or inked[-1]
+        x, y = idpos.get(id(opener), idpos[id(inked[-1])])
+        ay = y - (16.0 + tie_obstacle(opener) + HOOK_RISE) * k
+        elements.append(hook_path(x + HOOK_ANCHOR * k, ay, k, left=True))
+        if right is not None and right > x + HOOK_ANCHOR * k:
+            elements.append(
+                _polyline(
+                    x + (HOOK_ANCHOR + 0.8) * k,
+                    ay + 0.75 * k,
+                    right,
+                    ay + 0.75 * k,
+                    TIE_LINE_STROKE,
+                    k,
+                    layer="tie",
+                )
+            )
+    return elements
+
+
+def row_idpos(
+    grid: SystemGrid,
+    measures: Sequence[Measure],
+    baseline: float,
+    *,
+    k: float,
+    temps: Sequence[TempGrid] = (),
+    voice: int = 0,
+) -> dict[int, tuple[float, float]]:
+    """``idpos`` for one row: every note's solved position, inked or not (:2105)."""
+    positions: dict[int, tuple[float, float]] = {}
+    for measure, (notes, bar) in enumerate(measures):
+        _coefs, onsets = measure_coefs(notes, bar)
+        dy = dsb_shift(temps, voice, measure, k)
+        for index, note in enumerate(notes):
+            positions[id(note)] = (note_x(grid, 0, measure, onsets[index]), baseline + dy)
+    return positions
+
+
+def open_tie_start(elements: Sequence[object]) -> NoteEl | None:
+    """Upstream ``_tie_open_start`` (:2829-2842): the note a row-ending tie began on."""
+    stack: list[NoteEl] = []
+    for element in elements:
+        if not isinstance(element, NoteEl):
+            continue
+        for _ in range(element.closes):
+            if stack:
+                stack.pop(0)
+        for _ in range(element.opens):
+            stack.append(element)
+    return stack[0] if stack else None

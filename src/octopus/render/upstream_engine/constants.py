@@ -63,6 +63,24 @@ TUP_NUM_DY = 7.0                  # :160  tuplet number center above the arc
 TUP_NUM_H = 9.1                   # :162  white backing height of that number
 TIE_MARK_OFF: dict[str, float] = {"bc": 2.0, "yc": 7.0}  # :2635
 
+# Tie and hairpin geometry (:155-159, :2606-2622). Past TIE_FLAT_MIN between two note
+# centers the reference stops drawing an arc and draws a flat line with end hooks; below
+# it, a thin arc whose endpoints inset from the centers and whose control points sit
+# TIE_CTRL high. The hooks start HOOK_ANCHOR from the note center and HOOK_RISE above the
+# tie endpoint.
+TIE_FLAT_MIN = 105.0
+TIE_INSET = 1.0
+TIE_CTRL = 10.0
+HOOK_ANCHOR = 12.0
+HOOK_RISE = 10.0
+TIE_ARC_STROKE = 0.5              # :2903  the arc is drawn twice, 1px apart, at 0.5k
+TIE_LINE_STROKE = 1.2             # :2826, :2911  hooks and the flat tie line
+HAIRPIN_STROKE = 1.0              # :2620
+HAIRPIN_REACH = 7.0               # :2616-2617  beyond the note center at each end
+HAIRPIN_RISE = 30.0               # :2618  apex above the row, plus 7 per '+'
+HAIRPIN_PLUS = 7.0                # :2618
+HAIRPIN_HALF = 5.0                # :2619  half opening at the wide end
+
 # Lyric-row style families (:123-126). "b" is the reference spacing; "c" is the
 # tight variant whose header/annotation handling is still M2b.
 NOTE_STYLES: dict[str, tuple[float, float, float]] = {
