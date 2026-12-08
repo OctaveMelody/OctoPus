@@ -531,22 +531,7 @@ def row_elements(
                 # {dsb} span moves its barlines with their notes; a repeat bar also
                 # carries a pair of dots beside the line (:2531-2537).
                 bar_nb = baseline + dy
-                elements.append(
-                    SvgElement(
-                        tag="line",
-                        source_event_index=None,
-                        layer="barline",
-                        attrs=(
-                            ("x1", f"{x:.6g}"),
-                            ("y1", f"{bar_nb - BAR_UP * k:.6g}"),
-                            ("x2", f"{x:.6g}"),
-                            ("y2", f"{bar_nb + BAR_DN * k:.6g}"),
-                            ("stroke", "#1b1b1b"),
-                            ("stroke-width", f"{(2.4 if bar.lines > 1 else 1.5) * k:.6g}"),
-                            ("code", "|" * bar.lines),
-                        ),
-                    )
-                )
+                elements.extend(barline_elements(bar, x, bar_nb, k))
                 elements.extend(repeat_dot_elements(bar, x, bar_nb, k))
             if measure + 1 < len(grid.mend):
                 elements.extend(
@@ -1175,4 +1160,48 @@ def repeat_dot_elements(bar: BarEl, cx: float, nb: float, k: float) -> list[SvgE
         dot_element(cx + offset * k, nb + dy * k, DOT_R * k, layer="repeat")
         for offset in offsets
         for dy in (-6.0, 4.0)
+    ]
+
+
+# Barline geometry (:2502-2536). The reference draws plain single bars with the
+# `xiaojiexian` glyph (a white box plus a 1.5k black stroke), but every *other* barline is
+# emitted as real lines: a double bar is a thin stroke at cx - 1k and a thick one at
+# cx + 4k, `:|` adds a thick stroke at cx + 6k with its thin partner at cx + 1k, `|:`
+# mirrors that with the thick stroke at cx - 6k, and `:|:` collapses to a single thin
+# stroke at cx - 3k. The thick stroke is 4.0k, not the 2.4k a naive double-bar guess
+# would produce -- and until this file agreed on that, no census compared barlines at all.
+BAR_THICK = 4.0  # :2515,:2520,:2523
+BAR_THIN = 1.5  # :2514 and the glyph's own stroke
+
+
+def barline_elements(bar: BarEl, cx: float, nb: float, k: float) -> list[SvgElement]:
+    """The strokes of one barline, per :2513-2536."""
+    y1 = nb - BAR_UP * k
+    y2 = nb + BAR_DN * k
+    if bar.lines >= 2:
+        strokes = [(cx - 1.0 * k, BAR_THIN), (cx + 4.0 * k, BAR_THICK)]
+    elif bar.left_rep and bar.right_rep:
+        strokes = [(cx - 3.0 * k, BAR_THIN)]
+    elif bar.right_rep:
+        strokes = [(cx + 1.0 * k, BAR_THIN), (cx + 6.0 * k, BAR_THICK)]
+    elif bar.left_rep:
+        strokes = [(cx - 6.0 * k, BAR_THICK), (cx - 1.0 * k, BAR_THIN)]
+    else:
+        strokes = [(cx, BAR_THIN)]  # the reference's glyph draws exactly this stroke
+    return [
+        SvgElement(
+            tag="line",
+            source_event_index=None,
+            layer="barline",
+            attrs=(
+                ("x1", f"{x:.6g}"),
+                ("y1", f"{y1:.6g}"),
+                ("x2", f"{x:.6g}"),
+                ("y2", f"{y2:.6g}"),
+                ("stroke", "#1b1b1b"),
+                ("stroke-width", f"{width * k:.6g}"),
+                ("code", "|" * max(1, bar.lines)),
+            ),
+        )
+        for x, width in strokes
     ]
