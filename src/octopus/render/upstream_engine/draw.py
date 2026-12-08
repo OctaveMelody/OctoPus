@@ -34,6 +34,7 @@ from octopus.render.upstream_engine.constants import (
     BAR_DN,
     BAR_UP,
     DOT_R,
+    GLYPH_EXTENT,
     GRACE_BASE,
     GRACE_DOT_DOWN,
     GRACE_DOT_R,
@@ -41,6 +42,7 @@ from octopus.render.upstream_engine.constants import (
     GRACE_DOT_UP,
     GRACE_DX,
     GRACE_GROUP_STEP,
+    GRACE_INK_SCALE,
     GRACE_SIZE,
     GRACE_SLASH_STEP,
     GRACE_SLASH_W,
@@ -48,8 +50,10 @@ from octopus.render.upstream_engine.constants import (
     GRACE_STEP,
     GRACE_UNDER,
     HOUSE_GAP,
+    HOUSE_TARGET_EXTENT,
     HOUSE_TICK,
     LYRIC_SIZE,
+    PAI_INK_SCALE,
     PAI_SINK_RATIO,
     PAI_SIZE,
     PAI_TEXT_RATIO,
@@ -60,6 +64,7 @@ from octopus.render.upstream_engine.constants import (
     TUP_NUM_DY,
     TUP_NUM_SIZE,
     UNIT_PAI,
+    ink_scale_for,
 )
 from octopus.render.upstream_engine.elements import BarEl, Grace, NoteEl
 from octopus.render.upstream_engine.grid import (
@@ -85,25 +90,46 @@ INKLESS = (None, "", "8", "-")  # hidden rests and extensions draw no digit
 Measure = tuple[list[NoteEl], BarEl | None]
 
 
+def ink_transform(x: float, y: float, scale: float) -> str | None:
+    """Scale a centered glyph about its own anchor, the reference's own idiom (:2317-2321).
+
+    ``translate(x,y) scale(s) translate(-x,-y)`` composes with ``<use>``\'s own ``x``/``y``
+    into ``translate(x,y) scale(s)``, so the ink stays centered on ``(x, y)`` at the new
+    extent -- which is also why the sink does not move when the extent changes.
+    """
+    if abs(scale - 1.0) < 1e-9:
+        return None
+    return (
+        f"translate({x:.6g},{y:.6g}) scale({scale:.6g}) translate({-x:.6g},{-y:.6g})"
+    )
+
+
 def number_element(
-    href: str, code: str, x: float, y: float, *, layer: str = "construct"
+    href: str,
+    code: str,
+    x: float,
+    y: float,
+    *,
+    layer: str = "construct",
+    ink_scale: float = 1.0,
 ) -> SvgElement:
     """One registry number glyph — tuplet and ending numbers share this shape.
 
     The reference draws both as ``<text>``, so the anchor is that text's ink
     center: ``ink_y`` with the element's own font size.
     """
+    attrs: list[tuple[str, str]] = [
+        ("x", f"{x:.6g}"),
+        ("y", f"{y:.6g}"),
+        ("xlink:href", f"#{href}"),
+        ("code", code),
+        ("xmlns:xlink", "http://www.w3.org/1999/xlink"),
+    ]
+    transform = ink_transform(x, y, ink_scale)
+    if transform is not None:
+        attrs.append(("transform", transform))
     return SvgElement(
-        tag="use",
-        source_event_index=None,
-        layer="construct",
-        attrs=(
-            ("x", f"{x:.6g}"),
-            ("y", f"{y:.6g}"),
-            ("xlink:href", f"#{href}"),
-            ("code", code),
-            ("xmlns:xlink", "http://www.w3.org/1999/xlink"),
-        ),
+        tag="use", source_event_index=None, layer=layer, attrs=tuple(attrs)
     )
 
 
@@ -144,7 +170,10 @@ def ending_number_element(text: str, x: float, y: float, k: float) -> SvgElement
 
     The reference anchors plain sans text at ``start``; our registry carries the
     purpose-built ``linshi_paihao_shuzi_*`` digits, with the small and ordinary
-    note families as fallbacks for the endings it lacks (``1`` and ``5``).
+    note families as fallbacks for the endings it lacks. Those outlines are 0.65 of
+    an ordinary digit while the reference writes ``SMALL`` (0.5), so the family
+    carries a D6-B extent factor; the multi-character fallback is text at the
+    reference's own size and needs none.
     """
     if len(text) != 1 or not text.isdigit():
         return SvgElement(
@@ -160,9 +189,20 @@ def ending_number_element(text: str, x: float, y: float, k: float) -> SvgElement
             ),
             text=text,
         )
-    for glyph in (f"linshi_paihao_shuzi_{text}", f"shuzi_b_bian_{text}", f"shuzi_b_{text}"):
+    for glyph, family in (
+        (f"linshi_paihao_shuzi_{text}", "linshi"),
+        (f"shuzi_b_bian_{text}", "bian"),
+        (f"shuzi_b_{text}", "ordinary"),
+    ):
         if load_glyph(glyph) is not None:
-            return number_element(glyph, text, x, ink_y(y, SMALL * k), layer="house")
+            return number_element(
+                glyph,
+                text,
+                x,
+                ink_y(y, SMALL * k),
+                layer="house",
+                ink_scale=ink_scale_for(GLYPH_EXTENT[family], HOUSE_TARGET_EXTENT),
+            )
     raise AssertionError(f"no number glyph for {text!r}")
 
 
@@ -193,22 +233,34 @@ def digit_glyph(pitch: str, font: str, *, small: bool = False) -> str:
 
 
 def digit_element(
-    note: NoteEl, x: float, baseline: float, font: str, *, small: bool = False
+    note: NoteEl,
+    x: float,
+    baseline: float,
+    font: str,
+    *,
+    small: bool = False,
+    ink_scale: float = 1.0,
 ) -> SvgElement | None:
-    """One ``<use>`` glyph reference at the solved note position."""
+    """One ``<use>`` glyph reference at the solved note position.
+
+    ``ink_scale`` is D6-B: the residual factor between the reference's extent for this
+    family and the registry small family's own 0.8. It is applied about the anchor, so
+    the position law and the sink stay untouched.
+    """
     if note.pitch is None or note.pitch in INKLESS or not note.pitch.isdigit():
         return None
+    attrs: list[tuple[str, str]] = [
+        ("x", f"{x:.6g}"),
+        ("y", f"{baseline:.6g}"),
+        ("xlink:href", f"#{digit_glyph(note.pitch, font, small=small)}"),
+        ("code", note_code(note)),
+        ("xmlns:xlink", "http://www.w3.org/1999/xlink"),
+    ]
+    transform = ink_transform(x, baseline, ink_scale)
+    if transform is not None:
+        attrs.append(("transform", transform))
     return SvgElement(
-        tag="use",
-        source_event_index=None,
-        layer="note",
-        attrs=(
-            ("x", f"{x:.6g}"),
-            ("y", f"{baseline:.6g}"),
-            ("xlink:href", f"#{digit_glyph(note.pitch, font, small=small)}"),
-            ("code", note_code(note)),
-            ("xmlns:xlink", "http://www.w3.org/1999/xlink"),
-        ),
+        tag="use", source_event_index=None, layer="note", attrs=tuple(attrs)
     )
 
 
@@ -279,7 +331,12 @@ def _grace_group(
     digit_y = ink_y(base, GRACE_SIZE * k)
     for x, grace in zip(xs, group, strict=True):
         digit = digit_element(
-            NoteEl(pitch=grace.digit, octave=grace.octave), x, digit_y, font, small=True
+            NoteEl(pitch=grace.digit, octave=grace.octave),
+            x,
+            digit_y,
+            font,
+            small=True,
+            ink_scale=GRACE_INK_SCALE,
         )
         if digit is not None:
             elements.append(digit)
@@ -387,7 +444,11 @@ def pai_elements(bar: BarEl, cx: float, nb: float, u: float, k: float) -> list[S
         if len(token) == 1 and token.isdigit():
             elements.append(
                 number_element(
-                    digit_glyph(token, "b", small=True), token, px, ink_y(y, font_size)
+                    digit_glyph(token, "b", small=True),
+                    token,
+                    px,
+                    ink_y(y, font_size),
+                    ink_scale=PAI_INK_SCALE,
                 )
             )
         else:

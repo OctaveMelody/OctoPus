@@ -130,3 +130,38 @@ TEXT_SINK = 0.36                  # :2335, :2916
 TUP_NUM_SIZE = 11.0               # :2916  tuplet number font size
 PAI_TEXT_RATIO = 1.1              # :2546  temporary time signature is PAI_SIZE * 1.1
 PAI_SINK_RATIO = 0.35             # :2548  that text sinks font_size * 0.35
+
+# Ink extent (Owner decision 2026-12-07, D6-B). The registry's small family is one scale:
+# the packaged `shuzi_b_bian_*` outlines measure 0.80-0.81 of the ordinary digit's ink box
+# and `_missing_note_glyph` synthesizes the four the catalog lacks (0, 1, 5, 7) at exactly
+# `scale(0.8)`. The reference needs three different extents from that one family, so each
+# drawn family carries the residual factor that makes it right:
+#   graces                  GRACE_SIZE / NOTE_SIZE = 12.5 / 26 = 0.481  -> 0.601 on top
+#   temporary time marks    PAI_SIZE * 1.1 / 26    = 17.6 / 26 = 0.677  -> 0.846 on top
+#   {bz} temp voice notes   TEMP_SCALE_BZ                        0.780  -> none (2.6%, and
+#       the reference scales that note group about its anchor, :2317-2321, which the
+#       centered registry glyph reproduces on its own)
+REGISTRY_SMALL_SCALE = 0.8        # core/glyphs.py::_missing_note_glyph, measured 0.80-0.81
+GRACE_INK_SCALE = (GRACE_SIZE / NOTE_SIZE) / REGISTRY_SMALL_SCALE
+PAI_INK_SCALE = (PAI_SIZE * PAI_TEXT_RATIO / NOTE_SIZE) / REGISTRY_SMALL_SCALE
+
+# House (Ending) numbers: the catalog's purpose-built `linshi_paihao_shuzi_*` outlines
+# measure 0.65 of the ordinary digit in height (measured over 2/3/4/6/8/9: 0.639-0.656),
+# while the reference writes them at SMALL (:2953), i.e. 13 / 26 = 0.5.
+LINSHI_GLYPH_EXTENT = 0.65
+# Each ending number is scaled against the extent of the glyph actually chosen, because
+# the fallback chain crosses families: `linshi_paihao_shuzi_*` (0.65), `shuzi_b_bian_*`
+# (0.80) and `shuzi_b_*` (1.0) all have to land on the reference's SMALL.
+GLYPH_EXTENT = {
+    "linshi": LINSHI_GLYPH_EXTENT,
+    "bian": REGISTRY_SMALL_SCALE,
+    "ordinary": 1.0,
+}
+def ink_scale_for(extent: float, target: float) -> float:
+    """Factor that makes a glyph of ``extent`` draw like a digit of ``target`` extent."""
+    return target / extent
+HOUSE_TARGET_EXTENT = SMALL / NOTE_SIZE
+# The tuplet count (`lianyin_shuzi_*`, reference 11 / 26 = 0.423 at :2916) is deliberately
+# left unscaled: that family's own extents are inconsistent digit to digit (measured 0.50
+# for 3 against 1.01 for 2/4/6), so a single factor would be a guess. It lands with the
+# tie-arc slice, where the arc and the number are solved together.
