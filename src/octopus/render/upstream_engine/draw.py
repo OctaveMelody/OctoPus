@@ -34,6 +34,9 @@ from octopus.render.upstream_engine.constants import (
     BAR_DN,
     BAR_UP,
     DOT_R,
+    FUDIAN_DX,
+    FUDIAN_R,
+    FUDIAN_Y,
     GLYPH_EXTENT,
     GRACE_BASE,
     GRACE_DOT_DOWN,
@@ -61,6 +64,9 @@ from octopus.render.upstream_engine.constants import (
     HOUSE_TICK,
     LYRIC_SIZE,
     MUSIC_L,
+    OCT_HIGH,
+    OCT_LOW,
+    OCT_STEP,
     PAI_INK_SCALE,
     PAI_SINK_RATIO,
     PAI_SIZE,
@@ -76,6 +82,8 @@ from octopus.render.upstream_engine.constants import (
     TIE_LINE_STROKE,
     TUP_NUM_DY,
     TUP_NUM_SIZE,
+    UL_GAP,
+    UL_Y,
     UNIT_PAI,
     ink_scale_for,
 )
@@ -504,14 +512,18 @@ def row_elements(
     for measure, (notes, bar) in enumerate(measures):
         _coefs, onsets = measure_coefs(notes, bar)
         dy = dsb_shift(temps, voice, measure, k)
+        placed: list[tuple[float, NoteEl]] = []
         for index, note in enumerate(notes):
             x = note_x(grid, 0, measure, onsets[index])
             element = digit_element(note, x, baseline + dy, font)
             if element is not None:
                 elements.append(element)
             elements.extend(grace_elements(note, x, baseline + dy, k=k, font=font))
+            elements.extend(dot_elements(note, x, baseline + dy, k))
+            placed.append((x, note))
             row_notes.append(note)
             idpos[id(note)] = (x, baseline + dy)
+        elements.extend(underline_elements(placed, baseline + dy, onsets, k))
         if isinstance(bar, BarEl) and not (bar.hide and not bar.hide_space):
             if bar.lines and measure + 1 < len(grid.mend):
                 x = grid.mend[measure + 1]
@@ -555,19 +567,26 @@ def temp_elements(
     idpos: dict[int, tuple[float, float]] = {}
     for index, (notes, _bar) in enumerate(temp.measures):
         _coefs, onsets = measure_coefs(notes, _bar)
+        placed: list[tuple[float, NoteEl]] = []
         for position, note in enumerate(notes):
             x = temp_note_x(grid, temp, index, onsets[position])
             element = digit_element(note, x, ink_baseline, font, small=small)
             if element is not None:
                 elements.append(element)
+            # A temp voice is drawn through the same note routine, so its octave and
+            # augmentation dots come along too (:2141-2146). For {bz} the reference
+            # scales them inside the note group, which leaves their own attributes at
+            # the unscaled values (:2317-2321); we emit the same unscaled circle, and
+            # the extent difference is the one D6-B already documents for that family.
             # The reference scales a {bz} group about the host anchor, which leaves
             # every child's x/y attributes at the unscaled coordinates (:2322-2331);
             # emitting the graces unscaled matches those attributes exactly.
-            elements.extend(
-                grace_elements(note, x, ink_baseline, k=k, font=font)
-            )
+            elements.extend(grace_elements(note, x, ink_baseline, k=k, font=font))
+            placed.append((x, note))
             row_notes.append(note)
             idpos[id(note)] = (x, ink_baseline)
+        # ...and its own duration lines, on the temp baseline (:2146).
+        elements.extend(underline_elements(placed, ink_baseline, onsets, k))
     # Ties of a temp block are drawn against the block's own note positions (:2148).
     elements.extend(tuplet_number_elements(row_notes, idpos, k))
     return elements
@@ -1010,3 +1029,125 @@ def open_tie_start(elements: Sequence[object]) -> NoteEl | None:
         for _ in range(element.opens):
             stack.append(element)
     return stack[0] if stack else None
+
+
+# --- duration lines and dots (:2260-2316, :2357-2362) --------------------------------
+
+
+def dot_element(cx: float, cy: float, radius: float, *, layer: str) -> SvgElement:
+    return SvgElement(
+        tag="circle",
+        source_event_index=None,
+        layer=layer,
+        attrs=(
+            ("cx", f"{cx:.6g}"),
+            ("cy", f"{cy:.6g}"),
+            ("r", f"{radius:.6g}"),
+            ("fill", "#1b1b1b"),
+        ),
+    )
+
+
+def dot_elements(note: NoteEl, cx: float, nb: float, k: float) -> list[SvgElement]:
+    """Octave dots and augmentation dots (:2357-2366).
+
+    High dots stack from ``OCT_HIGH`` above the row. Low dots start **below the last
+    duration line** when the note has any -- ``UL_Y + 5 + (slashes - 1) * UL_GAP`` --
+    and otherwise at ``OCT_LOW``, so a low note with three flags pushes its dots down
+    rather than colliding with them. Augmentation dots sit ``FUDIAN_DX`` right of the
+    center at the digit's vertical middle, with the larger ``FUDIAN_R`` radius.
+    """
+    elements: list[SvgElement] = []
+    for index in range(note.octave):
+        elements.append(
+            dot_element(cx, nb - (OCT_HIGH + index * OCT_STEP) * k, DOT_R * k, layer="octave")
+        )
+    if note.octave < 0:
+        start = (
+            (UL_Y + 5 + max(0, note.slashes - 1) * UL_GAP) if note.slashes else OCT_LOW
+        )
+        for index in range(-note.octave):
+            elements.append(
+                dot_element(cx, nb + (start + index * OCT_STEP) * k, DOT_R * k, layer="octave")
+            )
+    for index in range(note.dots):
+        elements.append(
+            dot_element(
+                cx + (FUDIAN_DX + index * 7) * k,
+                nb + FUDIAN_Y * k,
+                FUDIAN_R * k,
+                layer="dot",
+            )
+        )
+    return elements
+
+
+def underline_elements(
+    placed: Sequence[tuple[float, NoteEl]], nb: float, onsets: Sequence[float], k: float
+) -> list[SvgElement]:
+    """One measure's duration lines (:2260-2316).
+
+    Two levels of grouping, both load-bearing: a run of consecutive slurred notes is
+    broken at each **beat** (``int(onset)`` changes) so the line does not cross a beat,
+    and within a beat group each level ``1..max_slashes`` draws its own segments, where a
+    segment covers the longest stretch whose notes still carry that many slashes. A
+    segment ends 6 px past its last note -- or ``FUDIAN_DX + 4`` when that note has an
+    augmentation dot, so the line runs past the dot.
+    """
+
+    def beat(index: int) -> int:
+        return int(onsets[index] + 1e-9) if index < len(onsets) else 0
+
+    elements: list[SvgElement] = []
+    count = len(placed)
+    i = 0
+    while i < count:
+        if not placed[i][1].slashes:
+            i += 1
+            continue
+        j = i
+        while j < count and placed[j][1].slashes:
+            j += 1
+        group = i
+        while group < j:
+            beat_index = beat(group)
+            end = group + 1
+            while end < j and beat(end) == beat_index:
+                end += 1
+            elements.extend(_beam_group(placed[group:end], nb, k))
+            group = end
+        i = j
+    return elements
+
+
+def _beam_group(
+    placed: Sequence[tuple[float, NoteEl]], nb: float, k: float
+) -> list[SvgElement]:
+    """Upstream ``_draw_beam_group``: one beat group's underline levels (:2295-2316)."""
+    elements: list[SvgElement] = []
+    deepest = max(note.slashes for _x, note in placed)
+    for level in range(1, deepest + 1):
+        y = nb + (UL_Y + (level - 1) * UL_GAP) * k
+        start = 0
+        while start < len(placed):
+            if placed[start][1].slashes < level:
+                start += 1
+                continue
+            stop = start
+            while stop < len(placed) and placed[stop][1].slashes >= level:
+                stop += 1
+            last = placed[stop - 1][1]
+            reach = (FUDIAN_DX + 4) if last.dots else 6
+            elements.append(
+                _polyline(
+                    placed[start][0] - 6 * k,
+                    y,
+                    placed[stop - 1][0] + reach * k,
+                    y,
+                    1.5,
+                    k,
+                    layer="duration",
+                )
+            )
+            start = stop
+    return elements
