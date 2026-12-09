@@ -11,6 +11,7 @@ from pathlib import Path
 from .model import model_to_dict, normalize_jps
 from .parser import document_to_dict, parse_jps
 from .render.export import DEFAULT_EXPORT_MODE, EXPORT_MODES
+from .render.fidelity import DEFAULT_FIDELITY_TARGET, FIDELITY_TARGETS
 from .render.output import write_utf8_text
 from .render.svg import render_jps, render_score_model
 
@@ -46,6 +47,7 @@ def add_runtime_parsers(subparsers: argparse._SubParsersAction) -> None:
         ),
     )
     render_parser.add_argument("--title", default=None, help="safe HTML title (default: score)")
+    _add_fidelity_target(render_parser)
     render_parser.add_argument("--out", type=Path, default=None, help="output single SVG file")
     render_parser.add_argument(
         "--out-dir", type=Path, default=None, help="output directory for multi-page HTML files"
@@ -57,9 +59,22 @@ def add_runtime_parsers(subparsers: argparse._SubParsersAction) -> None:
     batch_parser.add_argument("--out", type=Path, help="one combined multi-page PDF")
     batch_parser.add_argument("--out-dir", type=Path, help="per-score exports directory")
     batch_parser.add_argument("--format", choices=("pdf", "svg", "png", "jpg"), default="pdf")
+    _add_fidelity_target(batch_parser)
     batch_parser.add_argument("--dpi", type=int, choices=(300,), default=300)
     batch_parser.add_argument("--recursive", action="store_true", help="include nested folders")
 
+
+def _add_fidelity_target(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--fidelity-target",
+        choices=FIDELITY_TARGETS,
+        default=DEFAULT_FIDELITY_TARGET,
+        help=(
+            "layout authority: 'editor' is the editor-tuned engine accepted against the "
+            "paired reference pages; 'upstream' places the score by the laws of the "
+            "reference implementation (the 'b' note family only)"
+        ),
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -98,7 +113,11 @@ def run_runtime_command(args: argparse.Namespace) -> int:
             sys.stdout.buffer.write((output + "\n").encode("utf-8"))
         return 0
     if args.out is not None:
-        pages = render_score_model(normalize_jps(args.input), export_mode=args.export_mode)
+        pages = render_score_model(
+            normalize_jps(args.input),
+            export_mode=args.export_mode,
+            fidelity_target=args.fidelity_target,
+        )
         if len(pages) == 1:
             args.out.parent.mkdir(parents=True, exist_ok=True)
             write_utf8_text(args.out, pages[0])
@@ -115,6 +134,7 @@ def run_runtime_command(args: argparse.Namespace) -> int:
             args.out_dir,
             export_mode=args.export_mode,
             title=args.title,
+            fidelity_target=args.fidelity_target,
         )
         print(f"Rendered to: {args.out_dir}")
     else:

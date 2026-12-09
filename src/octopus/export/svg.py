@@ -12,6 +12,7 @@ from octopus.jps import JpsDocument
 from octopus.normalization.pipeline import normalize_document
 from octopus.normalization.types import ScoreModel
 from octopus.parser.grammar import parse_document
+from octopus.render.fidelity import FidelityTarget
 from octopus.render.svg import render_score_model
 from octopus.render.svg_preview import add_safe_custom_markup
 
@@ -26,9 +27,19 @@ _RAW_CODE_ATTRIBUTE_RE = re.compile(
 def render_score_pages(
     model: ScoreModel,
     page_config: dict[str, Any],
+    *,
+    fidelity_target: FidelityTarget | str | None = None,
 ) -> tuple[list[str], bool]:
-    """Render all safe-source SVG pages, add approved custom markup, and apply fonts."""
-    pages = render_score_model(model, export_mode="safe-source")
+    """Render all safe-source SVG pages, add approved custom markup, and apply fonts.
+
+    ``fidelity_target`` overrides the request's own ``page_config`` entry; see
+    :mod:`octopus.render.fidelity`.
+    """
+    pages = render_score_model(
+        model,
+        export_mode="safe-source",
+        fidelity_target=fidelity_target,
+    )
     pages, custom_markup_omitted = add_safe_custom_markup(model, pages)
     sources = page_config.get("_font_sources")
     pages = [apply_svg_fonts(page, sources) for page in pages]
