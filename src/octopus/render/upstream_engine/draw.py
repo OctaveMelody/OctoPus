@@ -443,6 +443,56 @@ def temp_baseline(baseline: float, kind: str, k: float) -> float:
     return baseline - (TEMP_DY if kind == "dsb" else TEMP_DY_BZ) * k
 
 
+def span_any(temps: Sequence[TempGrid], voice: int, measure: int) -> bool:
+    """Upstream ``span_any`` (:2008-2013): any temp block at all, ``{bz}`` included."""
+    return any(
+        temp.voice == voice and temp.m0 <= measure < temp.m0 + temp.count for temp in temps
+    )
+
+
+def span_closes(temps: Sequence[TempGrid], voice: int, measure: int) -> bool:
+    """Upstream ``span_end`` (:2029-2033): a temp block's last measure."""
+    return any(
+        temp.voice == voice and measure == temp.m0 + temp.count - 1 for temp in temps
+    )
+
+
+def temp_up(temps: Sequence[TempGrid], voice: int, measure: int, k: float) -> float:
+    """Upstream ``temp_up`` (:2015-2027), with its ``m`` filter: how far that measure's
+    temp row sits above the main baseline (the tallest block covering the measure)."""
+    up = 0.0
+    for temp in temps:
+        if temp.voice != voice or not (temp.m0 <= measure < temp.m0 + temp.count):
+            continue
+        up = max(up, (TEMP_DY if temp.block.kind == "dsb" else TEMP_DY_BZ) * k)
+    return up
+
+
+def bar_rows(
+    grid: SystemGrid,
+    temps: Sequence[TempGrid],
+    voice: int,
+    measure: int,
+    baseline: float,
+    k: float,
+) -> list[float]:
+    """The rows one measure's barline is drawn on (:2112-2126).
+
+    A ``{dsb}`` or ``{bz}`` span makes the barline belong to two rows at once — the main
+    row (pressed down only for ``{dsb}``) and the temp row above it — and the reference
+    draws the whole bar twice, strokes **and** repeat dots, because ``_draw_bar`` owns both.
+    Where a span closes on a measure that is not the system's last, the bar returns to the
+    bare baseline, which is why this is a per-measure list rather than the shifted baseline
+    its own notes use: on that measure the notes and the barline deliberately disagree.
+    """
+    if span_closes(temps, voice, measure) and measure + 1 < grid.nmeas:
+        return [baseline]
+    shift = dsb_shift(temps, voice, measure, k)
+    if span_any(temps, voice, measure):
+        return [baseline + shift, baseline - temp_up(temps, voice, measure, k)]
+    return [baseline + shift]
+
+
 def pai_elements(bar: BarEl, cx: float, nb: float, u: float, k: float) -> list[SvgElement]:
     """A temporary time signature right of its barline (:2543-2554).
 
@@ -527,12 +577,12 @@ def row_elements(
         if isinstance(bar, BarEl) and not (bar.hide and not bar.hide_space):
             if bar.lines and measure + 1 < len(grid.mend):
                 x = grid.mend[measure + 1]
-                # The reference draws the bar at ``nb + span_dy`` (:2103-2110), so a
-                # {dsb} span moves its barlines with their notes; a repeat bar also
-                # carries a pair of dots beside the line (:2531-2537).
-                bar_nb = baseline + dy
-                elements.extend(barline_elements(bar, x, bar_nb, k))
-                elements.extend(repeat_dot_elements(bar, x, bar_nb, k))
+                # The barline belongs to one row, or to two when a temp span covers the
+                # measure — see bar_rows (:2112-2126). Each row gets the complete bar:
+                # strokes and repeat dots together, exactly as _draw_bar emits them.
+                for bar_nb in bar_rows(grid, temps, voice, measure, baseline, k):
+                    elements.extend(barline_elements(bar, x, bar_nb, k))
+                    elements.extend(repeat_dot_elements(bar, x, bar_nb, k))
             if measure + 1 < len(grid.mend):
                 elements.extend(
                     pai_elements(bar, grid.mend[measure + 1], baseline + dy, grid.u, k)
