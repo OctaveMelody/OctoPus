@@ -12,19 +12,8 @@ from __future__ import annotations
 from dataclasses import replace
 
 from octopus.normalization.types import MusicEvent
+from octopus.parser.ast import TIMED_EVENT_KINDS as TIMED_EVENT_KINDS
 from octopus.parser.ast import MusicTokenKind
-
-# Event kinds that occupy rhythmic time (a grace marker attaches to the
-# nearest preceding event of one of these kinds).
-TIMED_EVENT_KINDS = frozenset(
-    {
-        MusicTokenKind.NOTE,
-        MusicTokenKind.REST,
-        MusicTokenKind.RHYTHM_NOTE,
-        MusicTokenKind.HIDDEN_REST,
-        MusicTokenKind.EXTENSION,
-    }
-)
 
 
 def grace_marker_width(raw: str) -> int:

@@ -33,14 +33,13 @@ def _audio_text(
     return f"{token.pitch}{suffix}"
 
 
-def _previous_musical_token_with_index(
+def _previous_musical_token_index(
     tokens: tuple[MusicToken, ...],
     start_index: int,
-) -> tuple[int, MusicToken] | None:
+) -> int | None:
     for index in range(start_index - 1, -1, -1):
-        current = tokens[index]
-        if current.is_duration_bearing:
-            return index, current
+        if tokens[index].is_duration_bearing:
+            return index
     return None
 
 

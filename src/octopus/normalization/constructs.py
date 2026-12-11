@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from octopus.normalization import brackets as model_brackets
-from octopus.normalization.ties import _previous_musical_token_with_index, _same_tie_note
+from octopus.normalization.ties import _previous_musical_token_index, _same_tie_note
 from octopus.normalization.types import (
     MusicEvent,
     SemanticConstruct,
@@ -257,21 +257,15 @@ def _attached_inner_span_visual_endpoints(
 ) -> tuple[int, int] | None:
     if outer_pair_index is None:
         return None
-    previous_note = _previous_musical_token_with_index(tokens, opener_index)
-    current_note = _previous_musical_token_with_index(tokens, closer_index + 1)
-    if previous_note is None or current_note is None:
+    previous_note = _previous_musical_token_index(tokens, opener_index)
+    current_note = _previous_musical_token_index(tokens, closer_index + 1)
+    if previous_note is None or current_note is None or previous_note == current_note:
         return None
-    previous_note_index, previous_note_token = previous_note
-    current_note_index, current_note_token = current_note
-    if previous_note_index == current_note_index:
+    if not _same_tie_note(tokens[previous_note], tokens[current_note]):
         return None
-    if not _same_tie_note(previous_note_token, current_note_token):
-        return None
-    start = token_to_event_index.get(previous_note_index)
-    end = token_to_event_index.get(current_note_index)
-    if start is None or end is None:
-        return None
-    return start, end
+    # Every duration-bearing token receives an event index before construct resolution.
+    return token_to_event_index[previous_note], token_to_event_index[current_note]
+
 
 
 def _finish_pending_curve(

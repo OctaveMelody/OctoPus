@@ -7,7 +7,7 @@ from itertools import groupby
 
 from octopus.normalization.builders import _PageBuilder, _VoiceBuilder
 from octopus.normalization.types import MusicEvent, SemanticConstruct
-from octopus.parser.ast import LineNode, MusicLine, MusicToken, MusicTokenKind
+from octopus.parser.ast import TIMED_EVENT_KINDS, LineNode, MusicLine, MusicToken, MusicTokenKind
 from octopus.parser.source import SourceSpan
 
 AnnotateConstructRoles = Callable[
@@ -183,14 +183,7 @@ def leading_bracket_plus_count(
 
 
 def is_visible_music_token(token: MusicToken | MusicEvent) -> bool:
-    return token.kind in {
-        MusicTokenKind.NOTE,
-        MusicTokenKind.REST,
-        MusicTokenKind.RHYTHM_NOTE,
-        MusicTokenKind.HIDDEN_REST,
-        MusicTokenKind.BARLINE,
-        MusicTokenKind.EXTENSION,
-    }
+    return token.kind == MusicTokenKind.BARLINE or token.kind in TIMED_EVENT_KINDS
 
 
 __all__ = [

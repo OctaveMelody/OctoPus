@@ -12,7 +12,6 @@ from octopus.normalization.constructs import (
 from octopus.normalization.grace import attach_grace_reservations
 from octopus.normalization.ties import _audio_text, _tie_closers
 from octopus.normalization.timing import (
-    _flat_tuplet_duration_overrides,
     _music_duration,
     _time_text,
     _tuplet_multipliers,
@@ -27,6 +26,7 @@ from octopus.normalization.types import (
 )
 from octopus.normalization.visual_chains import resolve_visual_chain_endpoints
 from octopus.parser.ast import (
+    TIMED_EVENT_KINDS,
     LyricLine,
     MusicToken,
     MusicTokenKind,
@@ -42,8 +42,8 @@ def _normalize_music_token_stream(
     events: list[MusicEvent] = []
     token_to_event_index: dict[int, int] = {}
     event_index = 0
-    tuplet_multipliers = _tuplet_multipliers(tokens)
-    duration_overrides = _flat_tuplet_duration_overrides(tokens)
+    duration_overrides: dict[int, DurationValue] = {}
+    tuplet_multipliers = _tuplet_multipliers(tokens, flat_overrides=duration_overrides)
     delimiter_scan = scan_delimiters(tokens, include_enclosing_spans=True)
     tie_closers = _tie_closers(tokens, delimiter_scan)
     bz_barlines: set[int] | None = None
@@ -124,10 +124,7 @@ def _bz_measure_barlines(tokens: tuple[MusicToken, ...]) -> set[int]:
             elif depth == 0 and host_measures:
                 boundaries.add(index)
                 host_measures -= 1
-        elif bz_depth is not None and token.kind in {
-            MusicTokenKind.NOTE, MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST,
-            MusicTokenKind.RHYTHM_NOTE, MusicTokenKind.EXTENSION,
-        }:
+        elif bz_depth is not None and token.kind in TIMED_EVENT_KINDS:
             open_measure = True
             has_music = True
     return boundaries

@@ -94,19 +94,10 @@ class MusicLexer:
     def _lex_bracket(self, attached: bool) -> None:
         start = self.index
         previous = self.tokens[-1] if self.tokens else None
-        is_grace = bool(
-            attached
-            and previous
-            and previous.kind
-            in {
-                MusicTokenKind.NOTE,
-                MusicTokenKind.REST,
-                MusicTokenKind.HIDDEN_REST,
-                MusicTokenKind.RHYTHM_NOTE,
-                MusicTokenKind.GRACE_GROUP,
-            }
-        )
-        if is_grace:
+        if attached and previous and (
+            previous.is_duration_bearing
+            or previous.kind in {MusicTokenKind.HIDDEN_REST, MusicTokenKind.GRACE_GROUP}
+        ):
             end, closed = self._balanced_end(start, "[", "]")
             self.index = end
             value_end = end - 1 if closed else end
@@ -440,6 +431,11 @@ def _is_cjk(char: str) -> bool:
     return 0x3400 <= value <= 0x4DBF or 0x4E00 <= value <= 0x9FFF or 0xF900 <= value <= 0xFAFF
 
 
+_LYRIC_CONTROLS = {
+    "@": LyricTokenKind.SKIP, "~": LyricTokenKind.EXTEND, "/": LyricTokenKind.SEPARATOR,
+}
+
+
 def lex_lyrics(
     body: str,
     line: int,
@@ -453,15 +449,12 @@ def lex_lyrics(
     def span(start: int, end: int) -> SourceSpan:
         return SourceSpan.on_line(line, body_column + start, body_column + end, line_offset)
 
-    def append(kind: LyricTokenKind, start: int, end: int) -> None:
-        tokens.append(LyricToken(kind, body[start:end], span(start, end)))
-
     while index < len(body):
-        if body[index].isspace() and body[index] != "\u3000":
-            index += 1
-            continue
         start = index
         char = body[index]
+        index += 1
+        if char.isspace() and char != "\u3000":
+            continue
         if char == '"':
             close = body.find('"', start + 1)
             index = len(body) if close < 0 else close + 1
@@ -474,21 +467,13 @@ def lex_lyrics(
                     body[start:index],
                     "Consumed the remaining line as annotation text",
                 )
-            append(LyricTokenKind.ANNOTATION, start, index)
-        elif char == "@":
-            index += 1
-            append(LyricTokenKind.SKIP, start, index)
-        elif char == "~":
-            index += 1
-            append(LyricTokenKind.EXTEND, start, index)
-        elif char == "/":
-            index += 1
-            append(LyricTokenKind.SEPARATOR, start, index)
+            kind = LyricTokenKind.ANNOTATION
+        elif char in _LYRIC_CONTROLS:
+            kind = _LYRIC_CONTROLS[char]
         elif _is_cjk(char):
-            index += 1
-            append(LyricTokenKind.TEXT, start, index)
+            kind = LyricTokenKind.TEXT
         elif unicodedata.category(char).startswith("P"):
-            index += 1
+            kind = LyricTokenKind.PUNCTUATION
             if char in {"-", "‐", "‑"} and tokens and tokens[-1].kind == LyricTokenKind.TEXT:
                 previous = tokens[-1]
                 if previous.span.end.offset == line_offset + body_column + start - 1:
@@ -498,9 +483,8 @@ def lex_lyrics(
                         SourceSpan(previous.span.start, span(start, index).end),
                     )
                     continue
-            append(LyricTokenKind.PUNCTUATION, start, index)
         else:
-            index += 1
+            kind = LyricTokenKind.TEXT
             while index < len(body):
                 candidate = body[index]
                 if (
@@ -511,5 +495,5 @@ def lex_lyrics(
                 ):
                     break
                 index += 1
-            append(LyricTokenKind.TEXT, start, index)
+        tokens.append(LyricToken(kind, body[start:index], span(start, index)))
     return tuple(tokens)

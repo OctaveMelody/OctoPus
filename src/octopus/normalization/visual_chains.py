@@ -10,7 +10,7 @@ from octopus.normalization.types import (
     SemanticConstruct,
     SingletonParenthesisProvenance,
 )
-from octopus.parser.ast import MusicToken, MusicTokenKind
+from octopus.parser.ast import DURATION_BEARING_KINDS, MusicToken
 
 
 def _attach_singleton_provenance(
@@ -106,7 +106,7 @@ def resolve_visual_chain_endpoints(
     if last_child_end:
         musical_indices = {
             event.index for event in events
-            if event.kind in {MusicTokenKind.NOTE, MusicTokenKind.REST, MusicTokenKind.RHYTHM_NOTE}
+            if event.kind in DURATION_BEARING_KINDS
         }
         preceding = None
         for index in sorted({event.index for event in events}):

@@ -42,31 +42,6 @@ def _time_text(token: MusicToken, duration: DurationValue | None) -> str | None:
     return None
 
 
-def _flat_tuplet_duration_overrides(
-    tokens: tuple[MusicToken, ...],
-) -> dict[int, DurationValue]:
-    overrides: dict[int, DurationValue] = {}
-    nesting_depth = 0
-    block_depth = 0
-    for token_index, token in enumerate(tokens):
-        if (
-            token.kind == MusicTokenKind.TUPLET_START
-            and token.value is None
-            and nesting_depth == 0
-            and block_depth == 0
-        ):
-            overrides.update(_flat_tuplet_duration_overrides_at(tokens, token_index))
-        if token.kind in {MusicTokenKind.TUPLET_START, MusicTokenKind.SPAN_START}:
-            nesting_depth += 1
-        elif token.kind == MusicTokenKind.SPAN_END:
-            nesting_depth = max(nesting_depth - 1, 0)
-        elif token.kind == MusicTokenKind.BLOCK_START:
-            block_depth += 1
-        elif token.kind == MusicTokenKind.BLOCK_END:
-            block_depth = max(block_depth - 1, 0)
-    return overrides
-
-
 def _flat_tuplet_duration_overrides_at(
     tokens: tuple[MusicToken, ...],
     opener_index: int,
@@ -119,14 +94,26 @@ def _flat_tuplet_dash(token: MusicToken) -> bool:
     )
 
 
-def _tuplet_multipliers(tokens: tuple[MusicToken, ...]) -> list[Fraction]:
+def _tuplet_multipliers(
+    tokens: tuple[MusicToken, ...], *, flat_overrides: dict[int, DurationValue] | None = None,
+) -> list[Fraction]:
     # Each duration-bearing note describes only its innermost written group.
     openers: list[int] = []
+    block_depth = 0
     closed: set[int] = set()
     all_double_slash: dict[int, bool] = {}
     for index, token in enumerate(tokens):
         if token.kind in SPAN_KINDS:
+            if (
+                flat_overrides is not None and token.kind == MusicTokenKind.TUPLET_START
+                and token.value is None and not openers and block_depth == 0
+            ):
+                flat_overrides.update(_flat_tuplet_duration_overrides_at(tokens, index))
             openers.append(index)
+        elif token.kind == MusicTokenKind.BLOCK_START:
+            block_depth += 1
+        elif token.kind == MusicTokenKind.BLOCK_END:
+            block_depth = max(0, block_depth - 1)
         elif token.kind == MusicTokenKind.SPAN_END and openers:
             closed.add(openers.pop())
         elif openers and token.is_duration_bearing:

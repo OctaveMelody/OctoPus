@@ -43,6 +43,12 @@ class MusicTokenKind(StrEnum):
     UNKNOWN = "unknown"
 
 
+DURATION_BEARING_KINDS = frozenset(
+    {MusicTokenKind.NOTE, MusicTokenKind.REST, MusicTokenKind.RHYTHM_NOTE}
+)
+TIMED_EVENT_KINDS = DURATION_BEARING_KINDS | {MusicTokenKind.HIDDEN_REST, MusicTokenKind.EXTENSION}
+
+
 class LyricTokenKind(StrEnum):
     TEXT = "text"
     PUNCTUATION = "punctuation"
@@ -70,7 +76,7 @@ class MusicToken:
 
     @property
     def is_duration_bearing(self) -> bool:
-        return self.kind in {MusicTokenKind.NOTE, MusicTokenKind.REST, MusicTokenKind.RHYTHM_NOTE}
+        return self.kind in DURATION_BEARING_KINDS
 
 
 @dataclass(frozen=True, slots=True)
