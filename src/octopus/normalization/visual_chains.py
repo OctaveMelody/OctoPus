@@ -59,16 +59,6 @@ def _visible_event_indices(
     return result
 
 
-def _first_visible_event_index(
-    tokens: tuple[MusicToken, ...],
-    token_to_event_index: dict[int, int],
-    start_index: int,
-    end_index: int,
-) -> int | None:
-    indices = _visible_event_indices(tokens, token_to_event_index, start_index, end_index)
-    return indices[0] if indices else None
-
-
 def _previous_visible_event_index(
     tokens: tuple[MusicToken, ...],
     token_to_event_index: dict[int, int],

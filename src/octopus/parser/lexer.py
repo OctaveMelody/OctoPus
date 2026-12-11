@@ -16,11 +16,6 @@ _SPECIAL_PITCH_KINDS = {
     9: MusicTokenKind.RHYTHM_NOTE,
 }
 _DECORATION_RE = re.compile(r"&(?P<name>(?:sby|xby|cy)\+|[A-Za-z]+(?:\s+tempo)?)")
-_STANDALONE_DECORATIONS_RE = re.compile(
-    r"&[A-Za-z]+(?:\s+[A-Za-z]+)*"
-    r"(?:&[A-Za-z]+(?:\s+[A-Za-z]+)*)*"
-    r"(?:\d+)?$"
-)
 _EXTENSION_RE = re.compile(r"-+[!*<>+]*(?:&[A-Za-z]+)*$")
 _BLOCK_NAME_RE = re.compile(r"[A-Za-z]+")
 _TUPLET_START_RE = re.compile(r"\(y(?:([0-9]+):)?")
@@ -28,7 +23,8 @@ _VALID_BARLINES = frozenset({"|", "||", "|:", ":|", ":|:", "|/", "|*", "||/"})
 _SINGLE_CLOSERS = {
     "]": MusicTokenKind.BRACKET_END, "}": MusicTokenKind.BLOCK_END, ")": MusicTokenKind.SPAN_END,
 }
-_STRUCTURAL = frozenset('[]{}()"|:')
+# Split a dash run before a compact ASCII note. Other atoms end at a structural mark or space.
+_ATOM_RE = re.compile(r'--+(?=[0-9])|[^\s\[\]{}()"|:]+')
 _MODIFIER_CHARS = frozenset("<>+!~./^,")
 _NOTE_SUFFIX_CHARS = frozenset(
     ("'", ",", ".", "/", "#", "$", "=", "<", ">", "+", "!", "~", "^", "\\")
@@ -204,24 +200,9 @@ class MusicLexer:
             self._lex_note(pitch_index, attached)
             return
 
-        dash_end = start
-        while dash_end < len(self.body) and self.body[dash_end] == "-":
-            dash_end += 1
-        if (
-            dash_end - start >= 2
-            and dash_end < len(self.body)
-            and "0" <= self.body[dash_end] <= "9"
-        ):
-            self.index = dash_end
-        else:
-            while (
-                self.index < len(self.body)
-                and not self.body[self.index].isspace()
-                and self.body[self.index] not in _STRUCTURAL
-            ):
-                self.index += 1
-        if self.index == start:
-            self.index += 1
+        match = _ATOM_RE.match(self.body, start)
+        assert match is not None  # lex() dispatches whitespace and structural marks separately.
+        self.index = match.end()
         raw = self.body[start : self.index]
         if raw.endswith("&a"):
             tempo = re.match(r"\s+tempo\b", self.body[self.index :])
@@ -323,17 +304,6 @@ class MusicLexer:
             decorations = tuple(match.group("name") for match in _DECORATION_RE.finditer(raw))
             self._append(
                 MusicTokenKind.EXTENSION, start, end, decorations=decorations, attached=attached
-            )
-            return
-        if _STANDALONE_DECORATIONS_RE.fullmatch(raw):
-            value = raw[1:]
-            self._append(
-                MusicTokenKind.DECORATION,
-                start,
-                end,
-                value=value,
-                decorations=(value,),
-                attached=attached,
             )
             return
         modifier_prefix = raw.split("&", 1)[0]

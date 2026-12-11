@@ -14,7 +14,6 @@ from octopus.normalization.types import (
 )
 from octopus.normalization.visual_chains import (
     _attach_singleton_provenance,
-    _first_visible_event_index,
     _previous_visible_event_index,
     _strictly_contains,
     _visible_event_indices,
@@ -160,13 +159,19 @@ def _resolve_delimiter_pair(
     opener_index = pair.opener_index
     opener = tokens[opener_index]
     opener_kind = opener.kind
+    event_indices = _visible_event_indices(
+        tokens,
+        token_to_event_index,
+        opener_index + 1,
+        closer_index,
+    )
     if opener_kind == MusicTokenKind.BRACKET_START and opener.attached_to_previous:
         start = _previous_visible_event_index(tokens, token_to_event_index, opener_index)
     else:
-        start = _first_visible_event_index(
-            tokens, token_to_event_index, opener_index + 1, closer_index
-        )
-    end = _previous_visible_event_index(tokens, token_to_event_index, closer_index + 1)
+        start = event_indices[0] if event_indices else None
+    if start is None:
+        return None
+    end = event_indices[-1] if event_indices else start
     if opener_kind == MusicTokenKind.TUPLET_START:
         kind = "tuplet"
     elif opener_kind == MusicTokenKind.SPAN_START:
@@ -175,8 +180,6 @@ def _resolve_delimiter_pair(
         kind = "block"
     else:
         kind = "bracket"
-    if start is None or end is None:
-        return None
     visual_endpoints: tuple[int, int] | None = None
     if opener_kind == MusicTokenKind.SPAN_START and start == end:
         visual_endpoints = _attached_inner_span_visual_endpoints(
@@ -197,12 +200,6 @@ def _resolve_delimiter_pair(
                 ),
             )
         start, end = visual_endpoints
-    event_indices = _visible_event_indices(
-        tokens,
-        token_to_event_index,
-        opener_index + 1,
-        closer_index,
-    )
     if start not in event_indices:
         event_indices.insert(0, start)
     if end not in event_indices:
