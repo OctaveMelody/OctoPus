@@ -41,16 +41,14 @@ def render_all_pages(
     name: str,
     source_key: str | None = None,
     display_name: str | None = None,
-    fidelity_target: str | None = None,
 ) -> tuple[str, ...]:
     """Render EVERY page of the revision to standalone SVG strings.
 
     Shared by both export formats (PDF 1.13.0, JPG 1.14.0): one definition of
     the identity + render pipeline setup, so the two ops cannot drift from
-    ``render`` or from each other. ``fidelity_target`` overrides the request's own
-    ``page_config["fidelity_target"]`` entry (see :mod:`octopus.render.fidelity`).
-    Raises ``ValueError`` when the code parses to zero pages; any pipeline exception
-    propagates so the op handler can map it to a descriptive error.
+    ``render`` or from each other. Raises ``ValueError`` when the code parses
+    to zero pages; any pipeline exception propagates so the op handler can
+    map it to a descriptive error.
     """
     # Lazy: keep non-export engine operations independent of export dependencies.
     from octopus.jps import JpsDocument, jps_key, repair_mojibake
@@ -72,11 +70,7 @@ def render_all_pages(
         encoding_repaired=repaired,
     )
     model = normalize_document(parse_document(source), source=source)
-    pages = render_score_model_pages(
-        model,
-        None,
-        fidelity_target=fidelity_target,
-    )
+    pages = render_score_model_pages(model, list(range(len(model.pages))))
     if not pages:
         raise ValueError("the document renders no pages — nothing to export")
     return tuple(apply_svg_fonts(page, page_config.get("_font_sources")) for page in pages)

@@ -23,20 +23,23 @@ from ..rows.row_signatures import (
     shared_row_rhythm_signature,
 )
 from ..streams import uses_compound_meter
-from .dsb_union_common import _ACCIDENTAL_UNIT
 from .models import LyricGapByVoice, LyricTextByVoice
 
-_ACCIDENTAL_RESERVE = _ACCIDENTAL_UNIT
+_ACCIDENTAL_RESERVE = 3.6
 
 
 @dataclass(frozen=True)
 class SharedRawProfilePolicy:
     row_count: int
-    resolutions: frozenset[str]
-
-    def has(self, name: str) -> bool:
-        """Whether one raw-profile resolution fired (policy ledger names)."""
-        return name in self.resolutions
+    uses_five_measure_grid: bool
+    uses_shifted_voice_grid: bool
+    uses_compact_four_voice_grid: bool
+    uses_parallel_two_voice_lyric_grid: bool
+    uses_compound_aligned_two_voice_lyric_grid: bool
+    uses_primary_compound_beat_grid: bool
+    uses_primary_dual_verse_compound_grid: bool
+    uses_directive_origin_grid: bool
+    uses_mixed_note_origins: bool
 
 
 @dataclass(frozen=True)
@@ -158,21 +161,18 @@ def _classify_raw_profile_policy(
             or uses_single_lyric_compound_grid(rows, visible_lyric_rows)
         )
     )
-    resolved: set[str] = set()
-    for fired, name in (
-        (uses_five_measure_grid, "five_measure"),
-        (uses_shifted_voice_measure_grid(rows), "shifted_voice"),
-        (len(rows) == 4 and left == 83.0, "compact_four_voice"),
-        (uses_parallel_two_voice_lyric_grid, "parallel_two_voice_lyric"),
-        (uses_compound_aligned_two_voice_lyric_grid, "compound_aligned_two_voice_lyric"),
-        (uses_primary_compound_beat_grid, "primary_compound_beat"),
-        (uses_primary_dual_verse_compound_grid, "primary_dual_verse_compound"),
-        (uses_directive_origin_grid, "directive_origin"),
-        (uses_mixed_note_origins, "mixed_note_origins"),
-    ):
-        if fired:
-            resolved.add(name)
-    return SharedRawProfilePolicy(row_count=len(rows), resolutions=frozenset(resolved))
+    return SharedRawProfilePolicy(
+        row_count=len(rows),
+        uses_five_measure_grid=uses_five_measure_grid,
+        uses_shifted_voice_grid=uses_shifted_voice_measure_grid(rows),
+        uses_compact_four_voice_grid=len(rows) == 4 and left == 83.0,
+        uses_parallel_two_voice_lyric_grid=uses_parallel_two_voice_lyric_grid,
+        uses_compound_aligned_two_voice_lyric_grid=uses_compound_aligned_two_voice_lyric_grid,
+        uses_primary_compound_beat_grid=uses_primary_compound_beat_grid,
+        uses_primary_dual_verse_compound_grid=uses_primary_dual_verse_compound_grid,
+        uses_directive_origin_grid=uses_directive_origin_grid,
+        uses_mixed_note_origins=uses_mixed_note_origins,
+    )
 
 
 def _build_row_profile(
@@ -193,10 +193,10 @@ def _build_row_profile(
         lyric_text_by_event=lyric_text_by_event,
         shares_barline_columns=shares_barline_columns,
     )
-    if policy.has("primary_compound_beat") and is_primary:
+    if policy.uses_primary_compound_beat_grid and is_primary:
         profile = apply_compound_beat_boundary_reserves(row, profile)
     interval_widths = list(profile.interval_widths)
-    if policy.has("primary_dual_verse_compound") and not is_primary:
+    if policy.uses_primary_dual_verse_compound_grid and not is_primary:
         _apply_dual_verse_compound_accidental_tail_reserve(row, interval_widths)
     for index, item in enumerate(row[1:-2], start=1):
         if (
@@ -228,7 +228,7 @@ def _build_row_profile(
             (row[index + 1].event.span.start.line, row[index + 1].event.index), ()
         )
         if (
-            policy.has("primary_dual_verse_compound")
+            policy.uses_primary_dual_verse_compound_grid
             and row[index].event.duration_dots
             and row[index].event.duration_slashes == 1
             and "~" in row[index].event.code
@@ -240,21 +240,21 @@ def _build_row_profile(
             if aligned_punctuation_transfer >= 9.0:
                 aligned_punctuation_transfer -= 9.0
         if (
-            policy.has("primary_dual_verse_compound")
+            policy.uses_primary_dual_verse_compound_grid
             and _has_two_cjk_extension_lyric(row[index].event.code, texts)
             and interval_widths[index] > 40.0
         ):
             interval_widths[index] = 40.0
         comma_text = next((text for text in texts if text.endswith(",")), None)
-        if policy.has("compact_four_voice") and comma_text is not None:
+        if policy.uses_compact_four_voice_grid and comma_text is not None:
             interval_widths[index] -= 12.0 if len(comma_text.removesuffix(",")) < 3 else 10.0
         if texts and not any(texts):
             skip_indices.add(index)
         if (
             (
-                policy.has("compact_four_voice")
+                policy.uses_compact_four_voice_grid
                 or policy.row_count == 3 and left == 105.0
-                or policy.has("directive_origin")
+                or policy.uses_directive_origin_grid
             )
             and texts
             and row[index].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
@@ -287,9 +287,9 @@ def _build_row_profile(
             row[index + 1].event.kind == MusicTokenKind.BARLINE
             and _has_fullwidth_trailing_punctuation(texts)
             and not (
-                policy.has("parallel_two_voice_lyric")
-                or policy.has("compound_aligned_two_voice_lyric")
-                or policy.has("primary_dual_verse_compound")
+                policy.uses_parallel_two_voice_lyric_grid
+                or policy.uses_compound_aligned_two_voice_lyric_grid
+                or policy.uses_primary_dual_verse_compound_grid
             )
         ):
             interval_widths[index] += 18.0
@@ -297,7 +297,7 @@ def _build_row_profile(
         elif (
             row[index + 1].event.kind == MusicTokenKind.BARLINE
             and _has_fullwidth_trailing_punctuation(texts)
-            and policy.has("primary_dual_verse_compound")
+            and policy.uses_primary_dual_verse_compound_grid
         ):
             aligned_punctuation_transfer += 18.0
         if (
@@ -318,8 +318,8 @@ def _build_row_profile(
             18.0
             if _has_fullwidth_trailing_punctuation(terminal_texts)
             else 36.0
-            if policy.has("compact_four_voice")
-            and policy.has("five_measure")
+            if policy.uses_compact_four_voice_grid
+            and policy.uses_five_measure_grid
             and row[-2].event.kind == MusicTokenKind.EXTENSION
             and any(
                 lyric_text_by_event.get(
@@ -389,8 +389,8 @@ def _apply_compact_and_shifted_reserves(
 ) -> None:
     item = row[index]
     if (
-        policy.has("compact_four_voice")
-        and policy.has("five_measure")
+        policy.uses_compact_four_voice_grid
+        and policy.uses_five_measure_grid
         and any(texts)
         and any(not character.isascii() for text in texts for character in text)
         and item.event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
@@ -403,8 +403,8 @@ def _apply_compact_and_shifted_reserves(
             45.0 if row[index + 1].event.kind == MusicTokenKind.EXTENSION else 63.0,
         )
     if (
-        policy.has("compact_four_voice")
-        and policy.has("five_measure")
+        policy.uses_compact_four_voice_grid
+        and policy.uses_five_measure_grid
         and texts
         and not any(texts)
         and ")" in item.event.code
@@ -412,10 +412,10 @@ def _apply_compact_and_shifted_reserves(
     ):
         interval_widths[index] = (
             36.0 if item.event.duration_dots else 27.0
-        ) if policy.has("mixed_note_origins") else max(interval_widths[index], 45.0)
+        ) if policy.uses_mixed_note_origins else max(interval_widths[index], 45.0)
     if (
-        policy.has("compact_four_voice")
-        and policy.has("five_measure")
+        policy.uses_compact_four_voice_grid
+        and policy.uses_five_measure_grid
         and texts
         and not any(texts)
         and ")" in item.event.code
@@ -426,7 +426,7 @@ def _apply_compact_and_shifted_reserves(
     ):
         interval_widths[index] = max(interval_widths[index], 27.0)
     if (
-        policy.has("shifted_voice")
+        policy.uses_shifted_voice_grid
         and texts
         and not any(texts)
         and index > 0
@@ -436,7 +436,7 @@ def _apply_compact_and_shifted_reserves(
     ):
         interval_widths[index] += 18.0
     if (
-        (policy.has("shifted_voice") or policy.has("compact_four_voice"))
+        (policy.uses_shifted_voice_grid or policy.uses_compact_four_voice_grid)
         and texts
         and not any(texts)
         and ")" in item.event.code
@@ -452,7 +452,7 @@ def _apply_compact_and_shifted_reserves(
     ):
         interval_widths[index] += 9.0
     if (
-        policy.has("shifted_voice")
+        policy.uses_shifted_voice_grid
         and _has_fullwidth_trailing_punctuation(texts)
         and next_texts
         and not any(next_texts)

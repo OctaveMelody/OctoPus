@@ -38,7 +38,6 @@ from ..profiles import LegacyIntrinsicProfile
 from ..reserves.five_measure_reserves import (
     apply_five_measure_shared_reserves as _apply_five_measure_shared_reserves,
 )
-from .dsb_union_common import _INTEGER_STEP
 from .models import LyricTextByVoice
 
 
@@ -354,12 +353,11 @@ def _redistribute_compound_dotted_pair_reserves(
     preserve_terminal_tied_subdivision_reserve: bool = False,
     allow_terminal_parenthesized_transfer: bool = False,
 ) -> LegacyIntrinsicProfile:
-    """Move one _INTEGER_STEP from a wide dotted-pair successor cell to its opener.
+    """Move 27.0 units from a wide dotted-pair successor cell to its opener.
 
     For each adjacent pair of three-half-beat (3/2) events followed by a
     barline, when the successor gap is at least 45.0 wider than the opener's,
-    the opener gains one _INTEGER_STEP and the successor (or the terminal width, when
-    the
+    the opener gains 27.0 and the successor (or the terminal width, when the
     pair ends the row) loses it — the reference keeps dotted pairs visually
     tight in compound-aligned two-voice lyric grids.
     """
@@ -378,11 +376,11 @@ def _redistribute_compound_dotted_pair_reserves(
         if index + 1 < len(interval_widths):
             if interval_widths[index + 1] - opening_width < 45.0:
                 continue
-            interval_widths[index] += _INTEGER_STEP
-            interval_widths[index + 1] -= _INTEGER_STEP
+            interval_widths[index] += 27.0
+            interval_widths[index + 1] -= 27.0
         elif terminal_width - opening_width >= 45.0:
-            interval_widths[index] += _INTEGER_STEP
-            terminal_width -= _INTEGER_STEP
+            interval_widths[index] += 27.0
+            terminal_width -= 27.0
     # A tied whole beat followed by two half-beat subdivisions leaves the
     # reference renderer's final reserve on the terminal side when the second
     # subdivision is not itself tied.  Keep this structural transfer confined
@@ -410,14 +408,14 @@ def _redistribute_compound_dotted_pair_reserves(
             and ")" in row[index + 1].event.code
             and index + 2 == len(row) - 1
             and index - 1 < len(interval_widths)
-            and terminal_width >= _INTEGER_STEP
+            and terminal_width >= 27.0
             and (
                 sum(item.event.kind == MusicTokenKind.BARLINE for item in row) >= 6
                 or row[-1].event.code == "|y"
             )
         ):
-            interval_widths[index - 1] += _INTEGER_STEP
-            terminal_width -= _INTEGER_STEP
+            interval_widths[index - 1] += 27.0
+            terminal_width -= 27.0
             break
     return replace(
         profile,

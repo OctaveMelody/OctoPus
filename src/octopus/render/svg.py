@@ -20,11 +20,6 @@ from octopus.render.core.layout_types import (  # noqa: F401 - compatibility re-
 )
 
 from .export import DEFAULT_EXPORT_MODE, EXPORT_MODES, ExportMode, export_svg_pages
-from .fidelity import (
-    DEFAULT_FIDELITY_TARGET,
-    FidelityTarget,
-    resolve_request_fidelity_target,
-)
 from .layout_engine.page import layout_page
 from .output import (
     publish_owned_files,
@@ -65,46 +60,31 @@ def render_score_model(
     *,
     export_mode: ExportMode = DEFAULT_EXPORT_MODE,
     serialization_profile: SerializationProfile = "spaced",
-    fidelity_target: FidelityTarget | str | None = None,
 ) -> list[str]:
     return render_score_model_pages(
         model,
-        None,
+        range(len(model.pages)),
         export_mode=export_mode,
         serialization_profile=serialization_profile,
-        fidelity_target=fidelity_target,
     )
 
 
 def render_score_model_pages(
     model: ScoreModel,
-    page_indices: Iterable[int] | None,
+    page_indices: Iterable[int],
     *,
     export_mode: ExportMode = DEFAULT_EXPORT_MODE,
     serialization_profile: SerializationProfile = "spaced",
-    fidelity_target: FidelityTarget | str | None = None,
 ) -> list[str]:
-    """Render only the requested pages in the caller's requested order.
-
-    ``fidelity_target`` selects the layout authority (``None`` resolves from
-    ``model.page_config`` and defaults to ``editor``); see :mod:`.fidelity`.
-    ``page_indices`` of ``None`` means every page the selected target produces.
-    """
-    target = resolve_request_fidelity_target(model.page_config, fidelity_target)
-    _validate_render_options(export_mode, serialization_profile, target)
+    """Render only the requested pages in the caller's requested order."""
+    _validate_render_options(export_mode, serialization_profile)
     custom_elements = (
         _safe_custom_elements if export_mode == "safe-source" else _custom_elements
     )
-    upstream_pages = _render_upstream_pages(model) if target == "upstream" else None
-    page_count = len(model.pages) if upstream_pages is None else len(upstream_pages)
-    selected: Iterable[int] = range(page_count) if page_indices is None else page_indices
     rendered: list[str] = []
-    for page_index in selected:
-        if type(page_index) is not int or not 0 <= page_index < page_count:
+    for page_index in page_indices:
+        if type(page_index) is not int or not 0 <= page_index < len(model.pages):
             raise ValueError(f"page_index must identify an existing page: {page_index!r}")
-        if upstream_pages is not None:
-            rendered.append(upstream_pages[page_index])
-            continue
         layout = layout_page(model, page_index)
         rendered.append(
             _render_page(
@@ -123,13 +103,8 @@ def render_score_model_page_with_layout(
     page_index: int,
     *,
     serialization_profile: SerializationProfile = "spaced",
-    fidelity_target: FidelityTarget | str | None = None,
 ) -> tuple[str, LayoutPage]:
     """Render one safe-source page and return the exact layout used for its SVG."""
-    _reject_non_editor_layout_target(
-        resolve_request_fidelity_target(model.page_config, fidelity_target),
-        "render_score_model_page_with_layout",
-    )
     if type(page_index) is not int or not 0 <= page_index < len(model.pages):
         raise ValueError("page_index must identify an existing page")
     _validate_render_options(DEFAULT_EXPORT_MODE, serialization_profile)
@@ -150,13 +125,11 @@ def render_score_model_to_html(
     export_mode: ExportMode = DEFAULT_EXPORT_MODE,
     serialization_profile: SerializationProfile = "spaced",
     title: str | None = None,
-    fidelity_target: FidelityTarget | str | None = None,
 ) -> list[str]:
     pages = render_score_model(
         model,
         export_mode=export_mode,
         serialization_profile=serialization_profile,
-        fidelity_target=fidelity_target,
     )
     return [
         _wrap_html(svg, model, page_number=index, page_count=len(pages), title=title)
@@ -246,37 +219,11 @@ def _render_page(
 def _validate_render_options(
     export_mode: ExportMode,
     serialization_profile: SerializationProfile,
-    fidelity_target: FidelityTarget = DEFAULT_FIDELITY_TARGET,
 ) -> None:
     if export_mode not in EXPORT_MODES:
         raise ValueError(f"Unknown export mode: {export_mode!r}")
     if serialization_profile not in {"spaced", "compact"}:
         raise ValueError(f"Unknown serialization profile: {serialization_profile!r}")
-    if fidelity_target == "upstream" and serialization_profile != "spaced":
-        raise ValueError(
-            "the upstream fidelity target serializes the spaced profile only; "
-            "the compact reference-tool style has no upstream counterpart"
-        )
-
-
-def _reject_non_editor_layout_target(fidelity_target: FidelityTarget, caller: str) -> None:
-    """Keep the layout-returning editor APIs from reporting an upstream page as their own."""
-    if fidelity_target != "editor":
-        raise ValueError(
-            f"{caller} returns the editor LayoutPage and is editor-target only; "
-            "use render_score_model()/render_score_model_pages() for "
-            "fidelity_target=upstream"
-        )
-
-
-def _render_upstream_pages(model: ScoreModel) -> list[str]:
-    """Every upstream-law page for this model (imported lazily to keep R1's imports as-is)."""
-    from .upstream_engine.draw import render_pages
-    from .upstream_engine.vertical import NoteStyle
-
-    note_font = str(model.page_config.get("shuzi_font", "b")).strip().casefold()
-    # NoteStyle.named raises for any family but 'b' (decision D3-A) rather than approximating it.
-    return render_pages(model, note_font=note_font, style=NoteStyle.named(note_font))
 
 
 def _render_page_body_elements(
@@ -394,14 +341,12 @@ def render_jps(
     export_mode: ExportMode = DEFAULT_EXPORT_MODE,
     serialization_profile: SerializationProfile = "spaced",
     title: str | None = None,
-    fidelity_target: FidelityTarget | str | None = None,
 ) -> list[str]:
     html_pages = render_score_model_to_html(
         model,
         export_mode=export_mode,
         serialization_profile=serialization_profile,
         title=title,
-        fidelity_target=fidelity_target,
     )
     if out_dir is not None:
         out_dir = out_dir.resolve()

@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from fractions import Fraction
 
-from ...core.layout_types import LayoutEvent, MusicEvent
+from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent, MusicEvent
 from ..hidden.hidden_streams import event_duration_fraction
 from .dsb_gap_reserves import _barline_event_indices
 from .dsb_midrow_steps import (
@@ -31,20 +31,20 @@ from .dsb_midrow_steps import (
     _midrow_gap_step,
 )
 from .dsb_trailing_widths import (
-    _column_strength,
+    _dotted_span_projects,
     _has_regular_marker,
-    _register_dotted_span_candidates,
-    _register_dotted_spans,
 )
 from .dsb_union_common import (
     _ACCIDENTAL_UNIT,
     _CHAIN_KINDS,
+    _DOT_SPAN_EXTRA,
     _DSB_ZONE_GAP,
     _LEADING_GAP,
     _PLACED_KINDS,
     _STEP_OUT_BY_DURATION,
     _TERMINAL_GAP,
     OnsetMaxTracker,
+    _base_step,
     _is_pair,
 )
 
@@ -294,12 +294,30 @@ def _model_segment_midrow(
                     or directly_strong.get(previous_onset, False),
                 )
         regular_here = _has_regular_marker(placed, cursor, onset)
-        _register_dotted_span_candidates(
-            dotted_notes, onset, regular_here, union_onsets, tracker
-        )
+        for start_onset, start_x, duration, projects in dotted_notes:
+            if not (start_onset < onset < start_onset + duration):
+                continue
+            if duration == Fraction(3, 4):
+                if not regular_here:
+                    continue
+            elif not projects:
+                continue
+            base = sum(
+                _base_step(u) for u in union_onsets if start_onset < u <= onset
+            )
+            tracker.note(start_x + base + _DOT_SPAN_EXTRA, direct=True, binding=True)
         column = max(tracker.candidates)
         columns[onset] = column
-        directly_strong[onset], binding_max[onset] = _column_strength(tracker, column)
+        directly_strong[onset] = (
+            tracker.direct_max is not None
+            and abs(column - tracker.direct_max) < GEOMETRY_EPSILON
+            and (
+                tracker.non_direct_max is None
+                or column > tracker.non_direct_max + GEOMETRY_EPSILON
+            )
+        )
+        bound = tracker.bound_max
+        binding_max[onset] = bound if bound is not None else float("-inf")
         previous_onset_global = onset
         slots = sorted(set(slots) | {column})
 
@@ -321,9 +339,14 @@ def _model_segment_midrow(
             cursor[row_index] = (x, onset, item.event)
         previous_column = column
 
-        _register_dotted_spans(
-            placed, onset, first_onset, column, union_onsets, dotted_notes
-        )
+        for _row_index, _, item in placed:
+            if item.event.kind not in _CHAIN_KINDS:
+                continue
+            duration = event_duration_fraction(item.event)
+            if duration not in _STEP_OUT_BY_DURATION or onset == first_onset:
+                continue
+            projects = _dotted_span_projects(duration, onset, union_onsets)
+            dotted_notes.append((onset, column, duration, projects))
 
     last_column = columns[union_onsets[-1]]
     leading_gaps: list[float]

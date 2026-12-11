@@ -10,7 +10,6 @@ from ..profiles import LegacyIntrinsicProfile
 from ..rows.row_signatures import (
     row_event_has_lyric as _row_event_has_lyric,
 )
-from .dsb_union_common import _INTEGER_STEP
 from .five_measure_union import apply_five_measure_dual_lyric_union
 from .immediate_tied_response import apply_immediate_dotted_tie_response_reserves
 from .models import LyricTextByVoice
@@ -133,16 +132,16 @@ def _apply_extension_measure_policies(
                     None,
                 )
                 if extension_index is not None and extension_index < len(adjusted):
-                    adjusted[extension_index] += _INTEGER_STEP
+                    adjusted[extension_index] += 27.0
             for index, item in enumerate(row[:-2]):
                 if (
                     item.event.kind == MusicTokenKind.REST
                     and row[index - 1].event.kind == MusicTokenKind.EXTENSION
                     and row[index + 1].event.kind == MusicTokenKind.BARLINE
-                    and adjusted[index] >= _INTEGER_STEP
+                    and adjusted[index] >= 27.0
                 ):
-                    adjusted[index - 1] += _INTEGER_STEP
-                    adjusted[index] -= _INTEGER_STEP
+                    adjusted[index - 1] += 27.0
+                    adjusted[index] -= 27.0
                 if (
                     item.event.duration_slashes == 2
                     and "(" in row[index + 1].event.code
@@ -188,7 +187,7 @@ def _apply_extension_measure_policies(
                     None,
                 )
                 if extension_index is not None and extension_index < len(adjusted):
-                    adjusted[extension_index] += _INTEGER_STEP
+                    adjusted[extension_index] += 27.0
             for index, item in enumerate(row[:-2]):
                 if (
                     item.event.duration_slashes == 2
@@ -280,7 +279,7 @@ def _apply_call_response_policy(
                     and row[index + 1].event.kind == MusicTokenKind.EXTENSION
                 ):
                     if "f" in item.event.decorations or adjusted[index] >= 45.0:
-                        adjusted[index + 1] += _INTEGER_STEP
+                        adjusted[index + 1] += 27.0
                     elif row[index + 2].event.kind == MusicTokenKind.EXTENSION:
                         pass
                     elif row[index + 2].event.kind == MusicTokenKind.HIDDEN_REST:
@@ -296,7 +295,7 @@ def _apply_call_response_policy(
                     and row[index - 1].event.kind == MusicTokenKind.EXTENSION
                     and row[index + 1].event.kind == MusicTokenKind.BARLINE
                 ):
-                    adjusted[index] += _INTEGER_STEP
+                    adjusted[index] += 27.0
                     closing_bar_index = next(
                         (
                             later
@@ -309,7 +308,7 @@ def _apply_call_response_policy(
                         closing_bar_index is not None
                         and closing_bar_index - 1 < len(adjusted)
                     ):
-                        adjusted[closing_bar_index - 1] -= _INTEGER_STEP
+                        adjusted[closing_bar_index - 1] -= 27.0
                 if (
                     index + 1 < len(adjusted)
                     and item.event.duration_dots
@@ -385,7 +384,7 @@ def _apply_tied_response_policy(
                         or row[index + 3].event.kind != MusicTokenKind.EXTENSION
                     )
                 ):
-                    adjusted[index + 1] += _INTEGER_STEP
+                    adjusted[index + 1] += 27.0
                 elif (
                     _row_event_has_lyric(row, index, lyric_text_by_event)
                     and "(" in item.event.code
@@ -401,7 +400,7 @@ def _apply_tied_response_policy(
                     and row[index + 2].event.kind == MusicTokenKind.BARLINE
                     and adjusted[index + 1] < 43.0
                 ):
-                    adjusted[index + 1] += _INTEGER_STEP
+                    adjusted[index + 1] += 27.0
                 elif (
                     _row_event_has_lyric(row, index, lyric_text_by_event)
                     and row[index + 1].event.kind == MusicTokenKind.EXTENSION
@@ -428,7 +427,7 @@ def _apply_tied_response_policy(
                 ):
                     adjusted[index - 1] -= 18.0
                     adjusted[index] -= 9.0
-                    adjusted[index + 1] += _INTEGER_STEP
+                    adjusted[index + 1] += 27.0
                 if (
                     index + 3 < len(row)
                     and (

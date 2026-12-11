@@ -187,11 +187,7 @@ def run_batch_export(args: argparse.Namespace) -> int:
                 encoding_repaired=False,
             )
             model = normalize_source(snapshot)
-            rendered_pages, custom_markup_omitted = render_score_pages(
-                model,
-                source.page_config,
-                fidelity_target=args.fidelity_target,
-            )
+            rendered_pages, custom_markup_omitted = render_score_pages(model, source.page_config)
             pages = sanitize_export_pages(tuple(rendered_pages))
             paper_sizes = (str(source.page_config.get("page", "A4")),) * len(pages)
             if custom_markup_omitted:

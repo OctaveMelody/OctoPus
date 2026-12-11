@@ -166,9 +166,9 @@ def run_shared_system_pipeline(
     profiles = authority_state.profiles
     reconciled_widths = authority_state.reconciled_widths
     skip_indices_by_row = list(raw_profile_result.skip_indices_by_row)
-    uses_compact_four_voice_grid = raw_profile_result.policy.has("compact_four_voice")
+    uses_compact_four_voice_grid = raw_profile_result.policy.uses_compact_four_voice_grid
     uses_compound_aligned_two_voice_lyric_grid = (
-        raw_profile_result.policy.has("compound_aligned_two_voice_lyric")
+        raw_profile_result.policy.uses_compound_aligned_two_voice_lyric_grid
     )
     profiles, reconciled_widths = apply_shared_dotted_system_reserve(
         rows,
@@ -179,18 +179,21 @@ def run_shared_system_pipeline(
     )
     visible_lyric_profile_indices = authority_state.visible_indices
     uses_primary_ascii_dual_verse_dsb_grid = (
-        "primary_ascii_dual_verse_dsb" in authority_state.resolutions
+        authority_state.uses_primary_ascii_dual_verse_dsb_grid
     )
-    uses_primary_lyric_parallel_grid = "primary_lyric_parallel" in authority_state.resolutions
-    uses_multi_lyric_three_voice_grid = "multi_lyric_three_voice" in authority_state.resolutions
-    uses_three_authority_dotted_grid = "three_authority_dotted" in authority_state.resolutions
-    uses_two_authority_dotted_grid = "two_authority_dotted" in authority_state.resolutions
-    uses_one_authority_terminal_grid = "one_authority_terminal" in authority_state.resolutions
-    uses_primary_modified_ending_grid = "primary_modified_ending" in authority_state.resolutions
-    uses_four_beat_refinement_grid = "four_beat_refinement" in authority_state.resolutions
-    uses_dominant_primary_lyric_grid = "dominant_primary_lyric" in authority_state.resolutions
+    uses_primary_lyric_parallel_grid = authority_state.uses_primary_lyric_parallel_grid
+    uses_multi_lyric_three_voice_grid = authority_state.uses_multi_lyric_three_voice_grid
+    uses_three_authority_dotted_grid = authority_state.uses_three_authority_dotted_grid
+    uses_two_authority_dotted_grid = authority_state.uses_two_authority_dotted_grid
+    uses_one_authority_terminal_grid = authority_state.uses_one_authority_terminal_grid
+    uses_primary_modified_ending_grid = authority_state.uses_primary_modified_ending_grid
+    uses_primary_parallel_voice_denominator = (
+        authority_state.uses_primary_parallel_voice_denominator
+    )
+    uses_four_beat_refinement_grid = authority_state.uses_four_beat_refinement_grid
+    uses_dominant_primary_lyric_grid = authority_state.uses_dominant_primary_lyric_grid
     uses_lyricless_coarse_secondary_grid = (
-        "lyricless_coarse_secondary" in authority_state.resolutions
+        authority_state.uses_lyricless_coarse_secondary_grid
     )
     phrase_pattern_state = apply_phrase_pattern_policies(
         rows,
@@ -243,8 +246,8 @@ def run_shared_system_pipeline(
             multi_voice_ascii_authority_indices=multi_voice_ascii_authority_indices,
             uses_primary_compound_beat_grid=uses_primary_compound_beat_grid,
             uses_primary_lyric_parallel_grid=uses_primary_lyric_parallel_grid,
-            uses_five_measure_shared_grid=raw_profile_result.policy.has("five_measure"),
-            uses_compact_four_voice_grid=raw_profile_result.policy.has("compact_four_voice"),
+            uses_five_measure_shared_grid=raw_profile_result.policy.uses_five_measure_grid,
+            uses_compact_four_voice_grid=raw_profile_result.policy.uses_compact_four_voice_grid,
             uses_single_lyric_rhythm_grid=uses_single_lyric_rhythm_grid,
             uses_two_voice_dual_verse_ascii_grid=uses_two_voice_dual_verse_ascii_grid,
             uses_multi_voice_ascii_mixed_rhythm_grid=(
@@ -270,7 +273,7 @@ def run_shared_system_pipeline(
         uses_two_authority_dotted_grid=uses_two_authority_dotted_grid,
         uses_one_authority_terminal_grid=uses_one_authority_terminal_grid,
         uses_merged_four_row_grid=uses_merged_four_row_grid,
-        uses_compact_four_voice_grid=raw_profile_result.policy.has("compact_four_voice"),
+        uses_compact_four_voice_grid=raw_profile_result.policy.uses_compact_four_voice_grid,
     )
     profiles, reconciled_widths = apply_alternating_four_voice_policies(
         rows, profiles, reconciled_widths,
@@ -289,35 +292,34 @@ def run_shared_system_pipeline(
             skip_indices_by_row=skip_indices_by_row,
             shared_leading_accidental_reserve=shared_leading_accidental_reserve,
             policy=SharedProjectionPolicy(
-                resolutions=frozenset(
-                    name
-                    for fired, name in (
-                        (mixed_origin_four_voice_grid, 'mixed_origin_four_voice'),
-                        (uses_primary_modified_ending_grid, 'primary_modified_ending'),
-                        (uses_dominant_primary_lyric_grid, 'dominant_primary_lyric'),
-                        (uses_primary_lyric_parallel_grid, 'primary_lyric_parallel'),
-                        (uses_two_voice_tied_response_lyric_grid, 'two_voice_tied_response_lyric'),
-                        (
-                            primary_call_response_starts_with_two_rests,
-                            "call_response_starts_with_two_rests",
-                        ),
-                        (
-                            uses_compound_aligned_two_voice_lyric_grid,
-                            "compound_aligned_two_voice_lyric",
-                        ),
-                        (uses_compact_four_voice_grid, 'compact_four_voice'),
-                        (uses_shared_first_onset_grace_anchor, 'shared_first_onset_grace_anchor'),
-                        (uses_multi_lyric_three_voice_grid, 'multi_lyric_three_voice'),
-                        (uses_three_authority_dotted_grid, 'three_authority_dotted'),
-                        (uses_two_voice_five_measure_lyric_grid, 'two_voice_five_measure_lyric'),
-                        (uses_primary_compound_beat_grid, 'primary_compound_beat'),
-                        (uses_four_beat_refinement_grid, 'four_beat_refinement'),
-                        (uses_lyricless_coarse_secondary_grid, 'lyricless_coarse_secondary'),
-                        (uses_single_lyric_aligned_slot_grid, 'single_lyric_aligned_slot')
-                    )
-                    if fired
+                mixed_origin_four_voice_grid=mixed_origin_four_voice_grid,
+                uses_primary_modified_ending_grid=uses_primary_modified_ending_grid,
+                uses_primary_parallel_voice_denominator=(
+                    uses_primary_parallel_voice_denominator
                 ),
+                uses_dominant_primary_lyric_grid=uses_dominant_primary_lyric_grid,
+                uses_primary_lyric_parallel_grid=uses_primary_lyric_parallel_grid,
+                uses_two_voice_tied_response_lyric_grid=(
+                    uses_two_voice_tied_response_lyric_grid
+                ),
+                primary_call_response_starts_with_two_rests=(
+                    primary_call_response_starts_with_two_rests
+                ),
+                uses_compound_aligned_two_voice_lyric_grid=(
+                    uses_compound_aligned_two_voice_lyric_grid
+                ),
+                uses_compact_four_voice_grid=uses_compact_four_voice_grid,
+                uses_shared_first_onset_grace_anchor=uses_shared_first_onset_grace_anchor,
                 first_onset_grace_anchor_width=first_onset_grace_anchor_width,
+                uses_multi_lyric_three_voice_grid=uses_multi_lyric_three_voice_grid,
+                uses_three_authority_dotted_grid=uses_three_authority_dotted_grid,
+                uses_two_voice_five_measure_lyric_grid=(
+                    uses_two_voice_five_measure_lyric_grid
+                ),
+                uses_primary_compound_beat_grid=uses_primary_compound_beat_grid,
+                uses_four_beat_refinement_grid=uses_four_beat_refinement_grid,
+                uses_lyricless_coarse_secondary_grid=uses_lyricless_coarse_secondary_grid,
+                uses_single_lyric_aligned_slot_grid=uses_single_lyric_aligned_slot_grid,
             ),
         )
     )
@@ -403,8 +405,8 @@ def _prepare_shared_authority(
         skip_indices_by_row=list(raw_profile_result.skip_indices_by_row),
         skip_connector_indices_by_row=list(raw_profile_result.skip_connector_indices_by_row),
         uses_single_lyric_rhythm_grid=uses_single_lyric_rhythm_grid,
-        uses_shifted_voice_grid=raw_profile_result.policy.has("shifted_voice"),
-        uses_compact_four_voice_grid=raw_profile_result.policy.has("compact_four_voice"),
+        uses_shifted_voice_grid=raw_profile_result.policy.uses_shifted_voice_grid,
+        uses_compact_four_voice_grid=raw_profile_result.policy.uses_compact_four_voice_grid,
         uses_unequal_slot_duration_grid=uses_unequal_slot_duration_grid,
         uses_multi_voice_heterogeneous_authority_grid=(
             uses_multi_voice_heterogeneous_authority_grid

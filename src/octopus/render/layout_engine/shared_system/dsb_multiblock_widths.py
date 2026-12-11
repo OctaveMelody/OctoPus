@@ -33,7 +33,6 @@ from .dsb_multiblock_rows import (
     _Measure,
     _row_measures,
 )
-from .dsb_union_common import _is_pair_close as _is_pair_close_codes
 
 _LEAD = 25.2
 _ZONE_LEAD_EXTRA = 14.4
@@ -91,7 +90,7 @@ def hook_grid_rejected(
     return abs(shared_anchor_offset / scale - _HOOK_LEAD) > _FLOAT_NOISE_LIMIT
 
 
-def _duration_class_base(delta: Fraction, dest_integer: bool) -> float:
+def _base_step(delta: Fraction, dest_integer: bool) -> float:
     if dest_integer:
         return 27.0
     if delta <= Fraction(1, 2):
@@ -101,7 +100,7 @@ def _duration_class_base(delta: Fraction, dest_integer: bool) -> float:
     return 54.0
 
 
-def _sequential_chain_step(
+def _chain_step(
     previous_onset: Fraction,
     onset: Fraction,
     previous_event: LayoutEvent,
@@ -111,7 +110,7 @@ def _sequential_chain_step(
 ) -> float:
     """Sequential step of one row's chain between two consecutive events."""
     dest_integer = onset.denominator == 1
-    base = _duration_class_base(onset - previous_onset, dest_integer)
+    base = _base_step(onset - previous_onset, dest_integer)
     if hook_integer and dest_integer:
         # Inside the &zkh hook span the step into an integer onset takes the
         # quarter-class width ([84] c0: 3/ -> 5/ steps 36, not 27).
@@ -153,7 +152,9 @@ def _pair_close_gap(previous_event: LayoutEvent) -> float:
 
 
 def _is_pair_close(previous: LayoutEvent, event: LayoutEvent) -> bool:
-    return _is_pair_close_codes(previous.event.code, event.event.code)
+    code = event.event.code or ""
+    previous_code = previous.event.code or ""
+    return ")" in code and "(" not in code and "(" in previous_code
 
 
 def _quantize_unit(value: float) -> float | None:
@@ -321,7 +322,7 @@ def _column_positions(
             if _is_pair_close(previous, event):
                 step = _pair_close_gap(previous)
             else:
-                step = _sequential_chain_step(
+                step = _chain_step(
                     measure.onsets[index - 1],
                     onset,
                     previous,

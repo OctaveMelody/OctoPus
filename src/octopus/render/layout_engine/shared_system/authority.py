@@ -15,6 +15,7 @@ from ..grid.shared_grid_policies import (
     uses_dominant_primary_lyric_grid,
     uses_four_beat_refinement_grid,
     uses_primary_modified_ending_grid,
+    uses_primary_parallel_voice_denominator_grid,
     uses_primary_spanning_hook_grid,
 )
 from ..grid.union_grid import project_union_duration_grid
@@ -44,7 +45,18 @@ class SharedAuthorityState:
     reconciled_widths: list[tuple[float, ...]]
     visible_indices: list[int]
     visible_voice_count: int
-    resolutions: frozenset[str]
+    uses_primary_ascii_dual_verse_dsb_grid: bool
+    uses_primary_lyric_parallel_grid: bool
+    uses_multi_lyric_three_voice_grid: bool
+    uses_three_authority_dotted_grid: bool
+    uses_two_authority_dotted_grid: bool
+    uses_one_authority_terminal_grid: bool
+    uses_primary_modified_ending_grid: bool
+    uses_primary_spanning_hook_grid: bool
+    uses_primary_parallel_voice_denominator: bool
+    uses_four_beat_refinement_grid: bool
+    uses_dominant_primary_lyric_grid: bool
+    uses_lyricless_coarse_secondary_grid: bool
 
 
 def build_shared_authority_state(
@@ -150,6 +162,9 @@ def build_shared_authority_state(
     )
     uses_modified = uses_primary_modified_ending_grid(rows, visible_indices)
     uses_spanning = uses_primary_spanning_hook_grid(rows, visible_indices)
+    uses_primary_denominator = uses_primary_parallel_voice_denominator_grid(
+        rows, visible_indices
+    )
     uses_four_beat = uses_four_beat_refinement_grid(rows)
     uses_dominant = uses_dominant_primary_lyric_grid(
         rows, visible_indices, lyric_text_by_voice
@@ -189,7 +204,8 @@ def build_shared_authority_state(
             uses_shifted_voice_grid=uses_shifted_voice_grid,
             uses_compact_four_voice_grid=uses_compact_four_voice_grid,
             uses_primary_spanning_hook_grid=uses_spanning,
-                allows_partial_boundaries=uses_multi_lyric_three or uses_modified or uses_spanning,
+            uses_primary_parallel_voice_denominator=uses_primary_denominator,
+            allows_partial_boundaries=uses_multi_lyric_three or uses_modified or uses_spanning,
             allows_shorter_measure_projection=len(rows) == 3 and left == 105.0,
         )
     )
@@ -206,28 +222,23 @@ def build_shared_authority_state(
     reconciled = reconcile_parallel_repeat_ending_widths(
         rows, reconciled, visible_lyric_profile_indices=visible_indices
     )
-    resolved: set[str] = set()
-    for fired, name in (
-        (uses_ascii_dsb, "primary_ascii_dual_verse_dsb"),
-        (uses_primary_parallel, "primary_lyric_parallel"),
-        (uses_multi_lyric_three, "multi_lyric_three_voice"),
-        (uses_three_dotted, "three_authority_dotted"),
-        (uses_two_dotted, "two_authority_dotted"),
-        (uses_one_terminal, "one_authority_terminal"),
-        (uses_modified, "primary_modified_ending"),
-        (uses_spanning, "primary_spanning_hook"),
-        (uses_four_beat, "four_beat_refinement"),
-        (uses_dominant, "dominant_primary_lyric"),
-        (uses_dominant and not visible_indices, "lyricless_coarse_secondary"),
-    ):
-        if fired:
-            resolved.add(name)
     return SharedAuthorityState(
         profiles=profiles,
         reconciled_widths=reconciled,
         visible_indices=visible_indices,
         visible_voice_count=len(visible_indices),
-        resolutions=frozenset(resolved),
+        uses_primary_ascii_dual_verse_dsb_grid=uses_ascii_dsb,
+        uses_primary_lyric_parallel_grid=uses_primary_parallel,
+        uses_multi_lyric_three_voice_grid=uses_multi_lyric_three,
+        uses_three_authority_dotted_grid=uses_three_dotted,
+        uses_two_authority_dotted_grid=uses_two_dotted,
+        uses_one_authority_terminal_grid=uses_one_terminal,
+        uses_primary_modified_ending_grid=uses_modified,
+        uses_primary_spanning_hook_grid=uses_spanning,
+        uses_primary_parallel_voice_denominator=uses_primary_denominator,
+        uses_four_beat_refinement_grid=uses_four_beat,
+        uses_dominant_primary_lyric_grid=uses_dominant,
+        uses_lyricless_coarse_secondary_grid=uses_dominant and not visible_indices,
     )
 
 

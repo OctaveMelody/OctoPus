@@ -63,12 +63,10 @@ from .dsb_union_common import (
     _STEP_OUT_BY_DURATION,
     _SUBSTEP,
     _TERMINAL_GAP,
-    _ZKH_STEP_RESERVE,
     _base_step,
-    _has_regular_marker,
 )
 
-_ZKH_UNIT = _ZKH_STEP_RESERVE
+_ZKH_UNIT = 9.0
 _CROSSING_PLACED_KINDS = _PLACED_KINDS | frozenset({MusicTokenKind.HIDDEN_REST})
 _METER_CHANGE_RE = re.compile(r"p:\d+/\d+")
 # Float-match tolerance from the acceptance policy: below this, a coordinate
@@ -86,6 +84,29 @@ def _row_has_crossing_group(row: list[LayoutEvent]) -> bool:
                 return True
             continue
         depth += code.count("(") - code.count(")")
+    return False
+
+
+def _has_regular_marker(
+    placed: list[tuple[int, int, LayoutEvent]],
+    cursor: list[tuple[float, Fraction, MusicEvent] | None],
+    onset: Fraction,
+) -> bool:
+    """True when some row marks ``onset`` with a plain chain step."""
+    for row_index, _, item in placed:
+        if item.event.kind not in _CHAIN_KINDS:
+            continue
+        previous = cursor[row_index]
+        if previous is None:
+            return True
+        _, previous_onset, previous_event = previous
+        previous_duration = event_duration_fraction(previous_event)
+        if (
+            previous_duration in _STEP_OUT_BY_DURATION
+            and previous_onset + previous_duration == onset
+        ):
+            continue
+        return True
     return False
 
 

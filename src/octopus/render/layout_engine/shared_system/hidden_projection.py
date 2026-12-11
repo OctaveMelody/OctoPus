@@ -12,11 +12,11 @@ from ..hidden.hidden_streams import event_duration_fraction, hidden_dsb_stream_g
 from ..intrinsic.builder import build_legacy_intrinsic_profile
 from ..streams import dsb_stream_beat_unit, first_meter
 from .dsb_gap_reserves import two_owner_trailing_dsb_topology
-from .dsb_union_common import _ACCIDENTAL_UNIT, _measure_groups
+from .dsb_union_common import _measure_groups
 from .overlapping_dsb_hidden import apply_overlapping_dsb_hidden_accidental_release
 from .projection import SharedProjectionPlan
 
-_INTRINSIC_ACCIDENTAL_RESERVE = _ACCIDENTAL_UNIT
+_INTRINSIC_ACCIDENTAL_RESERVE = 3.6
 _NATURAL_LEADING_GAP = 25.2
 
 
@@ -49,7 +49,7 @@ def reproject_hidden_dsb_events(
         if _project_dsb_shadow_grid(items, plan=plan):
             continue
         if (
-            plan.request.policy.has("four_beat_refinement")
+            plan.request.policy.uses_four_beat_refinement_grid
             and not plan.dsb_union_grid
         ):
             # This refinement owns the visible row's terminal spacing, but its
@@ -262,21 +262,6 @@ def _column_opens_with_accidental(plan: SharedProjectionPlan, previous_barline_x
     return False
 
 
-def _hidden_accidental_release(
-    plan: SharedProjectionPlan, group: list[LayoutEvent], anchor_x: float
-) -> bool:
-    """RES-HIDDEN-ACC-RELEASE: the shared visible column at ``anchor_x`` carries an
-    accidental reserve this hidden group does not own, so its anchored placement
-    steps one intrinsic reserve early. Registry rule; the two-owner and shadow-grid
-    variants keep their own measured units (see 4B design doc Option-1 recon #2).
-    """
-    return bool(
-        plan.dsb_union_grid
-        and not any(item.event.accidental is not None for item in group)
-        and _visible_accidental_at(plan, anchor_x)
-    )
-
-
 def _visible_accidental_at(plan: SharedProjectionPlan, x: float) -> bool:
     """Whether a visible event carrying an accidental sits at ``x``.
 
@@ -324,8 +309,8 @@ def _project_exact_onset_cohort(
     """
     if not (
         first_meter(plan.request.metrics.time_sig) == (6, 8)
-        and plan.request.policy.has("primary_lyric_parallel")
-        and plan.request.policy.has("compound_aligned_two_voice_lyric")
+        and plan.request.policy.uses_primary_lyric_parallel_grid
+        and plan.request.policy.uses_compound_aligned_two_voice_lyric_grid
     ):
         return False
     ordered = sorted(items, key=lambda item: (item.slot, item.x, item.event.index))
@@ -525,8 +510,14 @@ def _project_measure(
                         # barline plus the unshifted natural lead ([92] c3:
                         # visible rows step from 28.8, the hidden row keeps 25.2).
                         delta = previous_barline_x + _NATURAL_LEADING_GAP * plan.scale - group[0].x
-                elif group_index > 0 and _hidden_accidental_release(plan, group, target.x):
-                    # RES-HIDDEN-ACC-RELEASE: anchor one reserve early.
+                elif (
+                    plan.dsb_union_grid
+                    and group_index > 0
+                    and not any(item.event.accidental is not None for item in group)
+                    and _visible_accidental_at(plan, target.x)
+                ):
+                    # The shared beat position carries an accidental reserve
+                    # this hidden group does not own; anchor one reserve early.
                     delta -= _INTRINSIC_ACCIDENTAL_RESERVE * plan.scale
                 for item in group:
                     item.x += delta
@@ -596,8 +587,14 @@ def _project_measure(
                     # Ghost rows clear the zone's barline without the
                     # accidental addend that inflates the visible column.
                     cursor -= _INTRINSIC_ACCIDENTAL_RESERVE * plan.scale
-                elif group_index > 0 and _hidden_accidental_release(plan, group, target.x):
-                    # RES-HIDDEN-ACC-RELEASE: anchor one reserve early.
+                elif (
+                    plan.dsb_union_grid
+                    and group_index > 0
+                    and not any(item.event.accidental is not None for item in group)
+                    and _visible_accidental_at(plan, target.x)
+                ):
+                    # The shared beat position carries an accidental reserve
+                    # this hidden group does not own; anchor one reserve early.
                     cursor -= _INTRINSIC_ACCIDENTAL_RESERVE * plan.scale
             if (
                 plan.dsb_union_grid

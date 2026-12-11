@@ -3,87 +3,24 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from fractions import Fraction
+from types import MappingProxyType
 
 from octopus.render.core.layout_types import LayoutEvent
 from octopus.render.layout_engine.grid.beat_grid import (
     TIMED_KINDS,
     GridEventKey,
     SharedGridRow,
+    project_shared_grid,
 )
 
 from ....parser.ast import MusicTokenKind
 from .dsb_shadow_grid import (
-    _barline_ordinal,
-    _dsb_anchor_indices,
+    DSB_BOUNDARY_RESERVE,
+    _boundary_adjustment,
     _hidden_offsets,
 )
 from .models import DsbShadowGridProjection, LyricTextByVoice
-from .shadow_engine import (
-    DSB_BOUNDARY_RESERVE,
-    assemble_shadow_projection,
-    closes_adjustment,
-    project_shadow_union,
-    visible_shared_rows,
-)
-
-
-def _trailing_union_preamble(
-    rows: list[list[LayoutEvent]],
-    hidden_events: tuple[LayoutEvent, ...],
-    *,
-    left: float,
-    hidden_bars: int,
-) -> tuple[
-    dict[tuple[int, int], list[LayoutEvent]],
-    int,
-    int,
-    list[LayoutEvent],
-    tuple[LayoutEvent, ...],
-] | None:
-    """Shared gates for the four-row single-owner trailing shadow systems.
-
-    Requires four non-empty rows all starting at `left`, no grace
-    reservations, bar/TIMED kinds only, unique (voice, line) owners, exactly
-    one hidden `dsb-hidden` block owned by a visible row, and a
-    bar-terminated hidden group carrying exactly `hidden_bars` barlines.
-    """
-    if len(rows) != 4 or any(not row for row in rows):
-        return None
-    if any(row[0].x != left for row in rows):
-        return None
-    if any(item.event.grace_reservation for row in rows for item in row):
-        return None
-    allowed_kinds = {MusicTokenKind.BARLINE, *TIMED_KINDS}
-    if any(item.event.kind not in allowed_kinds for row in rows for item in row):
-        return None
-    row_by_owner = {(row[0].voice, row[0].line): row for row in rows}
-    if len(row_by_owner) != len(rows):
-        return None
-    hidden_groups: dict[tuple[int, int, tuple[str, ...]], list[LayoutEvent]] = defaultdict(list)
-    for item in hidden_events:
-        block_ids = tuple(
-            construct_id
-            for construct_id in item.event.construct_ids
-            if ":block:" in construct_id
-        )
-        if item.block == "dsb-hidden" and block_ids:
-            hidden_groups[(item.voice, item.line, block_ids)].append(item)
-    if len(hidden_groups) != 1:
-        return None
-    (voice, line, _block_ids), group_items = next(iter(hidden_groups.items()))
-    owner_row = row_by_owner.get((voice, line))
-    if owner_row is None:
-        return None
-    hidden_group = tuple(
-        sorted(group_items, key=lambda item: item.event.span.start.offset)
-    )
-    if (
-        sum(item.event.kind == MusicTokenKind.BARLINE for item in hidden_group) != hidden_bars
-        or hidden_group[-1].event.kind != MusicTokenKind.BARLINE
-        or any(item.event.kind not in allowed_kinds for item in hidden_group)
-    ):
-        return None
-    return row_by_owner, voice, line, owner_row, hidden_group
 
 
 def build_alternating_dual_verse_trailing_dsb_shadow_grid(
@@ -104,6 +41,13 @@ def build_alternating_dual_verse_trailing_dsb_shadow_grid(
     if len(rows) != 4 or any(not row for row in rows):
         return None
     if len({len(row) for row in rows}) != 1:
+        return None
+    if any(row[0].x != left for row in rows):
+        return None
+    if any(item.event.grace_reservation for row in rows for item in row):
+        return None
+    allowed_kinds = {MusicTokenKind.BARLINE, *TIMED_KINDS}
+    if any(item.event.kind not in allowed_kinds for row in rows for item in row):
         return None
     barline_positions = {
         tuple(
@@ -153,12 +97,42 @@ def build_alternating_dual_verse_trailing_dsb_shadow_grid(
         ):
             return None
 
-    preamble = _trailing_union_preamble(rows, hidden_events, left=left, hidden_bars=2)
-    if preamble is None:
+    row_by_owner = {(row[0].voice, row[0].line): row for row in rows}
+    if len(row_by_owner) != len(rows):
         return None
-    _row_by_owner, voice, line, owner_row, hidden_group = preamble
+    hidden_groups: dict[
+        tuple[int, int, tuple[str, ...]], list[LayoutEvent]
+    ] = defaultdict(list)
+    for item in hidden_events:
+        block_ids = tuple(
+            construct_id
+            for construct_id in item.event.construct_ids
+            if ":block:" in construct_id
+        )
+        if item.block == "dsb-hidden" and block_ids:
+            hidden_groups[(item.voice, item.line, block_ids)].append(item)
+    if len(hidden_groups) != 1:
+        return None
+    (voice, line, _block_ids), group_items = next(iter(hidden_groups.items()))
+    owner_row = row_by_owner.get((voice, line))
+    if owner_row is None:
+        return None
+    hidden_group = tuple(
+        sorted(group_items, key=lambda item: item.event.span.start.offset)
+    )
+    if (
+        sum(item.event.kind == MusicTokenKind.BARLINE for item in hidden_group) != 2
+        or hidden_group[-1].event.kind != MusicTokenKind.BARLINE
+        or any(item.event.kind not in allowed_kinds for item in hidden_group)
+    ):
+        return None
 
-    anchors = _dsb_anchor_indices(owner_row)
+    anchors = [
+        index
+        for index, item in enumerate(owner_row)
+        if item.event.kind == MusicTokenKind.BARLINE
+        and "&dsb_a" in (item.event.code or "")
+    ]
     if len(anchors) != 1:
         return None
     anchor_index = anchors[0]
@@ -197,15 +171,41 @@ def build_four_row_six_measure_trailing_dsb_shadow_grid(
     source-derived even though the admitted Hulunbuir shape's natural width
     is unchanged by it.
     """
+    if len(rows) != 4 or any(not row for row in rows):
+        return None
+    if any(row[0].x != left for row in rows):
+        return None
+    if any(item.event.grace_reservation for row in rows for item in row):
+        return None
+    allowed_kinds = {MusicTokenKind.BARLINE, *TIMED_KINDS}
+    if any(item.event.kind not in allowed_kinds for row in rows for item in row):
+        return None
     if {
         sum(item.event.kind == MusicTokenKind.BARLINE for item in row)
         for row in rows
     } != {8}:
         return None
-    preamble = _trailing_union_preamble(rows, hidden_events, left=left, hidden_bars=6)
-    if preamble is None:
+
+    row_by_owner = {(row[0].voice, row[0].line): row for row in rows}
+    if len(row_by_owner) != len(rows):
         return None
-    _row_by_owner, voice, line, owner_row, hidden_group = preamble
+    hidden_groups: dict[
+        tuple[int, int, tuple[str, ...]], list[LayoutEvent]
+    ] = defaultdict(list)
+    for item in hidden_events:
+        block_ids = tuple(
+            construct_id
+            for construct_id in item.event.construct_ids
+            if ":block:" in construct_id
+        )
+        if item.block == "dsb-hidden" and block_ids:
+            hidden_groups[(item.voice, item.line, block_ids)].append(item)
+    if len(hidden_groups) != 1:
+        return None
+    (voice, line, _block_ids), group_items = next(iter(hidden_groups.items()))
+    owner_row = row_by_owner.get((voice, line))
+    if owner_row is None:
+        return None
     owner_index = next(
         index
         for index, row in enumerate(rows)
@@ -213,9 +213,25 @@ def build_four_row_six_measure_trailing_dsb_shadow_grid(
     )
     if owner_index != 2:
         return None
-    hidden_bar_count = 6
+    hidden_group = tuple(
+        sorted(group_items, key=lambda item: item.event.span.start.offset)
+    )
+    hidden_bar_count = sum(
+        item.event.kind == MusicTokenKind.BARLINE for item in hidden_group
+    )
+    if (
+        hidden_bar_count != 6
+        or hidden_group[-1].event.kind != MusicTokenKind.BARLINE
+        or any(item.event.kind not in allowed_kinds for item in hidden_group)
+    ):
+        return None
 
-    anchors = _dsb_anchor_indices(owner_row)
+    anchors = [
+        index
+        for index, item in enumerate(owner_row)
+        if item.event.kind == MusicTokenKind.BARLINE
+        and "&dsb_a" in (item.event.code or "")
+    ]
     if len(anchors) != 1:
         return None
     anchor_index = anchors[0]
@@ -269,7 +285,14 @@ def _project_trailing_shadow(
     anchor_index: int,
     anchor_ordinal: int,
 ) -> DsbShadowGridProjection | None:
-    visible_rows = visible_shared_rows(rows, filtered_lyrics)
+    visible_rows = tuple(
+        SharedGridRow(
+            row[0].voice,
+            tuple(item.event for item in row),
+            filtered_lyrics.get(row[0].voice, {}),
+        )
+        for row in rows
+    )
     shadow_voice = max(row.voice_index for row in visible_rows) + 1
     shadow = SharedGridRow(
         shadow_voice,
@@ -277,19 +300,35 @@ def _project_trailing_shadow(
         + tuple(item.event for item in hidden_group),
         filtered_lyrics.get(voice, {}),
     )
+    projection = project_shared_grid((*visible_rows, shadow))
+    if not projection.barline_x_offsets:
+        return None
+
     anchor_ordinals = {anchor_ordinal}
     close_ordinals: set[int] = set()
-    union = project_shadow_union(
-        visible_rows=visible_rows,
-        rows=rows,
-        shadow_rows=[shadow],
-        adjustment=closes_adjustment(
-            anchor_ordinals=anchor_ordinals, close_ordinals=close_ordinals
-        ),
+    visible_event_adjustments: dict[GridEventKey, Fraction] = {}
+    for grid_row, row in zip(visible_rows, rows, strict=True):
+        barline_ordinal = -1
+        for item in row:
+            if item.event.kind == MusicTokenKind.BARLINE:
+                barline_ordinal += 1
+                continue
+            key = GridEventKey.for_event(item.event, grid_row.voice_index)
+            visible_event_adjustments[key] = _boundary_adjustment(
+                barline_ordinal,
+                after_current_barline=True,
+                anchor_ordinals=anchor_ordinals,
+                close_ordinals=close_ordinals,
+            )
+    barline_adjustments = tuple(
+        _boundary_adjustment(
+            ordinal,
+            after_current_barline=False,
+            anchor_ordinals=anchor_ordinals,
+            close_ordinals=close_ordinals,
+        )
+        for ordinal in range(len(projection.barline_x_offsets))
     )
-    if union is None:
-        return None
-    projection = union.projection
     hidden_event_offsets = _hidden_offsets(
         [(shadow, (voice, line), hidden_group)],
         projection=projection,
@@ -308,12 +347,21 @@ def _project_trailing_shadow(
             if offset is not None
         ),
     )
-    return assemble_shadow_projection(
-        union,
-        hidden_event_offsets=hidden_event_offsets,
+    return DsbShadowGridProjection(
+        projection=projection,
+        visible_event_adjustments=MappingProxyType(visible_event_adjustments),
+        barline_adjustments=barline_adjustments,
+        hidden_event_offsets=MappingProxyType(hidden_event_offsets),
         total_reserve=DSB_BOUNDARY_RESERVE,
         hidden_event_right_pins=frozenset({(voice, line, hidden_group[-1].event.index)}),
     )
+
+
+def _barline_ordinal(row: list[LayoutEvent], item_index: int) -> int:
+    return sum(
+        item.event.kind == MusicTokenKind.BARLINE
+        for item in row[: item_index + 1]
+    ) - 1
 
 
 __all__ = [

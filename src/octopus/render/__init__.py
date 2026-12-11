@@ -10,8 +10,6 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 _EXPORTS: dict[str, tuple[str, str]] = {
-    "DEFAULT_FIDELITY_TARGET": ("fidelity", "DEFAULT_FIDELITY_TARGET"),
-    "FIDELITY_TARGETS": ("fidelity", "FIDELITY_TARGETS"),
     "SerializationProfile": ("svg_engine.serialize", "SerializationProfile"),
     "duration_line_elements": ("duration", "duration_line_elements"),
     "duration_source_groups": ("duration", "duration_source_groups"),
@@ -25,9 +23,6 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "MAX_DURATION_LINE_LEVEL": ("duration", "MAX_DURATION_LINE_LEVEL"),
     "note_glyph_id": ("core.glyphs", "note_glyph_id"),
     "page_metrics": ("layout", "page_metrics"),
-    "FidelityTarget": ("fidelity", "FidelityTarget"),
-    "resolve_fidelity_target": ("fidelity", "resolve_fidelity_target"),
-    "resolve_request_fidelity_target": ("fidelity", "resolve_request_fidelity_target"),
     "RenderElement": ("core.elements", "RenderElement"),
     "SvgElement": ("core.elements", "SvgElement"),
     "render_jps": ("svg", "render_jps"),
@@ -40,8 +35,6 @@ _EXPORTS: dict[str, tuple[str, str]] = {
 }
 
 __all__ = [
-    "DEFAULT_FIDELITY_TARGET",
-    "FIDELITY_TARGETS",
     "SerializationProfile",
     "duration_line_elements",
     "duration_source_groups",
@@ -55,9 +48,6 @@ __all__ = [
     "MAX_DURATION_LINE_LEVEL",
     "note_glyph_id",
     "page_metrics",
-    "FidelityTarget",
-    "resolve_fidelity_target",
-    "resolve_request_fidelity_target",
     "RenderElement",
     "SvgElement",
     "render_jps",
@@ -87,13 +77,6 @@ if TYPE_CHECKING:
         load_all_glyphs,
         load_glyph,
         note_glyph_id,
-    )
-    from octopus.render.fidelity import (
-        DEFAULT_FIDELITY_TARGET,
-        FIDELITY_TARGETS,
-        FidelityTarget,
-        resolve_fidelity_target,
-        resolve_request_fidelity_target,
     )
 
     from .duration import MAX_DURATION_LINE_LEVEL, duration_line_elements, duration_source_groups
