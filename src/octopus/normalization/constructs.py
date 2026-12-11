@@ -37,8 +37,8 @@ def _extract_semantic_constructs(
     discarded_singletons: list[SingletonParenthesisProvenance] = []
     pending: list[tuple[int, int, SingletonParenthesisProvenance]] = []
     counters: dict[tuple[str, str], int] = {}
-    def next_id(kind: str, token: MusicToken) -> str:
-        prefix = f"{voice_prefix}l{token.span.start.line}"
+    def next_id(kind: str, span: SourceSpan) -> str:
+        prefix = f"{voice_prefix}l{span.start.line}"
         key = (prefix, kind)
         counters[key] = counters.get(key, 0) + 1
         return f"{prefix}:{kind}:{counters[key]}"
@@ -83,7 +83,7 @@ def _extract_semantic_constructs(
         kind, value = mark
         constructs.append(
             SemanticConstruct(
-                construct_id=next_id(kind, token),
+                construct_id=next_id(kind, token.span),
                 kind=kind,
                 source_span=token.span,
                 start_event_index=token_to_event_index.get(token_index),
@@ -152,7 +152,7 @@ def _resolve_delimiter_pair(
     token_to_event_index: dict[int, int],
     pair: DelimiterPair,
     closer_index: int,
-    next_id: Callable[[str, MusicToken], str],
+    next_id: Callable[[str, SourceSpan], str],
     *,
     is_tie: bool,
 ) -> SemanticConstruct | SingletonParenthesisProvenance | None:
@@ -206,7 +206,7 @@ def _resolve_delimiter_pair(
         event_indices.append(end)
     closer = tokens[closer_index]
     is_bracket = opener_kind == MusicTokenKind.BRACKET_START
-    construct_id = next_id(kind, opener)
+    construct_id = next_id(kind, opener.span)
     return SemanticConstruct(
         construct_id=construct_id,
         kind=kind,
@@ -240,13 +240,6 @@ def _first_token_for_event(token_to_event_index: dict[int, int], event: int) -> 
     return next((i for i, value in token_to_event_index.items() if value == event), None)
 
 
-def _singleton_opener(
-    tokens: tuple[MusicToken, ...], singleton: SingletonParenthesisProvenance,
-) -> int | None:
-    offset = singleton.source_span.start.offset
-    return next((i for i, token in enumerate(tokens) if token.span.start.offset == offset), None)
-
-
 def _attached_inner_span_visual_endpoints(
     tokens: tuple[MusicToken, ...],
     token_to_event_index: dict[int, int],
@@ -275,7 +268,7 @@ def _finish_pending_curve(
     first_close: int,
     singleton: SingletonParenthesisProvenance,
     closer: int,
-    next_id: Callable[[str, MusicToken], str],
+    next_id: Callable[[str, SourceSpan], str],
     first_close_is_tie: bool,
 ) -> tuple[SemanticConstruct, bool] | None:
     immediate_close = closer == first_close + 2 and tokens[closer].attached_to_previous
@@ -302,7 +295,7 @@ def _finish_pending_curve(
     kind = "tie" if dotted or first_close_is_tie else "slur"
     indices = _visible_event_indices(tokens, token_to_event_index, first, last + 1)
     curve = SemanticConstruct(
-        construct_id=next_id(kind, tokens[opener if adjacent else closer]),
+        construct_id=next_id(kind, tokens[opener if adjacent else closer].span),
         kind=kind,
         source_span=SourceSpan(tokens[opener].span.start, tokens[closer].span.end),
         source_text="".join(token.raw for token in tokens[opener : closer + 1]),
@@ -323,7 +316,7 @@ def _promote_singleton_anchor(
     token_to_event_index: dict[int, int],
     constructs: list[SemanticConstruct],
     discarded_singletons: list[SingletonParenthesisProvenance],
-    next_id: Callable[[str, MusicToken], str],
+    next_id: Callable[[str, SourceSpan], str],
 ) -> tuple[list[SemanticConstruct], list[SingletonParenthesisProvenance]]:
     """Draw a lone same-pitch singleton as the enclosing span's visual anchor."""
     for singleton in tuple(discarded_singletons):
@@ -362,18 +355,16 @@ def _promote_singleton_anchor(
             continue
         start_token_index = _first_token_for_event(token_to_event_index, parent_start)
         end_token_index = _first_token_for_event(token_to_event_index, singleton.start_event_index)
-        opener_index = _singleton_opener(tokens, singleton)
         if (
             start_token_index is None
             or end_token_index is None
-            or opener_index is None
             or parent_start == singleton.start_event_index
             or not _same_tie_note(tokens[start_token_index], tokens[end_token_index])
         ):
             continue
         constructs.append(
             SemanticConstruct(
-                construct_id=next_id("tie", tokens[opener_index]),
+                construct_id=next_id("tie", singleton.source_span),
                 kind="tie",
                 source_span=singleton.source_span,
                 start_event_index=parent_start,

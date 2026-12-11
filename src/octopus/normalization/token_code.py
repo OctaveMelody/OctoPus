@@ -29,7 +29,11 @@ _BLOCK_PREFIX_KINDS = _SUFFIX_KINDS | _BAR_SUFFIX_KINDS | {MusicTokenKind.BLOCK_
 
 def _rendered_code(tokens: tuple[MusicToken, ...], token_index: int) -> str:
     token = tokens[token_index]
-    code = _code_fragment(token, _first_attached_token(tokens, token_index))
+    code = _code_fragment(token)
+    if token.kind == MusicTokenKind.BARLINE and token.raw == "|/" and token_index + 1 < len(tokens):
+        following = tokens[token_index + 1]
+        if following.attached_to_previous and following.kind == MusicTokenKind.BRACKET_END:
+            code = "|j"
     if not model_brackets.is_visible_music_token(token):
         return code
 
@@ -67,13 +71,8 @@ def _rendered_code(tokens: tuple[MusicToken, ...], token_index: int) -> str:
     return code
 
 
-def _code_fragment(
-    token: MusicToken,
-    attached_next: MusicToken | None = None,
-) -> str:
+def _code_fragment(token: MusicToken) -> str:
     if token.kind == MusicTokenKind.BARLINE:
-        if token.raw == "|/" and attached_next and attached_next.kind == MusicTokenKind.BRACKET_END:
-            return "|j"
         return _BARLINE_CODE_MAP.get(token.raw, token.raw)
     if token.kind == MusicTokenKind.TUPLET_START:
         return token.raw if token.value is not None else "(ys"
@@ -83,16 +82,6 @@ def _code_fragment(
         if token.raw.startswith('"') and token.raw.endswith('"'):
             return f"'{token.raw[1:-1]}'"
     return token.raw
-
-
-def _first_attached_token(
-    tokens: tuple[MusicToken, ...],
-    token_index: int,
-) -> MusicToken | None:
-    next_index = token_index + 1
-    if next_index < len(tokens) and tokens[next_index].attached_to_previous:
-        return tokens[next_index]
-    return None
 
 
 def _following_block_opener(

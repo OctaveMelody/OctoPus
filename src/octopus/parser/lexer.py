@@ -225,10 +225,10 @@ class MusicLexer:
 
         pitch = int(digit)
         prefix = self.body[start:pitch_index]
-        self._append(
-            _SPECIAL_PITCH_KINDS.get(pitch, MusicTokenKind.NOTE),
-            start,
-            self.index,
+        token = MusicToken(
+            kind=_SPECIAL_PITCH_KINDS.get(pitch, MusicTokenKind.NOTE),
+            raw=self.body[start:self.index],
+            span=self._span(start, self.index),
             pitch=pitch,
             accidental=prefix or postfix or None,
             octave=suffix.count("'") - suffix.count(","),
@@ -236,8 +236,9 @@ class MusicLexer:
             duration_dots=suffix.count("."),
             dotted="." in suffix,
             decorations=tuple(decorations),
-            attached=attached,
+            attached_to_previous=attached,
         )
+        self.tokens.append(token)
 
     def _append_atom(self, raw: str, start: int, end: int, attached: bool) -> None:
         if raw.startswith("&"):
@@ -256,12 +257,7 @@ class MusicLexer:
             if decoration_matches:
                 decoration_end = decoration_matches[-1].end()
                 trailing = raw[decoration_end:]
-                if (
-                    decoration_end == len(raw)
-                    or trailing.isdigit()
-                    or all(char in _MODIFIER_CHARS for char in trailing)
-                ):
-                    first = True
+                if trailing.isdigit() or all(char in _MODIFIER_CHARS for char in trailing):
                     for match in decoration_matches:
                         value = match.group("name")
                         self._append(
@@ -270,9 +266,9 @@ class MusicLexer:
                             start + match.end(),
                             value=value,
                             decorations=(value,),
-                            attached=attached if first else True,
+                            attached=attached,
                         )
-                        first = False
+                        attached = True
                     if trailing.isdigit():
                         # The main lexer handles the compact notes after the marks.
                         self.index = start + decoration_end
@@ -285,6 +281,7 @@ class MusicLexer:
                         )
                     return
         if _EXTENSION_RE.fullmatch(raw):
+            kind = MusicTokenKind.EXTENSION
             # Only plain dash runs, optionally ending in &f, expand into separate events.
             dashes = raw.removesuffix("&f")
             if len(dashes) > 1 and not dashes.strip("-"):
@@ -292,23 +289,15 @@ class MusicLexer:
                     self._append(MusicTokenKind.EXTENSION, offset, offset + 1, attached=attached)
                     attached = True
                 start += len(dashes) - 1
-            decorations = tuple(match.group("name") for match in _DECORATION_RE.finditer(raw))
-            self._append(
-                MusicTokenKind.EXTENSION, start, end, decorations=decorations, attached=attached
-            )
-            return
-        modifier_prefix = raw.split("&", 1)[0]
-        modifier_decorations = tuple(match.group("name") for match in _DECORATION_RE.finditer(raw))
-        if modifier_prefix and all(char in _MODIFIER_CHARS for char in modifier_prefix):
-            self._append(
-                MusicTokenKind.MODIFIER,
-                start,
-                end,
-                decorations=modifier_decorations,
-                attached=attached,
-            )
-            return
-        self._append_unknown(start, end, attached)
+        else:
+            prefix = raw.split("&", 1)[0]
+            if not prefix or any(char not in _MODIFIER_CHARS for char in prefix):
+                self._append_unknown(start, end, attached)
+                return
+            kind = MusicTokenKind.MODIFIER
+        decorations = tuple(match["name"] for match in _DECORATION_RE.finditer(raw))
+        self._append(kind, start, end, decorations=decorations, attached=attached)
+
 
     def _append_unknown(self, start: int, end: int, attached: bool) -> None:
         token = self._append(MusicTokenKind.UNKNOWN, start, end, attached=attached)
@@ -345,12 +334,6 @@ class MusicLexer:
         end: int,
         *,
         value: str | None = None,
-        pitch: int | None = None,
-        accidental: str | None = None,
-        octave: int = 0,
-        duration_slashes: int = 0,
-        duration_dots: int = 0,
-        dotted: bool = False,
         decorations: tuple[str, ...] = (),
         attached: bool = False,
         children: tuple[MusicToken, ...] = (),
@@ -360,12 +343,6 @@ class MusicLexer:
             raw=self.body[start:end],
             span=self._span(start, end),
             value=value,
-            pitch=pitch,
-            accidental=accidental,
-            octave=octave,
-            duration_slashes=duration_slashes,
-            duration_dots=duration_dots,
-            dotted=dotted,
             decorations=decorations,
             attached_to_previous=attached,
             children=children,
