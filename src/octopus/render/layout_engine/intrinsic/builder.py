@@ -7,91 +7,12 @@ from fractions import Fraction
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent, PageMetrics
-from ..duration_groups import duration_group_positions as _duration_group_positions
-from ..hidden.hidden_streams import (
-    event_duration_fraction as _event_duration_fraction,
-)
-from ..profiles import LegacyIntrinsicProfile as _LegacyIntrinsicProfile
-from ..streams import first_meter as _first_meter
-from ..streams import meter_beat_duration as _meter_beat_duration
-from ..streams import uses_compound_meter as _uses_compound_meter
-from .profile import (
-    apply_accidental_reserve_mutation as _apply_accidental_reserve_mutation,
-)
-from .profile import (
-    apply_cjk_dual_verse_width_adjustments as _apply_cjk_dual_verse_width_adjustments,
-)
-from .profile import (
-    apply_compound_accidental_continuation_correction as _apply_compound_continuation_correction,
-)
-from .profile import (
-    apply_dsb_overlay_width_corrections as _apply_dsb_overlay_width_corrections,
-)
-from .profile import (
-    apply_late_terminal_width_corrections as _apply_late_terminal_width_corrections,
-)
-from .profile import (
-    apply_pickup_overlay_width_correction as _apply_pickup_overlay_width_correction,
-)
-from .profile import (
-    classify_accidental_reserve_destination as _classify_accidental_reserve_destination,
-)
-from .profile import (
-    classify_intrinsic_lyric_flags as _classify_intrinsic_lyric_flags,
-)
-from .profile import (
-    collect_intrinsic_lyric_inputs as _collect_intrinsic_lyric_inputs,
-)
-from .profile import (
-    source_shape_denominator_adjustment as _source_shape_denominator_adjustment,
-)
-from .profile import (
-    terminal_lyric_texts as _terminal_lyric_texts,
-)
-from .profile import (
-    uses_pickup_second_ending_overlay as _uses_pickup_second_ending_overlay,
-)
-from .terminal import (
-    DUAL_VERSE_INTERNAL_XHY_TERMINAL_RESERVE as _DUAL_VERSE_INTERNAL_XHY_TERMINAL_RESERVE,
-)
-from .terminal import (
-    DUAL_VERSE_XHY_TERMINAL_RESERVE as _DUAL_VERSE_XHY_TERMINAL_RESERVE,
-)
-from .terminal import (
-    apply_compact_terminal_denominator_adjustment as _apply_compact_terminal_denominator_adjustment,
-)
-from .terminal import (
-    classify_terminal_profile_widths as _classify_terminal_profile_widths,
-)
-from .terminal import (
-    dual_verse_xhy_terminal_transfer_index as _dual_verse_xhy_terminal_transfer_index,
-)
-from .terminal import (
-    select_terminal_lyric_width as _select_terminal_lyric_width,
-)
-from .terminal import (
-    terminal_decoration_denominator_reserve as _terminal_decoration_denominator_reserve,
-)
-from .terminal import (
-    terminal_lyric_verse_count as _terminal_lyric_verse_count,
-)
-from .terminal import (
-    uses_compact_terminal_lyric_run as _uses_compact_terminal_lyric_run,
-)
-from .terminal import (
-    uses_dual_verse_internal_xhy_terminal_reserve as _uses_dual_verse_internal_xhy_terminal_reserve,
-)
-from .terminal import (
-    uses_normal_terminal_grid as _uses_normal_terminal_grid,
-)
-from .terminal import (
-    uses_rit_extension_terminator as _uses_rit_extension_terminator,
-)
-from .terminal import (
-    uses_terminal_double_extension_lyric_run as _uses_terminal_double_extension_lyric_run,
-)
-from .widths import assemble_intrinsic_widths as _assemble_intrinsic_widths
-from .widths import closed_extension_terminal_release as _closed_extension_terminal_release
+from .. import streams
+from ..duration_groups import duration_group_positions
+from ..hidden.hidden_streams import event_duration_fraction
+from ..profiles import LegacyIntrinsicProfile
+from . import profile, terminal
+from .widths import assemble_intrinsic_widths, closed_extension_terminal_release
 
 
 def build_legacy_intrinsic_profile(
@@ -102,7 +23,7 @@ def build_legacy_intrinsic_profile(
     lyric_text_by_event: dict[tuple[int, int], tuple[str, ...]],
     compact_latin_bilingual: bool | None = None,
     shares_barline_columns: bool = False,
-) -> _LegacyIntrinsicProfile:
+) -> LegacyIntrinsicProfile:
     """Build the intrinsic width profile for one row — the per-event natural widths
     before any shared-system reconciliation.
 
@@ -111,19 +32,18 @@ def build_legacy_intrinsic_profile(
     dual-verse clearance), duration-group membership/terminals, and wide-glyph
     overflow. The resulting profile is the baseline that authority/reserve policies
     adjust; its fields are evidence-pinned to the reference output."""
-    uses_compound_meter = _uses_compound_meter(metrics.time_sig)
+    uses_compound_meter = streams.uses_compound_meter(metrics.time_sig)
     uses_compact_latin_bilingual_profile = (
         _is_compact_latin_bilingual_profile(metrics, lyric_text_by_event)
         if compact_latin_bilingual is None
         else compact_latin_bilingual
     )
-    lyric_texts_by_position, uses_latin_dual_verse_clearance = _collect_intrinsic_lyric_inputs(
-        row,
-        lyric_text_by_event,
+    lyric_texts_by_position, latin_clearance = profile.collect_intrinsic_lyric_inputs(
+        row, lyric_text_by_event
     )
-    duration_group_members, duration_group_terminals = _duration_group_positions(
+    duration_group_members, duration_group_terminals = duration_group_positions(
         row,
-        beat_duration=_meter_beat_duration(metrics.time_sig),
+        beat_duration=streams.meter_beat_duration(metrics.time_sig),
     )
     if uses_compound_meter:
         duration_group_terminals = _suppress_in_hook_span_terminals(
@@ -154,27 +74,27 @@ def build_legacy_intrinsic_profile(
             uses_compound_meter=uses_compound_meter,
         )
     )
-    widths = _assemble_intrinsic_widths(
+    widths = assemble_intrinsic_widths(
         row,
         lyric_texts_by_position,
         duration_group_members=duration_group_members,
         duration_group_terminals=duration_group_terminals,
         lyric_size=metrics.lyric_size,
         uses_compact_latin_bilingual_profile=uses_compact_latin_bilingual_profile,
-        uses_latin_dual_verse_clearance=uses_latin_dual_verse_clearance,
+        uses_latin_dual_verse_clearance=latin_clearance,
         connector_split_positions=connector_split_positions,
         left_hook_group_terminals=left_hook_group_terminals,
         row_spanning_hooks=row_spanning_hooks,
         uses_compound_meter=uses_compound_meter,
         shares_barline_columns=shares_barline_columns,
     )
-    closed_extension_terminal_release = _closed_extension_terminal_release(
+    extension_release = closed_extension_terminal_release(
         row,
         lyric_texts_by_position,
         shares_barline_columns=shares_barline_columns,
     )
-    uses_pickup_second_ending_overlay = _uses_pickup_second_ending_overlay(row)
-    _apply_pickup_overlay_width_correction(
+    uses_pickup_second_ending_overlay = profile.uses_pickup_second_ending_overlay(row)
+    profile.apply_pickup_overlay_width_correction(
         widths,
         enabled=uses_pickup_second_ending_overlay,
     )
@@ -193,7 +113,7 @@ def build_legacy_intrinsic_profile(
         ):
             widths[index] -= 3.6
             widths[index + 1] += 3.6
-    _apply_cjk_dual_verse_width_adjustments(
+    profile.apply_cjk_dual_verse_width_adjustments(
         widths,
         lyric_texts_by_position,
         lyric_size=metrics.lyric_size,
@@ -205,18 +125,18 @@ def build_legacy_intrinsic_profile(
         and "zkh" in row[1].event.decorations
     ):
         widths[0] += 9.0
-    _apply_dsb_overlay_width_corrections(
+    profile.apply_dsb_overlay_width_corrections(
         widths,
         row,
         lyric_texts_by_position,
         uses_compound_meter=uses_compound_meter,
-        uses_latin_dual_verse_clearance=uses_latin_dual_verse_clearance,
+        uses_latin_dual_verse_clearance=latin_clearance,
     )
     terminal_accidental_reserve = 0.0
     for index, item in enumerate(row[:-1]):
         if index == 0 or item.event.accidental is None:
             continue
-        reserve_destination = _classify_accidental_reserve_destination(
+        reserve_destination = profile.classify_accidental_reserve_destination(
             row,
             index,
             duration_group_terminals=duration_group_terminals,
@@ -226,7 +146,7 @@ def build_legacy_intrinsic_profile(
             left=left,
             has_single_cjk_lyric_anchor=_has_single_cjk_lyric_anchor,
         )
-        terminal_accidental_reserve = _apply_accidental_reserve_mutation(
+        terminal_accidental_reserve = profile.apply_accidental_reserve_mutation(
             widths,
             row,
             index,
@@ -235,97 +155,73 @@ def build_legacy_intrinsic_profile(
             uses_compact_latin_bilingual_profile=uses_compact_latin_bilingual_profile,
             terminal_accidental_reserve=terminal_accidental_reserve,
         )
-    _apply_compound_continuation_correction(
+    profile.apply_compound_accidental_continuation_correction(
         widths,
         row,
         uses_compound_meter=uses_compound_meter,
     )
-    uses_rit_extension_terminator = _uses_rit_extension_terminator(row)
-    final_bar_width, default_terminal_event_width = _classify_terminal_profile_widths(
+    uses_rit_extension_terminator = terminal.uses_rit_extension_terminator(row)
+    final_bar_width, default_terminal_event_width = terminal.classify_terminal_profile_widths(
         row,
         left=left,
         note_start_x=metrics.note_start_x,
         uses_compound_meter=uses_compound_meter,
         uses_rit_extension_terminator=uses_rit_extension_terminator,
     )
-    terminal_lyrics = _terminal_lyric_texts(row, lyric_text_by_event)
-    has_any_lyric_text, has_dual_verse = _classify_intrinsic_lyric_flags(
+    terminal_lyrics = profile.terminal_lyric_texts(row, lyric_text_by_event)
+    has_any_lyric_text, has_dual_verse = profile.classify_intrinsic_lyric_flags(
         lyric_text_by_event,
     )
-    terminal_event_width = _select_terminal_lyric_width(
+    terminal_event_width = terminal.select_terminal_lyric_width(
         row,
         terminal_lyric_texts=terminal_lyrics,
         default_width=default_terminal_event_width,
         terminal_accidental_reserve=terminal_accidental_reserve,
-        is_two_four_meter=_first_meter(metrics.time_sig) == (2, 4),
+        is_two_four_meter=streams.first_meter(metrics.time_sig) == (2, 4),
         uses_compound_meter=uses_compound_meter,
         has_any_lyric_text=has_any_lyric_text,
         has_dual_verse=has_dual_verse,
         left_hook_group_terminals=left_hook_group_terminals,
         has_single_cjk_lyric_anchor=_has_single_cjk_lyric_anchor,
     )
-    denominator_adjustment = _source_shape_denominator_adjustment(
+    denominator_adjustment = profile.source_shape_denominator_adjustment(
         row,
         uses_pickup_second_ending_overlay=uses_pickup_second_ending_overlay,
-    ) + closed_extension_terminal_release
-    lyric_verse_count = _terminal_lyric_verse_count(lyric_texts_by_position)
-    uses_normal_terminal_grid = _uses_normal_terminal_grid(row)
-    denominator_adjustment = _apply_compact_terminal_denominator_adjustment(
+    ) + extension_release
+    lyric_verse_count = terminal.terminal_lyric_verse_count(lyric_texts_by_position)
+    uses_normal_terminal_grid = terminal.uses_normal_terminal_grid(row)
+    denominator_adjustment = terminal.apply_compact_terminal_denominator_adjustment(
         denominator_adjustment,
         uses_compound_meter=uses_compound_meter,
-        uses_compact_terminal_lyric_run=_uses_compact_terminal_lyric_run(
+        uses_compact_terminal_lyric_run=terminal.uses_compact_terminal_lyric_run(
             row,
             lyric_text_by_event,
         ),
     )
-    _apply_late_terminal_width_corrections(
+    profile.apply_late_terminal_width_corrections(
         widths,
         row,
         lyric_texts_by_position,
         lyric_verse_count=lyric_verse_count,
         uses_normal_terminal_grid=uses_normal_terminal_grid,
-        uses_terminal_double_extension_lyric_run=_uses_terminal_double_extension_lyric_run(
+        uses_terminal_double_extension_lyric_run=terminal.uses_terminal_double_extension_lyric_run(
             row,
             lyric_text_by_event,
             has_fullwidth_trailing_punctuation=_has_fullwidth_trailing_punctuation,
         ),
     )
-    uses_dual_verse_xhy_terminal_transfer = (
-        _dual_verse_xhy_terminal_transfer_index(row, lyric_texts_by_position)
-        is not None
-    )
-    uses_dual_verse_internal_xhy_terminal_reserve = (
-        _uses_dual_verse_internal_xhy_terminal_reserve(
-            row,
-            lyric_texts_by_position,
-        )
-    )
-    return _LegacyIntrinsicProfile(
+    terminal_width = terminal_event_width + terminal.terminal_decoration_denominator_reserve(row)
+    if terminal.dual_verse_xhy_terminal_transfer_index(row, lyric_texts_by_position) is not None:
+        terminal_width += terminal.DUAL_VERSE_XHY_TERMINAL_RESERVE
+    if terminal.uses_dual_verse_internal_xhy_terminal_reserve(row, lyric_texts_by_position):
+        terminal_width += terminal.DUAL_VERSE_INTERNAL_XHY_TERMINAL_RESERVE
+    return LegacyIntrinsicProfile(
         interval_widths=tuple(widths[:-1]),
         raw_terminal_width=widths[-1],
-        terminal_width=(
-            terminal_event_width
-            + _terminal_decoration_denominator_reserve(row)
-            + (
-                _DUAL_VERSE_XHY_TERMINAL_RESERVE
-                if uses_dual_verse_xhy_terminal_transfer
-                else 0.0
-            )
-            + (
-                _DUAL_VERSE_INTERNAL_XHY_TERMINAL_RESERVE
-                if uses_dual_verse_internal_xhy_terminal_reserve
-                else 0.0
-            )
-        ),
+        terminal_width=terminal_width,
         final_bar_width=final_bar_width,
         denominator_adjustment=denominator_adjustment,
     )
-
-
-
-
-
-
 
 
 def _is_compact_latin_bilingual_profile(
@@ -350,7 +246,7 @@ def _uses_cjk_dual_verse_four_four_grid(
     lyric_text_by_event: dict[tuple[int, int], tuple[str, ...]],
 ) -> bool:
     return (
-        _first_meter(metrics.time_sig) == (4, 4)
+        streams.first_meter(metrics.time_sig) == (4, 4)
         and metrics.note_start_x == 83.0
         and any(len(texts) >= 2 for texts in lyric_text_by_event.values())
         and any(
@@ -502,7 +398,7 @@ def _is_legacy_connector_split(
         and lyric_texts_by_position is not None
     ):
         group_durations = [
-            _event_duration_fraction(row[position].event)
+            event_duration_fraction(row[position].event)
             for position in group_positions
         ]
         half_duration = sum(group_durations, Fraction()) / 2

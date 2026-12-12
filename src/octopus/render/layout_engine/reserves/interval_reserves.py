@@ -6,7 +6,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from math import fsum
 
-from ...core.layout_types import GEOMETRY_EPSILON
+from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
+from ..dotted.dotted_policy_types import SourceIntervalAdjustment, SourceIntervalRetention
+from ..keys import resolve_source_event_key_indices
 from ..profiles import RowWidthAllocation
 
 
@@ -381,6 +383,49 @@ def allocate_dotted_onset_reserves(
     return allocation
 
 
+def apply_measured_reserves(
+    row: list[LayoutEvent],
+    widths: tuple[float, ...],
+    terminal: float,
+    retentions: tuple[SourceIntervalRetention | SourceIntervalAdjustment, ...],
+    additions: tuple[SourceIntervalAdjustment, ...],
+    *,
+    label: str,
+) -> DottedOnsetReserveAllocation:
+    """Resolve all owners once and check their base widths before any mutation."""
+    owners = (*retentions, *additions)
+    indices = resolve_source_event_key_indices(row, tuple(item.event_key for item in owners))
+    for index, item in zip(indices, owners, strict=True):
+        actual = widths[index]
+        if abs(actual - item.expected_width) > GEOMETRY_EPSILON:
+            raise ValueError(
+                f"{label} base width drift for {item.event_key}: "
+                f"expected {item.expected_width}, actual {actual}"
+            )
+    split = len(retentions)
+    change = allocate_dotted_onset_reserves(
+        widths,
+        retained_width_by_index={
+            index: item.retained_width if isinstance(item, SourceIntervalRetention)
+            else item.adjusted_width
+            for index, item in zip(indices[:split], retentions, strict=True)
+        },
+        added_width_by_index={
+            index: item.delta for index, item in zip(indices[split:], additions, strict=True)
+        },
+        terminal_reserve=terminal,
+        terminal_increase=0.0,
+    )
+    action = "release" if not additions else "reserve"
+    if change.terminal_reserve != terminal:
+        raise ValueError(f"{label} {action} changed terminal ownership")
+    if any(
+        width != change.interval_widths[i] for i, width in enumerate(widths) if i not in indices
+    ):
+        raise ValueError(f"{label} {action} changed an unrelated interval")
+    return change
+
+
 def allocate_terminal_cadence_reserve(
     interval_widths: tuple[float, ...],
     *,
@@ -445,6 +490,7 @@ def allocate_continuation_boundary_reserve(
 
 
 __all__ = [
+    "apply_measured_reserves",
     "ContinuationReserveAllocation",
     "DottedOnsetReserveAllocation",
     "IntervalReserveAddition",

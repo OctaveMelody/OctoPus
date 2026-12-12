@@ -19,6 +19,7 @@ from ..reserves.compound_reserves import (
     apply_compound_beat_boundary_reserves,
 )
 from ..rows.row_signatures import (
+    row_lyric_profiles,
     shared_measure_durations_match,
     shared_row_rhythm_signature,
 )
@@ -63,14 +64,7 @@ def build_shared_raw_profiles(
     lyrics = admission.lyric_text_by_voice
     # Compound dual verses can replace the admitted lyric map after classification.
     both_sing = len(rows) == 2 and all(
-        any(
-            text
-            for item in row
-            for text in lyrics.get(row[0].voice, {}).get(
-                (item.event.span.start.line, item.event.index), ()
-            )
-        )
-        for row in rows
+        any(map(any, row_lyric_profiles(row, lyrics.get(row[0].voice, {})))) for row in rows
     )
     policy = SharedRawProfilePolicy(
         row_count=len(rows),
@@ -153,20 +147,12 @@ def _build_row_profile(
     skip_indices: set[int] = set()
     skip_connector_indices: set[int] = set()
     aligned_punctuation_transfer = 0.0
+    lyric_rows = tuple(
+        lyric_text_by_event.get((item.event.span.start.line, item.event.index), ()) for item in row
+    )
     for index in range(len(interval_widths)):
-        texts = lyric_text_by_event.get(
-            (row[index].event.span.start.line, row[index].event.index), ()
-        )
-        previous_texts = (
-            lyric_text_by_event.get(
-                (row[index - 1].event.span.start.line, row[index - 1].event.index), ()
-            )
-            if index > 0
-            else ()
-        )
-        next_texts = lyric_text_by_event.get(
-            (row[index + 1].event.span.start.line, row[index + 1].event.index), ()
-        )
+        texts, next_texts = lyric_rows[index], lyric_rows[index + 1]
+        previous_texts = lyric_rows[index - 1] if index else ()
         if (
             policy.uses_primary_dual_verse_compound_grid
             and row[index].event.duration_dots
@@ -242,9 +228,7 @@ def _build_row_profile(
             and row[index].event.octave == row[index + 1].event.octave
         ):
             skip_connector_indices.add(index)
-    terminal_texts = lyric_text_by_event.get(
-        (row[-2].event.span.start.line, row[-2].event.index), ()
-    )
+    terminal_texts = lyric_rows[-2]
     profile = replace(
         profile,
         interval_widths=tuple(interval_widths),
@@ -255,11 +239,7 @@ def _build_row_profile(
             if policy.uses_compact_four_voice_grid
             and policy.uses_five_measure_grid
             and row[-2].event.kind == MusicTokenKind.EXTENSION
-            and any(
-                lyric_text_by_event.get(
-                    (row[-3].event.span.start.line, row[-3].event.index), ()
-                )
-            )
+            and any(lyric_rows[-3])
             else profile.terminal_width
         ),
         denominator_adjustment=profile.denominator_adjustment + aligned_punctuation_transfer,
@@ -321,70 +301,41 @@ def _apply_compact_and_shifted_reserves(
     punctuation_indices: set[int],
     policy: SharedRawProfilePolicy,
 ) -> None:
-    item = row[index]
-    if (
-        policy.uses_compact_four_voice_grid
-        and policy.uses_five_measure_grid
-        and any(texts)
-        and any(not character.isascii() for text in texts for character in text)
-        and item.event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-        and event_duration_fraction(item.event) == 1
-        and row[index + 1].event.kind
-        in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST, MusicTokenKind.EXTENSION}
-    ):
-        interval_widths[index] = max(
-            interval_widths[index],
-            45.0 if row[index + 1].event.kind == MusicTokenKind.EXTENSION else 63.0,
-        )
-    if (
-        policy.uses_compact_four_voice_grid
-        and policy.uses_five_measure_grid
-        and texts
-        and not any(texts)
-        and ")" in item.event.code
-        and row[index + 1].event.kind in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
-    ):
-        interval_widths[index] = (
-            36.0 if item.event.duration_dots else 27.0
-        ) if policy.uses_mixed_note_origins else max(interval_widths[index], 45.0)
-    if (
-        policy.uses_compact_four_voice_grid
-        and policy.uses_five_measure_grid
-        and texts
-        and not any(texts)
-        and ")" in item.event.code
-        and any(
-            lyric_gap_by_event.get((later.event.span.start.line, later.event.index), 0) >= 3
-            for later in row[index + 1 : index + 3]
-        )
-    ):
-        interval_widths[index] = max(interval_widths[index], 27.0)
-    if (
-        policy.uses_shifted_voice_grid
-        and texts
-        and not any(texts)
-        and index > 0
-        and row[index + 1].event.kind == MusicTokenKind.BARLINE
-        and ")" in item.event.code
-        and "(" in row[index - 1].event.code
-    ):
-        interval_widths[index] += 18.0
-    if (
-        (policy.uses_shifted_voice_grid or policy.uses_compact_four_voice_grid)
-        and texts
-        and not any(texts)
-        and ")" in item.event.code
-        and index > 0
-        and row[index - 1].event.kind == MusicTokenKind.BARLINE
-        and (
-            row[index + 1].event.kind != MusicTokenKind.EXTENSION
-            or sum(
-                later.event.kind == MusicTokenKind.BARLINE for later in row[index + 1 :]
-            )
-            >= 2
-        )
-    ):
-        interval_widths[index] += 9.0
+    event = row[index].event
+    following = row[index + 1].event.kind
+    compact = policy.uses_compact_four_voice_grid
+    shifted = policy.uses_shifted_voice_grid
+    rests = {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
+    if compact and policy.uses_five_measure_grid and any(texts):
+        if (
+            any(not ch.isascii() for text in texts for ch in text)
+            and event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
+            and event_duration_fraction(event) == 1
+            and (following in rests or following == MusicTokenKind.EXTENSION)
+        ):
+            minimum = 45.0 if following == MusicTokenKind.EXTENSION else 63.0
+            interval_widths[index] = max(interval_widths[index], minimum)
+    if texts and not any(texts) and ")" in event.code:
+        if compact and policy.uses_five_measure_grid:
+            if following in rests:
+                if policy.uses_mixed_note_origins:
+                    interval_widths[index] = 36.0 if event.duration_dots else 27.0
+                else:
+                    interval_widths[index] = max(interval_widths[index], 45.0)
+            if any(
+                lyric_gap_by_event.get((later.event.span.start.line, later.event.index), 0) >= 3
+                for later in row[index + 1 : index + 3]
+            ):
+                interval_widths[index] = max(interval_widths[index], 27.0)
+        if index > 0 and (shifted or compact):
+            previous = row[index - 1].event
+            if shifted and following == MusicTokenKind.BARLINE and "(" in previous.code:
+                interval_widths[index] += 18.0
+            if previous.kind == MusicTokenKind.BARLINE and (
+                following != MusicTokenKind.EXTENSION
+                or sum(i.event.kind == MusicTokenKind.BARLINE for i in row[index + 1 :]) >= 2
+            ):
+                interval_widths[index] += 9.0
     if (
         policy.uses_shifted_voice_grid
         and _has_fullwidth_trailing_punctuation(texts)

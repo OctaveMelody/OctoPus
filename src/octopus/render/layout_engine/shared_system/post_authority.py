@@ -128,20 +128,15 @@ def apply_post_authority_reserves(
         authority_index = classification.dual_verse_ascii_authority_indices[0]
         authority_row = rows[authority_index]
         authority_lyrics = dict(lyric_text_by_voice.get(authority_row[0].voice, {}))
-        compact_profile = _legacy_intrinsic_profile(
-            authority_row,
-            metrics=metrics,
-            left=left,
-            lyric_text_by_event=authority_lyrics,
-            compact_latin_bilingual=True,
-        )
-        full_profile = _legacy_intrinsic_profile(
-            authority_row,
-            metrics=metrics,
-            left=left,
-            lyric_text_by_event=authority_lyrics,
-            compact_latin_bilingual=False,
-        )
+
+        def ascii_profile(compact: bool) -> LegacyIntrinsicProfile:
+            return _legacy_intrinsic_profile(
+                authority_row, metrics=metrics, left=left, lyric_text_by_event=authority_lyrics,
+                compact_latin_bilingual=compact,
+            )
+
+        compact_profile = ascii_profile(True)
+        full_profile = ascii_profile(False)
         authority_widths = list(compact_profile.interval_widths)
         first_bar_index = next(
             index
@@ -149,9 +144,7 @@ def apply_post_authority_reserves(
             if item.event.kind == MusicTokenKind.BARLINE
         )
         for index, item in enumerate(authority_row[: len(authority_widths)]):
-            if (
-                index + 1 == first_bar_index
-            ):
+            if index + 1 == first_bar_index:
                 authority_widths[index] = max(
                     authority_widths[index],
                     full_profile.interval_widths[index],
@@ -167,44 +160,17 @@ def apply_post_authority_reserves(
         ):
             authority_widths[-1] = min(authority_widths[-1], 18.0)
             denominator_adjustment -= compact_profile.terminal_width
-        reconciled_widths = [tuple(authority_widths) for _row in rows]
-        profiles = [
-            replace(
-                profile,
-                terminal_width=compact_profile.terminal_width,
-                final_bar_width=compact_profile.final_bar_width,
-                denominator_adjustment=denominator_adjustment,
-            )
-            for profile in profiles
-        ]
+        reconciled_widths = [tuple(authority_widths)] * len(rows)
+        profiles = _share_terminal(profiles, replace(
+            compact_profile, denominator_adjustment=denominator_adjustment
+        ))
     if classification.uses_multi_voice_ascii_mixed_rhythm_grid:
-        authority_index = classification.multi_voice_ascii_authority_indices[0]
-        authority_profile = raw_profiles[authority_index]
-        reconciled_widths = [
-            authority_profile.interval_widths
-            for _row in rows
-        ]
-        profiles = [
-            replace(
-                profile,
-                terminal_width=18.0,
-                final_bar_width=authority_profile.final_bar_width,
-                denominator_adjustment=authority_profile.denominator_adjustment,
-            )
-            for profile in profiles
-        ]
+        source = raw_profiles[classification.multi_voice_ascii_authority_indices[0]]
+        reconciled_widths = [source.interval_widths] * len(rows)
+        profiles = _share_terminal(profiles, replace(source, terminal_width=18.0))
     if authority.uses_primary_ascii_dual_verse_dsb_grid:
-        authority_profile = raw_profiles[0]
-        reconciled_widths = [authority_profile.interval_widths for _row in rows]
-        profiles = [
-            replace(
-                profile,
-                terminal_width=authority_profile.terminal_width,
-                final_bar_width=authority_profile.final_bar_width,
-                denominator_adjustment=authority_profile.denominator_adjustment,
-            )
-            for profile in profiles
-        ]
+        reconciled_widths = [raw_profiles[0].interval_widths] * len(rows)
+        profiles = _share_terminal(profiles, raw_profiles[0])
     if raw.policy.uses_compound_aligned_two_voice_lyric_grid:
         uses_compound_tied_grace_expiry = _uses_compound_tied_grace_beat_expiry(
             rows,
@@ -244,6 +210,19 @@ def apply_post_authority_reserves(
         reconciled_widths,
     )
     return profiles, reconciled_widths, uses_single_lyric_aligned_slot_grid
+
+
+def _share_terminal(
+    profiles: list[LegacyIntrinsicProfile], source: LegacyIntrinsicProfile
+) -> list[LegacyIntrinsicProfile]:
+    """Share terminal geometry without replacing individual raw widths."""
+    return [
+        replace(
+            profile, terminal_width=source.terminal_width, final_bar_width=source.final_bar_width,
+            denominator_adjustment=source.denominator_adjustment,
+        )
+        for profile in profiles
+    ]
 
 
 def _apply_dsb_ghost_substep_reserves(
