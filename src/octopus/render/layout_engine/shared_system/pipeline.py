@@ -24,9 +24,8 @@ from octopus.render.layout_engine.rows.sparse_projection import (
 )
 
 from ....parser.ast import MusicTokenKind
-from ..profiles import LegacyIntrinsicProfile
 from .alternating_union import apply_alternating_four_voice_policies
-from .authority import SharedAuthorityState, build_shared_authority_state
+from .authority import build_shared_authority_state
 from .dotted_policy import apply_shared_dotted_system_reserve
 from .grid_projection_plans import (
     build_dsb_shadow_grid_projection_plan,
@@ -35,15 +34,12 @@ from .grid_projection_plans import (
 from .models import (
     LyricTextByVoice,
     SharedProjectionPolicy,
-    SharedSystemAdmission,
-    SharedSystemClassification,
     SharedSystemRequest,
 )
 from .phrase_patterns import apply_phrase_pattern_policies
 from .phrase_transitions import apply_phrase_transition_policies
 from .post_authority import apply_post_authority_reserves
 from .preparation import prepare_shared_system
-from .profile_building import SharedRawProfiles
 from .profile_harmonization import prepare_shared_profiles
 from .projection import (
     SharedProjectionPlan,
@@ -96,349 +92,161 @@ def run_shared_system_pipeline(
         return None
     admission, classification = prepared
     rows = list(admission.rows)
-    voice_rows = list(admission.voice_rows)
-    lyric_text_by_voice = admission.lyric_text_by_voice
-    grid_lyric_text_by_voice = (
-        request.system.grid_lyric_text_by_voice or lyric_text_by_voice
-    )
-    shared_grace_raw = admission.grace_raw_by_voice
-    mixed_origin_four_voice_grid = admission.mixed_origin_four_voice_grid
-    uses_shared_first_onset_grace_anchor = admission.uses_shared_first_onset_grace_anchor
-    first_onset_grace_anchor_width = admission.first_onset_grace_anchor_width
-    uses_merged_four_row_grid = admission.uses_merged_four_row_grid
-    uses_leading_two_voice_grid = admission.uses_leading_two_voice_grid
-    visible_lyric_rows = list(classification.visible_lyric_rows)
-    dual_verse_ascii_authority_indices = classification.dual_verse_ascii_authority_indices
-    multi_voice_ascii_authority_indices = classification.multi_voice_ascii_authority_indices
-    shared_leading_accidental_reserve = classification.shared_leading_accidental_reserve
-    uses_unequal_slot_duration_grid = classification.uses_unequal_slot_duration_grid
-    uses_two_voice_dual_verse_ascii_grid = classification.uses_two_voice_dual_verse_ascii_grid
-    uses_multi_voice_ascii_mixed_rhythm_grid = (
-        classification.uses_multi_voice_ascii_mixed_rhythm_grid
-    )
-    uses_multi_voice_heterogeneous_authority_grid = (
-        classification.uses_multi_voice_heterogeneous_authority_grid
-    )
-    uses_primary_compound_beat_grid = classification.uses_primary_compound_beat_grid
-    early_grid_plan = build_dsb_shadow_grid_projection_plan(
+    lyrics = admission.lyric_text_by_voice
+    grid_lyrics = request.system.grid_lyric_text_by_voice or lyrics
+    plan = build_dsb_shadow_grid_projection_plan(
         rows=rows,
         hidden_events=tuple(request.system.hidden_events),
         metrics=metrics,
         left=left,
-        lyric_text_by_voice=lyric_text_by_voice,
-        grid_lyric_text_by_voice=grid_lyric_text_by_voice,
+        lyric_text_by_voice=lyrics,
+        grid_lyric_text_by_voice=grid_lyrics,
     )
-    if early_grid_plan is None:
-        early_grid_plan = _ordinary_grid_plan(
-            rows=rows, metrics=metrics, left=left, lyric_text_by_voice=grid_lyric_text_by_voice
+    if plan is None:
+        plan = _ordinary_grid_plan(
+            rows=rows, metrics=metrics, left=left, lyric_text_by_voice=grid_lyrics
         )
-    if early_grid_plan is not None:
-        project_shared_system(early_grid_plan)
-        return early_grid_plan
-    (
-        profile_admission,
-        lyric_text_by_voice,
-        uses_compound_dual_verse_profile_grid,
-        preserve_compound_dual_verse_terminal_reserve,
-    ) = _prepare_compound_dual_verse_profile(
-        admission,
-        classification,
-        rows=rows,
-        visible_lyric_rows=visible_lyric_rows,
-        grid_lyric_text_by_voice=grid_lyric_text_by_voice,
+    if plan is not None:
+        project_shared_system(plan)
+        return plan
+
+    visible = list(classification.visible_lyric_rows)
+    dual_verse = uses_compound_dual_verse_lyric_profile_grid(
+        rows, visible,
+        uses_primary_dual_verse_compound_grid=classification.uses_primary_dual_verse_compound_grid,
+        grid_lyric_text_by_voice=grid_lyrics,
     )
-    (
-        raw_profile_result,
-        profiles,
-        uses_single_lyric_rhythm_grid,
-        authority_state,
-    ) = _prepare_shared_authority(
-        profile_admission,
-        classification,
-        rows=rows,
+    if dual_verse:
+        lyrics = {row[0].voice: grid_lyrics.get(row[0].voice, {}) for row in rows}
+        admission = replace(admission, lyric_text_by_voice=lyrics)
+    preserve_terminal = uses_compound_dual_verse_terminal_reserve_grid(
+        rows, uses_compound_dual_verse_lyric_profile_grid=dual_verse
+    )
+    raw, profiles, single_rhythm = prepare_shared_profiles(
+        admission, classification, metrics=metrics, left=left
+    )
+    policy = raw.policy
+    authority = build_shared_authority_state(
+        rows, profiles,
         metrics=metrics,
         left=left,
-        lyric_text_by_voice=lyric_text_by_voice,
+        lyric_text_by_voice=lyrics,
         primary_system_verse_count=primary_system_verse_count,
-        uses_unequal_slot_duration_grid=uses_unequal_slot_duration_grid,
+        punctuation_indices_by_row=list(raw.punctuation_indices_by_row),
+        terminal_punctuation_by_row=list(raw.terminal_punctuation_by_row),
+        skip_indices_by_row=list(raw.skip_indices_by_row),
+        skip_connector_indices_by_row=list(raw.skip_connector_indices_by_row),
+        uses_single_lyric_rhythm_grid=single_rhythm,
+        uses_shifted_voice_grid=policy.uses_shifted_voice_grid,
+        uses_compact_four_voice_grid=policy.uses_compact_four_voice_grid,
+        uses_unequal_slot_duration_grid=classification.uses_unequal_slot_duration_grid,
         uses_multi_voice_heterogeneous_authority_grid=(
-            uses_multi_voice_heterogeneous_authority_grid
+            classification.uses_multi_voice_heterogeneous_authority_grid
         ),
-        preserve_compound_dual_verse_terminal_reserve=(
-            preserve_compound_dual_verse_terminal_reserve
+        preserve_compound_dual_verse_terminal_reserve=preserve_terminal,
+    )
+    profiles, widths = apply_shared_dotted_system_reserve(
+        rows, authority.profiles, authority.reconciled_widths,
+        lyric_text_by_voice=lyrics, time_sig=metrics.time_sig,
+    )
+    phrase = apply_phrase_pattern_policies(
+        rows, profiles, widths,
+        left=left,
+        visible_lyric_profile_indices=authority.visible_indices,
+        lyric_text_by_voice=lyrics,
+    )
+    profiles, widths = apply_phrase_transition_policies(
+        rows, phrase.profiles, phrase.reconciled_widths,
+        left=left,
+        visible_lyric_profile_indices=authority.visible_indices,
+        lyric_text_by_voice=lyrics,
+        uses_two_voice_five_measure_lyric_grid=phrase.uses_two_voice_five_measure_lyric_grid,
+        uses_two_voice_call_response_lyric_grid=phrase.uses_two_voice_call_response_lyric_grid,
+        uses_two_voice_tied_response_lyric_grid=phrase.uses_two_voice_tied_response_lyric_grid,
+    )
+    profiles, widths, aligned = apply_post_authority_reserves(
+        rows, profiles, list(raw.profiles), widths,
+        metrics=metrics,
+        left=left,
+        lyric_text_by_voice={voice: dict(text) for voice, text in lyrics.items()},
+        visible_lyric_rows=visible,
+        visible_lyric_profile_indices=authority.visible_indices,
+        dual_verse_ascii_authority_indices=classification.dual_verse_ascii_authority_indices,
+        multi_voice_ascii_authority_indices=classification.multi_voice_ascii_authority_indices,
+        uses_primary_compound_beat_grid=classification.uses_primary_compound_beat_grid,
+        uses_primary_lyric_parallel_grid=authority.uses_primary_lyric_parallel_grid,
+        uses_five_measure_shared_grid=policy.uses_five_measure_grid,
+        uses_compact_four_voice_grid=policy.uses_compact_four_voice_grid,
+        uses_single_lyric_rhythm_grid=single_rhythm,
+        uses_two_voice_dual_verse_ascii_grid=classification.uses_two_voice_dual_verse_ascii_grid,
+        uses_multi_voice_ascii_mixed_rhythm_grid=(
+            classification.uses_multi_voice_ascii_mixed_rhythm_grid
         ),
+        uses_primary_ascii_dual_verse_dsb_grid=authority.uses_primary_ascii_dual_verse_dsb_grid,
+        uses_compound_aligned_two_voice_lyric_grid=(
+            policy.uses_compound_aligned_two_voice_lyric_grid
+        ),
+        uses_compound_dual_verse_lyric_profile_grid=dual_verse,
     )
-    profiles = authority_state.profiles
-    reconciled_widths = authority_state.reconciled_widths
-    skip_indices_by_row = list(raw_profile_result.skip_indices_by_row)
-    uses_compact_four_voice_grid = raw_profile_result.policy.uses_compact_four_voice_grid
-    uses_compound_aligned_two_voice_lyric_grid = (
-        raw_profile_result.policy.uses_compound_aligned_two_voice_lyric_grid
+    profiles, widths = apply_terminal_reserve_policies(
+        rows, profiles, list(raw.profiles), widths,
+        visible_lyric_profile_indices=authority.visible_indices,
+        uses_two_authority_dotted_grid=authority.uses_two_authority_dotted_grid,
+        uses_one_authority_terminal_grid=authority.uses_one_authority_terminal_grid,
+        uses_merged_four_row_grid=admission.uses_merged_four_row_grid,
+        uses_compact_four_voice_grid=policy.uses_compact_four_voice_grid,
     )
-    profiles, reconciled_widths = apply_shared_dotted_system_reserve(
-        rows,
-        profiles,
-        reconciled_widths,
-        lyric_text_by_voice=lyric_text_by_voice,
-        time_sig=metrics.time_sig,
+    profiles, widths = apply_alternating_four_voice_policies(
+        rows, profiles, widths, visible_lyric_rows=visible, time_sig=metrics.time_sig
     )
-    visible_lyric_profile_indices = authority_state.visible_indices
-    uses_primary_ascii_dual_verse_dsb_grid = (
-        authority_state.uses_primary_ascii_dual_verse_dsb_grid
+    projection_policy = SharedProjectionPolicy(
+        mixed_origin_four_voice_grid=admission.mixed_origin_four_voice_grid,
+        uses_primary_modified_ending_grid=authority.uses_primary_modified_ending_grid,
+        uses_primary_parallel_voice_denominator=authority.uses_primary_parallel_voice_denominator,
+        uses_dominant_primary_lyric_grid=authority.uses_dominant_primary_lyric_grid,
+        uses_primary_lyric_parallel_grid=authority.uses_primary_lyric_parallel_grid,
+        uses_two_voice_tied_response_lyric_grid=phrase.uses_two_voice_tied_response_lyric_grid,
+        primary_call_response_starts_with_two_rests=(
+            phrase.primary_call_response_starts_with_two_rests
+        ),
+        uses_compound_aligned_two_voice_lyric_grid=(
+            policy.uses_compound_aligned_two_voice_lyric_grid
+        ),
+        uses_compact_four_voice_grid=policy.uses_compact_four_voice_grid,
+        uses_shared_first_onset_grace_anchor=admission.uses_shared_first_onset_grace_anchor,
+        first_onset_grace_anchor_width=admission.first_onset_grace_anchor_width,
+        uses_multi_lyric_three_voice_grid=authority.uses_multi_lyric_three_voice_grid,
+        uses_three_authority_dotted_grid=authority.uses_three_authority_dotted_grid,
+        uses_two_voice_five_measure_lyric_grid=phrase.uses_two_voice_five_measure_lyric_grid,
+        uses_primary_compound_beat_grid=classification.uses_primary_compound_beat_grid,
+        uses_four_beat_refinement_grid=authority.uses_four_beat_refinement_grid,
+        uses_lyricless_coarse_secondary_grid=authority.uses_lyricless_coarse_secondary_grid,
+        uses_single_lyric_aligned_slot_grid=aligned,
     )
-    uses_primary_lyric_parallel_grid = authority_state.uses_primary_lyric_parallel_grid
-    uses_multi_lyric_three_voice_grid = authority_state.uses_multi_lyric_three_voice_grid
-    uses_three_authority_dotted_grid = authority_state.uses_three_authority_dotted_grid
-    uses_two_authority_dotted_grid = authority_state.uses_two_authority_dotted_grid
-    uses_one_authority_terminal_grid = authority_state.uses_one_authority_terminal_grid
-    uses_primary_modified_ending_grid = authority_state.uses_primary_modified_ending_grid
-    uses_primary_parallel_voice_denominator = (
-        authority_state.uses_primary_parallel_voice_denominator
-    )
-    uses_four_beat_refinement_grid = authority_state.uses_four_beat_refinement_grid
-    uses_dominant_primary_lyric_grid = authority_state.uses_dominant_primary_lyric_grid
-    uses_lyricless_coarse_secondary_grid = (
-        authority_state.uses_lyricless_coarse_secondary_grid
-    )
-    phrase_pattern_state = apply_phrase_pattern_policies(
-        rows,
-        profiles,
-        reconciled_widths,
-        left=left,
-        visible_lyric_profile_indices=visible_lyric_profile_indices,
-        lyric_text_by_voice=lyric_text_by_voice,
-    )
-    profiles = phrase_pattern_state.profiles
-    reconciled_widths = phrase_pattern_state.reconciled_widths
-    uses_two_voice_five_measure_lyric_grid = (
-        phrase_pattern_state.uses_two_voice_five_measure_lyric_grid
-    )
-    uses_two_voice_call_response_lyric_grid = (
-        phrase_pattern_state.uses_two_voice_call_response_lyric_grid
-    )
-    uses_two_voice_tied_response_lyric_grid = (
-        phrase_pattern_state.uses_two_voice_tied_response_lyric_grid
-    )
-    primary_call_response_starts_with_two_rests = (
-        phrase_pattern_state.primary_call_response_starts_with_two_rests
-    )
-    profiles, reconciled_widths = apply_phrase_transition_policies(
-        rows,
-        profiles,
-        reconciled_widths,
-        left=left,
-        visible_lyric_profile_indices=visible_lyric_profile_indices,
-        lyric_text_by_voice=lyric_text_by_voice,
-        uses_two_voice_five_measure_lyric_grid=uses_two_voice_five_measure_lyric_grid,
-        uses_two_voice_call_response_lyric_grid=uses_two_voice_call_response_lyric_grid,
-        uses_two_voice_tied_response_lyric_grid=uses_two_voice_tied_response_lyric_grid,
-    )
-    profiles, reconciled_widths, uses_single_lyric_aligned_slot_grid = (
-        apply_post_authority_reserves(
-            rows,
-            profiles,
-            list(raw_profile_result.profiles),
-            reconciled_widths,
-            metrics=metrics,
-            left=left,
-            lyric_text_by_voice={
-                voice: dict(text_by_event)
-                for voice, text_by_event in lyric_text_by_voice.items()
-            },
-            visible_lyric_rows=visible_lyric_rows,
-            visible_lyric_profile_indices=visible_lyric_profile_indices,
-            dual_verse_ascii_authority_indices=dual_verse_ascii_authority_indices,
-            multi_voice_ascii_authority_indices=multi_voice_ascii_authority_indices,
-            uses_primary_compound_beat_grid=uses_primary_compound_beat_grid,
-            uses_primary_lyric_parallel_grid=uses_primary_lyric_parallel_grid,
-            uses_five_measure_shared_grid=raw_profile_result.policy.uses_five_measure_grid,
-            uses_compact_four_voice_grid=raw_profile_result.policy.uses_compact_four_voice_grid,
-            uses_single_lyric_rhythm_grid=uses_single_lyric_rhythm_grid,
-            uses_two_voice_dual_verse_ascii_grid=uses_two_voice_dual_verse_ascii_grid,
-            uses_multi_voice_ascii_mixed_rhythm_grid=(
-                uses_multi_voice_ascii_mixed_rhythm_grid
-            ),
-            uses_primary_ascii_dual_verse_dsb_grid=(
-                uses_primary_ascii_dual_verse_dsb_grid
-            ),
-            uses_compound_aligned_two_voice_lyric_grid=(
-                uses_compound_aligned_two_voice_lyric_grid
-            ),
-            uses_compound_dual_verse_lyric_profile_grid=(
-                uses_compound_dual_verse_profile_grid
-            ),
-        )
-    )
-    profiles, reconciled_widths = apply_terminal_reserve_policies(
-        rows,
-        profiles,
-        list(raw_profile_result.profiles),
-        reconciled_widths,
-        visible_lyric_profile_indices=visible_lyric_profile_indices,
-        uses_two_authority_dotted_grid=uses_two_authority_dotted_grid,
-        uses_one_authority_terminal_grid=uses_one_authority_terminal_grid,
-        uses_merged_four_row_grid=uses_merged_four_row_grid,
-        uses_compact_four_voice_grid=raw_profile_result.policy.uses_compact_four_voice_grid,
-    )
-    profiles, reconciled_widths = apply_alternating_four_voice_policies(
-        rows, profiles, reconciled_widths,
-        visible_lyric_rows=visible_lyric_rows, time_sig=metrics.time_sig,
-    )
-    shared_projection_plan = build_shared_projection_plan(
+    plan = build_shared_projection_plan(
         SharedProjectionRequest(
             rows=rows,
             profiles=profiles,
-            reconciled_widths=reconciled_widths,
+            reconciled_widths=widths,
             metrics=metrics,
             left=left,
             origin_offset=relative_origin_offset(left, metrics),
-            lyric_text_by_voice=lyric_text_by_voice,
-            shared_grace_raw=shared_grace_raw,
-            skip_indices_by_row=skip_indices_by_row,
-            shared_leading_accidental_reserve=shared_leading_accidental_reserve,
-            policy=SharedProjectionPolicy(
-                mixed_origin_four_voice_grid=mixed_origin_four_voice_grid,
-                uses_primary_modified_ending_grid=uses_primary_modified_ending_grid,
-                uses_primary_parallel_voice_denominator=(
-                    uses_primary_parallel_voice_denominator
-                ),
-                uses_dominant_primary_lyric_grid=uses_dominant_primary_lyric_grid,
-                uses_primary_lyric_parallel_grid=uses_primary_lyric_parallel_grid,
-                uses_two_voice_tied_response_lyric_grid=(
-                    uses_two_voice_tied_response_lyric_grid
-                ),
-                primary_call_response_starts_with_two_rests=(
-                    primary_call_response_starts_with_two_rests
-                ),
-                uses_compound_aligned_two_voice_lyric_grid=(
-                    uses_compound_aligned_two_voice_lyric_grid
-                ),
-                uses_compact_four_voice_grid=uses_compact_four_voice_grid,
-                uses_shared_first_onset_grace_anchor=uses_shared_first_onset_grace_anchor,
-                first_onset_grace_anchor_width=first_onset_grace_anchor_width,
-                uses_multi_lyric_three_voice_grid=uses_multi_lyric_three_voice_grid,
-                uses_three_authority_dotted_grid=uses_three_authority_dotted_grid,
-                uses_two_voice_five_measure_lyric_grid=(
-                    uses_two_voice_five_measure_lyric_grid
-                ),
-                uses_primary_compound_beat_grid=uses_primary_compound_beat_grid,
-                uses_four_beat_refinement_grid=uses_four_beat_refinement_grid,
-                uses_lyricless_coarse_secondary_grid=uses_lyricless_coarse_secondary_grid,
-                uses_single_lyric_aligned_slot_grid=uses_single_lyric_aligned_slot_grid,
-            ),
+            lyric_text_by_voice=lyrics,
+            shared_grace_raw=admission.grace_raw_by_voice,
+            skip_indices_by_row=list(raw.skip_indices_by_row),
+            shared_leading_accidental_reserve=classification.shared_leading_accidental_reserve,
+            policy=projection_policy,
         )
     )
-    if shared_projection_plan is None:
+    if plan is None:
         return None
-    project_shared_system(shared_projection_plan)
-    if uses_leading_two_voice_grid:
-        _project_sparse_leading_rows(
-            voice_rows, metrics=metrics, left=left, lyric_text_by_voice=lyric_text_by_voice
+    project_shared_system(plan)
+    if admission.uses_leading_two_voice_grid:
+        project_sparse_leading_rows_from_continuation(
+            list(admission.voice_rows), metrics=metrics, left=left,
+            lyric_text_by_voice={voice: dict(text) for voice, text in lyrics.items()},
         )
-    return shared_projection_plan
-
-
-def _prepare_compound_dual_verse_profile(
-    admission: SharedSystemAdmission,
-    classification: SharedSystemClassification,
-    *,
-    rows: list[list[LayoutEvent]],
-    visible_lyric_rows: list[bool],
-    grid_lyric_text_by_voice: LyricTextByVoice,
-) -> tuple[SharedSystemAdmission, LyricTextByVoice, bool, bool]:
-    uses_profile = uses_compound_dual_verse_lyric_profile_grid(
-        rows,
-        visible_lyric_rows,
-        uses_primary_dual_verse_compound_grid=(
-            classification.uses_primary_dual_verse_compound_grid
-        ),
-        grid_lyric_text_by_voice=grid_lyric_text_by_voice,
-    )
-    profile_lyrics = (
-        {
-            row[0].voice: grid_lyric_text_by_voice.get(row[0].voice, {})
-            for row in rows
-        }
-        if uses_profile
-        else admission.lyric_text_by_voice
-    )
-    profile_admission = (
-        replace(admission, lyric_text_by_voice=profile_lyrics)
-        if uses_profile
-        else admission
-    )
-    preserve_terminal = uses_compound_dual_verse_terminal_reserve_grid(
-        rows,
-        uses_compound_dual_verse_lyric_profile_grid=uses_profile,
-    )
-    return (
-        profile_admission,
-        profile_admission.lyric_text_by_voice,
-        uses_profile,
-        preserve_terminal,
-    )
-
-
-def _prepare_shared_authority(
-    admission: SharedSystemAdmission,
-    classification: SharedSystemClassification,
-    *,
-    rows: list[list[LayoutEvent]],
-    metrics: PageMetrics,
-    left: float,
-    lyric_text_by_voice: LyricTextByVoice,
-    primary_system_verse_count: int,
-    uses_unequal_slot_duration_grid: bool,
-    uses_multi_voice_heterogeneous_authority_grid: bool,
-    preserve_compound_dual_verse_terminal_reserve: bool,
-) -> tuple[SharedRawProfiles, list[LegacyIntrinsicProfile], bool, SharedAuthorityState]:
-    raw_profile_result, profiles, uses_single_lyric_rhythm_grid = prepare_shared_profiles(
-        admission,
-        classification,
-        metrics=metrics,
-        left=left,
-    )
-    authority_state = build_shared_authority_state(
-        rows,
-        profiles,
-        metrics=metrics,
-        left=left,
-        lyric_text_by_voice=lyric_text_by_voice,
-        primary_system_verse_count=primary_system_verse_count,
-        punctuation_indices_by_row=list(raw_profile_result.punctuation_indices_by_row),
-        terminal_punctuation_by_row=list(raw_profile_result.terminal_punctuation_by_row),
-        skip_indices_by_row=list(raw_profile_result.skip_indices_by_row),
-        skip_connector_indices_by_row=list(raw_profile_result.skip_connector_indices_by_row),
-        uses_single_lyric_rhythm_grid=uses_single_lyric_rhythm_grid,
-        uses_shifted_voice_grid=raw_profile_result.policy.uses_shifted_voice_grid,
-        uses_compact_four_voice_grid=raw_profile_result.policy.uses_compact_four_voice_grid,
-        uses_unequal_slot_duration_grid=uses_unequal_slot_duration_grid,
-        uses_multi_voice_heterogeneous_authority_grid=(
-            uses_multi_voice_heterogeneous_authority_grid
-        ),
-        preserve_compound_dual_verse_terminal_reserve=(
-            preserve_compound_dual_verse_terminal_reserve
-        ),
-    )
-    return raw_profile_result, profiles, uses_single_lyric_rhythm_grid, authority_state
-
-
-def _project_sparse_leading_rows(
-    voice_rows: list[list[list[LayoutEvent]]],
-    *,
-    metrics: PageMetrics,
-    left: float,
-    lyric_text_by_voice: LyricTextByVoice,
-) -> None:
-    project_sparse_leading_rows_from_continuation(
-        voice_rows,
-        metrics=metrics,
-        left=left,
-        lyric_text_by_voice={
-            voice: dict(text_by_event)
-            for voice, text_by_event in lyric_text_by_voice.items()
-        },
-    )
+    return plan
 
 
 def _ordinary_grid_plan(
