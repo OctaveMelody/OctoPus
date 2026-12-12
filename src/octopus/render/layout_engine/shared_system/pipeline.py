@@ -120,7 +120,7 @@ def run_shared_system_pipeline(
         classification.uses_multi_voice_heterogeneous_authority_grid
     )
     uses_primary_compound_beat_grid = classification.uses_primary_compound_beat_grid
-    early_grid_plan = _try_early_grid_projection(
+    early_grid_plan = build_dsb_shadow_grid_projection_plan(
         rows=rows,
         hidden_events=tuple(request.system.hidden_events),
         metrics=metrics,
@@ -128,7 +128,12 @@ def run_shared_system_pipeline(
         lyric_text_by_voice=lyric_text_by_voice,
         grid_lyric_text_by_voice=grid_lyric_text_by_voice,
     )
+    if early_grid_plan is None:
+        early_grid_plan = _ordinary_grid_plan(
+            rows=rows, metrics=metrics, left=left, lyric_text_by_voice=grid_lyric_text_by_voice
+        )
     if early_grid_plan is not None:
+        project_shared_system(early_grid_plan)
         return early_grid_plan
     (
         profile_admission,
@@ -436,41 +441,14 @@ def _project_sparse_leading_rows(
     )
 
 
-def _try_early_grid_projection(
-    *,
-    rows: list[list[LayoutEvent]],
-    hidden_events: tuple[LayoutEvent, ...],
-    metrics: PageMetrics,
-    left: float,
-    lyric_text_by_voice: LyricTextByVoice,
-    grid_lyric_text_by_voice: LyricTextByVoice,
-) -> SharedProjectionPlan | None:
-    dsb_plan = _try_dsb_shadow_grid_projection(
-        rows=rows,
-        hidden_events=hidden_events,
-        metrics=metrics,
-        left=left,
-        lyric_text_by_voice=lyric_text_by_voice,
-        grid_lyric_text_by_voice=grid_lyric_text_by_voice,
-    )
-    if dsb_plan is not None:
-        return dsb_plan
-    return _try_grid_owned_projection(
-        rows=rows,
-        metrics=metrics,
-        left=left,
-        lyric_text_by_voice=grid_lyric_text_by_voice,
-    )
-
-
-def _try_grid_owned_projection(
+def _ordinary_grid_plan(
     *,
     rows: list[list[LayoutEvent]],
     metrics: PageMetrics,
     left: float,
     lyric_text_by_voice: LyricTextByVoice,
 ) -> SharedProjectionPlan | None:
-    """Enroll and project the group on the shared duration grid when eligible."""
+    """Build a duration grid for eligible groups without a temporary-voice plan."""
 
     if not _eligible_for_grid_owned_projection(
         rows, left=left, time_sig=metrics.time_sig
@@ -497,40 +475,12 @@ def _try_grid_owned_projection(
             or uses_three_voice_dotted_primary_lyric_grid(rows, lyric_text_by_voice)
         ):
             return None
-    plan = build_grid_owned_projection_plan(
+    return build_grid_owned_projection_plan(
         rows=rows,
         metrics=metrics,
         left=left,
         lyric_text_by_voice=lyric_text_by_voice,
     )
-    if plan is None:
-        return None
-    project_shared_system(plan)
-    return plan
-
-
-def _try_dsb_shadow_grid_projection(
-    *,
-    rows: list[list[LayoutEvent]],
-    hidden_events: tuple[LayoutEvent, ...],
-    metrics: PageMetrics,
-    left: float,
-    lyric_text_by_voice: LyricTextByVoice,
-    grid_lyric_text_by_voice: LyricTextByVoice,
-) -> SharedProjectionPlan | None:
-    """Enroll the complete one-measure visible-plus-shadow DSB family."""
-    plan = build_dsb_shadow_grid_projection_plan(
-        rows=rows,
-        hidden_events=hidden_events,
-        metrics=metrics,
-        left=left,
-        lyric_text_by_voice=lyric_text_by_voice,
-        grid_lyric_text_by_voice=grid_lyric_text_by_voice,
-    )
-    if plan is None:
-        return None
-    project_shared_system(plan)
-    return plan
 
 
 def _eligible_for_grid_owned_projection(

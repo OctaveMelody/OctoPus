@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from fractions import Fraction
-
 from octopus.render.core.layout_types import LayoutEvent, PageMetrics
 from octopus.render.layout_engine.grid.beat_grid import (
     SharedGridRow,
@@ -101,39 +99,29 @@ def build_dsb_shadow_grid_projection_plan(
     lyric_text_by_voice: LyricTextByVoice,
     grid_lyric_text_by_voice: LyricTextByVoice | None = None,
 ) -> SharedProjectionPlan | None:
-    """Build a typed complete or coherent mixed-length DSB shadow-owner projection."""
+    """Select the first supported temporary-voice grid and fit it to the system."""
 
+    if not hidden_events:
+        return None
     shadow_grid = build_complete_midrow_dsb_shadow_grid(rows, hidden_events)
-    request_lyric_text_by_voice = lyric_text_by_voice
     if shadow_grid is None:
         shadow_grid = build_coherent_mixed_dsb_shadow_grid(rows, hidden_events)
     if shadow_grid is None:
-        request_lyric_text_by_voice = (
-            grid_lyric_text_by_voice
-            if grid_lyric_text_by_voice is not None
-            else lyric_text_by_voice
-        )
-        shadow_grid = build_alternating_dual_verse_trailing_dsb_shadow_grid(
-            rows,
-            hidden_events,
-            left=left,
-            lyric_text_by_voice=request_lyric_text_by_voice,
-        )
-    if shadow_grid is None:
-        shadow_grid = build_four_row_six_measure_trailing_dsb_shadow_grid(
-            rows,
-            hidden_events,
-            left=left,
-            lyric_text_by_voice=request_lyric_text_by_voice,
-        )
+        if grid_lyric_text_by_voice is not None:
+            lyric_text_by_voice = grid_lyric_text_by_voice
+        for build_trailing in (
+            build_alternating_dual_verse_trailing_dsb_shadow_grid,
+            build_four_row_six_measure_trailing_dsb_shadow_grid,
+        ):
+            shadow_grid = build_trailing(
+                rows, hidden_events, left=left, lyric_text_by_voice=lyric_text_by_voice
+            )
+            if shadow_grid is not None:
+                break
     if shadow_grid is None:
         return None
     right = float(metrics.width - metrics.margin_right + 3)
-    denominator = (
-        shadow_grid.projection.natural_width
-        + shadow_grid.total_reserve
-        + Fraction(25)
-    )
+    denominator = shadow_grid.projection.natural_width + shadow_grid.total_reserve + 25
     scale = (right - left + 14.0) / float(denominator)
     if scale >= 20.0 / 13.0:
         return None
@@ -141,7 +129,7 @@ def build_dsb_shadow_grid_projection_plan(
         rows=rows,
         metrics=metrics,
         left=left,
-        lyric_text_by_voice=request_lyric_text_by_voice,
+        lyric_text_by_voice=lyric_text_by_voice,
     )
     return SharedProjectionPlan(
         request=request,
