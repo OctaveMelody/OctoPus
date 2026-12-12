@@ -12,6 +12,7 @@ from ..layout_engine.visibility import is_bz_placeholder_event
 from .annotations import _inline_time_signature
 from .elements import SvgElement, _format_reference_number
 from .layout_types import LayoutEvent, LayoutPage
+from .source_timing import duration_marker_in_event as _duration_marker_in_event
 
 MAX_DURATION_LINE_LEVEL = 4
 
@@ -374,14 +375,6 @@ def _hidden_block_identity(item: LayoutEvent) -> tuple[str, ...]:
         construct_id
         for construct_id in item.event.construct_ids
         if ":block:" in construct_id
-    )
-
-
-def _duration_marker_in_event(event: MusicEvent, marker: str) -> bool:
-    return any(
-        marker in text
-        for text in (event.source_code, event.render_code, event.code, event.raw)
-        if text
     )
 
 

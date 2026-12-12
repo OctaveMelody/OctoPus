@@ -7,6 +7,7 @@ from fractions import Fraction
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent, PageMetrics
+from ...core.source_timing import duration_marker_in_event
 from .. import streams
 from ..duration_groups import duration_group_positions
 from ..hidden.hidden_streams import event_duration_fraction
@@ -32,90 +33,49 @@ def build_legacy_intrinsic_profile(
     dual-verse clearance), duration-group membership/terminals, and wide-glyph
     overflow. The resulting profile is the baseline that authority/reserve policies
     adjust; its fields are evidence-pinned to the reference output."""
-    uses_compound_meter = streams.uses_compound_meter(metrics.time_sig)
-    uses_compact_latin_bilingual_profile = (
-        _is_compact_latin_bilingual_profile(metrics, lyric_text_by_event)
-        if compact_latin_bilingual is None
-        else compact_latin_bilingual
+    compound = streams.uses_compound_meter(metrics.time_sig)
+    compact = compact_latin_bilingual
+    if compact is None:
+        compact = _is_compact_latin_bilingual_profile(metrics, lyric_text_by_event)
+    lyrics, latin_clearance = profile.collect_intrinsic_lyric_inputs(row, lyric_text_by_event)
+    members, terminals = duration_group_positions(
+        row, beat_duration=streams.meter_beat_duration(metrics.time_sig)
     )
-    lyric_texts_by_position, latin_clearance = profile.collect_intrinsic_lyric_inputs(
-        row, lyric_text_by_event
-    )
-    duration_group_members, duration_group_terminals = duration_group_positions(
-        row,
-        beat_duration=streams.meter_beat_duration(metrics.time_sig),
-    )
-    if uses_compound_meter:
-        duration_group_terminals = _suppress_in_hook_span_terminals(
-            row,
-            duration_group_members,
-            duration_group_terminals,
-        )
-    left_hook_group_terminals = _legacy_left_hook_group_terminals(
-        row,
-        duration_group_members=duration_group_members,
-        duration_group_terminals=duration_group_terminals,
-        uses_compound_meter=uses_compound_meter,
-    )
-    row_spanning_hooks = (
-        "zkh" in row[0].event.decorations
-        and "ykh" in row[-2].event.decorations
-    )
-    connector_split_positions = frozenset(
-        index
-        for index in range(len(row) - 1)
-        if _is_legacy_connector_split(
-            row,
-            index,
-            duration_group_members=duration_group_members,
-            duration_group_terminals=duration_group_terminals,
-            lyric_texts=lyric_texts_by_position[index],
-            lyric_texts_by_position=lyric_texts_by_position,
-            uses_compound_meter=uses_compound_meter,
-        )
-    )
+    terminals, hooks, splits = _group_spacing(row, members, terminals, lyrics, compound)
     widths = assemble_intrinsic_widths(
         row,
-        lyric_texts_by_position,
-        duration_group_members=duration_group_members,
-        duration_group_terminals=duration_group_terminals,
+        lyrics,
+        duration_group_members=members,
+        duration_group_terminals=terminals,
         lyric_size=metrics.lyric_size,
-        uses_compact_latin_bilingual_profile=uses_compact_latin_bilingual_profile,
+        uses_compact_latin_bilingual_profile=compact,
         uses_latin_dual_verse_clearance=latin_clearance,
-        connector_split_positions=connector_split_positions,
-        left_hook_group_terminals=left_hook_group_terminals,
-        row_spanning_hooks=row_spanning_hooks,
-        uses_compound_meter=uses_compound_meter,
+        connector_split_positions=splits,
+        left_hook_group_terminals=hooks,
+        row_spanning_hooks="zkh" in row[0].event.decorations and "ykh" in row[-2].event.decorations,
+        uses_compound_meter=compound,
         shares_barline_columns=shares_barline_columns,
     )
     extension_release = closed_extension_terminal_release(
         row,
-        lyric_texts_by_position,
+        lyrics,
         shares_barline_columns=shares_barline_columns,
     )
-    uses_pickup_second_ending_overlay = profile.uses_pickup_second_ending_overlay(row)
-    profile.apply_pickup_overlay_width_correction(
-        widths,
-        enabled=uses_pickup_second_ending_overlay,
-    )
-    for index, item in enumerate(row[:-2]):
-        next_item = row[index + 1]
+    pickup = profile.uses_pickup_second_ending_overlay(row)
+    profile.apply_pickup_overlay_width_correction(widths, enabled=pickup)
+    for i in range(1, len(row) - 2):
+        event, following = row[i].event, row[i + 1].event
         if (
-            "(" in item.event.code
-            and ")" in next_item.event.code
-            and item.event.duration_slashes
-            == next_item.event.duration_slashes
-            and index + 1 in duration_group_terminals
-            and index > 0
-            and row[index - 1].event.accidental is not None
-            and _has_single_cjk_lyric_anchor(lyric_texts_by_position[index])
-            and not any(lyric_texts_by_position[index + 1])
+            "(" in event.code and ")" in following.code
+            and event.duration_slashes == following.duration_slashes
+            and i + 1 in terminals and row[i - 1].event.accidental is not None
+            and _has_single_cjk_lyric_anchor(lyrics[i]) and not any(lyrics[i + 1])
         ):
-            widths[index] -= 3.6
-            widths[index + 1] += 3.6
+            widths[i] -= 3.6
+            widths[i + 1] += 3.6
     profile.apply_cjk_dual_verse_width_adjustments(
         widths,
-        lyric_texts_by_position,
+        lyrics,
         lyric_size=metrics.lyric_size,
         enabled=_uses_cjk_dual_verse_four_four_grid(metrics, lyric_text_by_event),
     )
@@ -128,99 +88,77 @@ def build_legacy_intrinsic_profile(
     profile.apply_dsb_overlay_width_corrections(
         widths,
         row,
-        lyric_texts_by_position,
-        uses_compound_meter=uses_compound_meter,
+        lyrics,
+        uses_compound_meter=compound,
         uses_latin_dual_verse_clearance=latin_clearance,
     )
-    terminal_accidental_reserve = 0.0
+    reserve = 0.0
     for index, item in enumerate(row[:-1]):
         if index == 0 or item.event.accidental is None:
             continue
-        reserve_destination = profile.classify_accidental_reserve_destination(
+        destination = profile.classify_accidental_reserve_destination(
             row,
             index,
-            duration_group_terminals=duration_group_terminals,
-            lyric_texts_by_position=lyric_texts_by_position,
-            uses_compound_meter=uses_compound_meter,
-            uses_compact_latin_bilingual_profile=uses_compact_latin_bilingual_profile,
+            duration_group_terminals=terminals,
+            lyric_texts_by_position=lyrics,
+            uses_compound_meter=compound,
+            uses_compact_latin_bilingual_profile=compact,
             left=left,
             has_single_cjk_lyric_anchor=_has_single_cjk_lyric_anchor,
         )
-        terminal_accidental_reserve = profile.apply_accidental_reserve_mutation(
+        reserve = profile.apply_accidental_reserve_mutation(
             widths,
             row,
             index,
-            reserve_destination,
-            lyric_texts_by_position=lyric_texts_by_position,
-            uses_compact_latin_bilingual_profile=uses_compact_latin_bilingual_profile,
-            terminal_accidental_reserve=terminal_accidental_reserve,
+            destination,
+            lyric_texts_by_position=lyrics,
+            uses_compact_latin_bilingual_profile=compact,
+            terminal_accidental_reserve=reserve,
         )
     profile.apply_compound_accidental_continuation_correction(
         widths,
         row,
-        uses_compound_meter=uses_compound_meter,
+        uses_compound_meter=compound,
     )
-    uses_rit_extension_terminator = terminal.uses_rit_extension_terminator(row)
-    final_bar_width, default_terminal_event_width = terminal.classify_terminal_profile_widths(
-        row,
-        left=left,
-        note_start_x=metrics.note_start_x,
-        uses_compound_meter=uses_compound_meter,
-        uses_rit_extension_terminator=uses_rit_extension_terminator,
+    final_bar_width, default = terminal.classify_terminal_profile_widths(
+        row, left=left, note_start_x=metrics.note_start_x, uses_compound_meter=compound,
+        uses_rit_extension_terminator=terminal.uses_rit_extension_terminator(row),
     )
-    terminal_lyrics = profile.terminal_lyric_texts(row, lyric_text_by_event)
-    has_any_lyric_text, has_dual_verse = profile.classify_intrinsic_lyric_flags(
-        lyric_text_by_event,
-    )
-    terminal_event_width = terminal.select_terminal_lyric_width(
-        row,
-        terminal_lyric_texts=terminal_lyrics,
-        default_width=default_terminal_event_width,
-        terminal_accidental_reserve=terminal_accidental_reserve,
+    has_text, dual = profile.classify_intrinsic_lyric_flags(lyric_text_by_event)
+    terminal_width = terminal.select_terminal_lyric_width(
+        row, terminal_lyric_texts=lyrics[-2], default_width=default,
+        terminal_accidental_reserve=reserve,
         is_two_four_meter=streams.first_meter(metrics.time_sig) == (2, 4),
-        uses_compound_meter=uses_compound_meter,
-        has_any_lyric_text=has_any_lyric_text,
-        has_dual_verse=has_dual_verse,
-        left_hook_group_terminals=left_hook_group_terminals,
-        has_single_cjk_lyric_anchor=_has_single_cjk_lyric_anchor,
+        uses_compound_meter=compound, has_any_lyric_text=has_text, has_dual_verse=dual,
+        left_hook_group_terminals=hooks, has_single_cjk_lyric_anchor=_has_single_cjk_lyric_anchor,
     )
-    denominator_adjustment = profile.source_shape_denominator_adjustment(
-        row,
-        uses_pickup_second_ending_overlay=uses_pickup_second_ending_overlay,
+    adjustment = profile.source_shape_denominator_adjustment(
+        row, uses_pickup_second_ending_overlay=pickup,
     ) + extension_release
-    lyric_verse_count = terminal.terminal_lyric_verse_count(lyric_texts_by_position)
-    uses_normal_terminal_grid = terminal.uses_normal_terminal_grid(row)
-    denominator_adjustment = terminal.apply_compact_terminal_denominator_adjustment(
-        denominator_adjustment,
-        uses_compound_meter=uses_compound_meter,
-        uses_compact_terminal_lyric_run=terminal.uses_compact_terminal_lyric_run(
-            row,
-            lyric_text_by_event,
-        ),
+    adjustment = terminal.apply_compact_terminal_denominator_adjustment(
+        adjustment, uses_compound_meter=compound,
+        uses_compact_terminal_lyric_run=terminal.compact_terminal_run(row, lyrics),
     )
     profile.apply_late_terminal_width_corrections(
-        widths,
-        row,
-        lyric_texts_by_position,
-        lyric_verse_count=lyric_verse_count,
-        uses_normal_terminal_grid=uses_normal_terminal_grid,
+        widths, row, lyrics,
+        lyric_verse_count=terminal.terminal_lyric_verse_count(lyrics),
+        uses_normal_terminal_grid=terminal.uses_normal_terminal_grid(row),
         uses_terminal_double_extension_lyric_run=terminal.uses_terminal_double_extension_lyric_run(
-            row,
-            lyric_text_by_event,
+            row, lyric_text_by_event,
             has_fullwidth_trailing_punctuation=_has_fullwidth_trailing_punctuation,
         ),
     )
-    terminal_width = terminal_event_width + terminal.terminal_decoration_denominator_reserve(row)
-    if terminal.dual_verse_xhy_terminal_transfer_index(row, lyric_texts_by_position) is not None:
+    terminal_width += terminal.terminal_decoration_denominator_reserve(row)
+    if terminal.dual_verse_xhy_terminal_transfer_index(row, lyrics) is not None:
         terminal_width += terminal.DUAL_VERSE_XHY_TERMINAL_RESERVE
-    if terminal.uses_dual_verse_internal_xhy_terminal_reserve(row, lyric_texts_by_position):
+    if terminal.uses_dual_verse_internal_xhy_terminal_reserve(row, lyrics):
         terminal_width += terminal.DUAL_VERSE_INTERNAL_XHY_TERMINAL_RESERVE
     return LegacyIntrinsicProfile(
         interval_widths=tuple(widths[:-1]),
         raw_terminal_width=widths[-1],
         terminal_width=terminal_width,
         final_bar_width=final_bar_width,
-        denominator_adjustment=denominator_adjustment,
+        denominator_adjustment=adjustment,
     )
 
 
@@ -255,197 +193,64 @@ def _uses_cjk_dual_verse_four_four_grid(
             for text in texts
             for character in text
         )
-        and not _is_compact_latin_bilingual_profile(metrics, lyric_text_by_event)
     )
 
 
-
-
-def _suppress_in_hook_span_terminals(
-    row: list[LayoutEvent],
-    duration_group_members: frozenset[int],
-    duration_group_terminals: frozenset[int],
-) -> frozenset[int]:
-    """Drop beat terminals that fall inside a zkh-to-ykh hook span.
-
-    When a left hook opens on ``zkh`` and closes on a ``ykh`` inside the same
-    measure, the reference keeps the plain step at the intermediate beat
-    boundaries: the tied span visually ends at the closer, so only the
-    closing group's terminal carries the extra reserve.
-    """
-    terminals = set(duration_group_terminals)
-    for index in sorted(duration_group_members):
-        if "zkh" not in row[index].event.decorations:
+def _group_spacing(
+    row: list[LayoutEvent], members: frozenset[int], terminals: frozenset[int],
+    lyrics: list[tuple[str, ...]], compound: bool,
+) -> tuple[frozenset[int], frozenset[int], frozenset[int]]:
+    """Resolve hook and connector positions within each measure, before width allocation."""
+    effective = set(terminals)
+    hooks: set[int] = set()
+    splits: set[int] = set()
+    positions: list[int] = []
+    opening: int | None = None
+    for i, item in enumerate(row):
+        event = item.event
+        if compound and opening is not None and "ykh" in event.decorations:
+            # Suppress intermediate beat bumps only for a closed hook.
+            effective.difference_update(range(opening + 1, i))
+            opening = None
+        if i in members:
+            positions.append(i)
+            if opening is None and "zkh" in event.decorations:
+                opening = i
+        if event.kind != MusicTokenKind.BARLINE and i + 1 < len(row):
             continue
-        closer = next(
-            (
-                position
-                for position in range(index + 1, len(row))
-                if row[position].event.kind == MusicTokenKind.BARLINE
-                or "ykh" in row[position].event.decorations
-            ),
-            None,
-        )
-        if closer is None or "ykh" not in row[closer].event.decorations:
-            continue
-        terminals -= {t for t in terminals if index < t < closer}
-    return frozenset(terminals)
 
+        # Each left hook adds clearance to the first surviving terminal after it.
+        pending = False
+        for j in positions:
+            if pending and j in effective:
+                hooks.add(j)
+                pending = False
+            if "zkh" in row[j].event.decorations:
+                pending = True
+        if compound and len(positions) >= 6:
+            anchors = tuple(text for j in positions for text in lyrics[j] if text)
+            if len(anchors) >= len(positions) - 2 and _has_single_cjk_lyric_anchor(anchors):
+                durations = [event_duration_fraction(row[j].event) for j in positions]
+                half = sum(durations, Fraction()) / 2
+                elapsed = Fraction()
+                for j, duration in zip(positions, durations, strict=True):
+                    elapsed += duration
+                    if elapsed >= half:
+                        splits.add(j)
+                        break
+        positions.clear()
+        opening = None
 
-def _legacy_left_hook_group_terminals(
-    row: list[LayoutEvent],
-    *,
-    duration_group_members: frozenset[int],
-    duration_group_terminals: frozenset[int],
-    uses_compound_meter: bool,
-) -> frozenset[int]:
-    terminals: set[int] = set()
-    for index in sorted(duration_group_members):
-        if "zkh" not in row[index].event.decorations:
-            continue
-        # In compound meters the hook may close on a ykh event inside the
-        # same measure; the reserve then belongs at that closing group's
-        # terminal: the tied span visually ends there, not at an
-        # intermediate beat boundary.
-        closer = next(
-            (
-                position
-                for position in range(index + 1, len(row))
-                if row[position].event.kind == MusicTokenKind.BARLINE
-                or "ykh" in row[position].event.decorations
-            ),
-            None,
-        )
-        closer_is_ykh = (
-            closer is not None and "ykh" in row[closer].event.decorations
-        )
-
-        def _first_terminal_after(start: int, origin: int = index) -> int | None:
-            return next(
-                (
-                    candidate
-                    for candidate in sorted(duration_group_terminals)
-                    if candidate > start
-                    and not any(
-                        item.event.kind == MusicTokenKind.BARLINE
-                        for item in row[origin + 1 : candidate]
-                    )
-                ),
-                None,
-            )
-
-        terminal = _first_terminal_after(index)
-        if uses_compound_meter and closer is not None and closer_is_ykh:
-            closing_terminal = next(
-                (
-                    candidate
-                    for candidate in sorted(duration_group_terminals)
-                    if candidate >= closer
-                    and not any(
-                        item.event.kind == MusicTokenKind.BARLINE
-                        for item in row[index + 1 : candidate]
-                    )
-                ),
-                None,
-            )
-            if closing_terminal is not None:
-                terminal = closing_terminal
-        if terminal is not None:
-            terminals.add(terminal)
-    return frozenset(terminals)
-
-
-def _is_legacy_connector_split(
-    row: list[LayoutEvent],
-    index: int,
-    *,
-    duration_group_members: frozenset[int],
-    duration_group_terminals: frozenset[int],
-    lyric_texts: tuple[str, ...] = (),
-    lyric_texts_by_position: list[tuple[str, ...]] | None = None,
-    uses_compound_meter: bool = False,
-) -> bool:
-    if index == 0 or index not in duration_group_members:
-        return False
-    if index in duration_group_terminals:
-        return False
-    event = row[index].event
-    previous = row[index - 1].event
-    measure_start = next(
-        (
-            position + 1
-            for position in range(index - 1, -1, -1)
-            if row[position].event.kind == MusicTokenKind.BARLINE
-        ),
-        0,
-    )
-    measure_end = next(
-        (
-            position
-            for position in range(index + 1, len(row))
-            if row[position].event.kind == MusicTokenKind.BARLINE
-        ),
-        len(row),
-    )
-    group_positions = [
-        position
-        for position in range(measure_start, measure_end)
-        if position in duration_group_members
-    ]
-    if (
-        uses_compound_meter
-        and len(group_positions) >= 6
-        and lyric_texts_by_position is not None
-    ):
-        group_durations = [
-            event_duration_fraction(row[position].event)
-            for position in group_positions
-        ]
-        half_duration = sum(group_durations, Fraction()) / 2
-        elapsed = Fraction()
-        midpoint = group_positions[-1]
-        for position, duration in zip(group_positions, group_durations, strict=True):
-            elapsed += duration
-            if elapsed >= half_duration:
-                midpoint = position
-                break
-        visible_anchors = [
-            text
-            for position in group_positions
-            for text in lyric_texts_by_position[position]
-            if text
-        ]
+    eligible = members - effective - {0, len(row) - 1}
+    for i in eligible:
+        event, previous = row[i].event, row[i - 1].event
         if (
-            index == midpoint
-            and len(visible_anchors) >= len(group_positions) - 2
-            and all(
-                len(text) == 1 and unicodedata.east_asian_width(text) in {"W", "F"}
-                for text in visible_anchors
-            )
+            event.duration_slashes == 1 and previous.duration_dots and not previous.duration_slashes
+            and _has_single_cjk_lyric_anchor(lyrics[i])
+            and (event.duration_dots or not duration_marker_in_event(event, "~"))
         ):
-            return True
-    if event.duration_slashes != 1:
-        return False
-    if not previous.duration_dots or previous.duration_slashes:
-        return False
-    visible_lyrics = tuple(text for text in lyric_texts if text)
-    if not visible_lyrics or not all(
-        len(text) == 1 and unicodedata.east_asian_width(text) in {"W", "F"}
-        for text in visible_lyrics
-    ):
-        return False
-    has_tie = any(
-        "~" in text
-        for text in (event.source_code, event.render_code, event.code, event.raw)
-        if text
-    )
-    return not has_tie or bool(event.duration_dots)
-
-
-
-
-
-
+            splits.add(i)
+    return frozenset(effective), frozenset(hooks), frozenset(splits & eligible)
 
 
 def _has_single_cjk_lyric_anchor(texts: tuple[str, ...]) -> bool:

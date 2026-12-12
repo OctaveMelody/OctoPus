@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
+from ...core.source_timing import duration_marker_in_event
 
 # Dynamic and ornament markings are glyph overlays: they do not change the
 # note-to-barline layout step. Shared multi-row systems align barline columns
@@ -24,27 +25,13 @@ from ...core.layout_types import LayoutEvent
 # Night-In-Ulaanbaatar and I-Want-You was wrong: those rows resolve to 25.2
 # through the late terminal release rules, which now guard against
 # double-firing.)
-_OVERLAY_DECORATIONS = frozenset(
-    {
-        "f",
-        "ff",
-        "fff",
-        "mf",
-        "mp",
-        "p",
-        "pp",
-        "ppp",
-        "sby",
-        "shy",
-        "xhy",
-        "sby3",
-        "sby5",
-        "sby7",
-        "shy3",
-        "shy4",
-        "shy6",
-    }
-)
+_RESTS = frozenset({MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST})
+_OVERLAY_DECORATIONS = frozenset({
+    "f", "ff", "fff", "mf", "mp", "p", "pp", "ppp", "sby", "shy", "xhy",
+    "sby3", "sby5", "sby7", "shy3", "shy4", "shy6",
+})
+
+
 @dataclass(frozen=True, slots=True)
 class IntrinsicWidthContext:
     """Row-level structural flags used for each intrinsic interval."""
@@ -61,6 +48,12 @@ class IntrinsicWidthContext:
     shares_barline_columns: bool = False
     lyric_host_positions: frozenset[int] = frozenset()
 
+def _lyric_counts(text: str) -> tuple[str, int, int]:
+    text = text.rstrip("，。！？、；：")
+    wide = sum(unicodedata.east_asian_width(c) in {"W", "F"} for c in text if not c.isspace())
+    return text, sum(c.isascii() for c in text), wide
+
+
 def lyric_clearance(
     texts: Sequence[str],
     *,
@@ -69,13 +62,7 @@ def lyric_clearance(
     """Return width, long-ASCII flag, and parenthetical-wide flag for lyric texts."""
     widths: list[tuple[float, bool, bool]] = []
     for text in texts:
-        text = text.rstrip("，。！？、；：")
-        ascii_characters = sum(char.isascii() for char in text)
-        wide_characters = sum(
-            unicodedata.east_asian_width(char) in {"W", "F"}
-            for char in text
-            if not char.isspace()
-        )
+        text, ascii_characters, wide_characters = _lyric_counts(text)
         has_long_ascii = ascii_characters >= 3
         has_parenthetical_wide = (
             wide_characters > 0
@@ -102,13 +89,7 @@ def terminal_event_width(texts: Sequence[str], *, default: float) -> float:
     """Return the maximum terminal width implied by lyric text or a default."""
     widths = [default]
     for text in texts:
-        text = text.rstrip("，。！？、；：")
-        ascii_characters = sum(char.isascii() for char in text)
-        wide_characters = sum(
-            unicodedata.east_asian_width(char) in {"W", "F"}
-            for char in text
-            if not char.isspace()
-        )
+        text, ascii_characters, wide_characters = _lyric_counts(text)
         if ascii_characters >= 3:
             widths.append(10.0 * ascii_characters)
         if wide_characters >= 2:
@@ -124,60 +105,32 @@ def intrinsic_event_width(
     context: IntrinsicWidthContext,
 ) -> float:
     """Return one intrinsic interval width while preserving source branch order."""
-    duration_group_members = context.duration_group_members
-    duration_group_terminals = context.duration_group_terminals
-    lyric_size = context.lyric_size
-    connector_split_positions = context.connector_split_positions
-    left_hook_group_terminals = context.left_hook_group_terminals
-    row_spanning_hooks = context.row_spanning_hooks
-    uses_compact_latin_bilingual_profile = context.uses_compact_latin_bilingual_profile
-    uses_latin_dual_verse_clearance = context.uses_latin_dual_verse_clearance
-    uses_compound_meter = context.uses_compound_meter
-    item = row[index]
-    event = item.event
-    next_event = row[index + 1].event
+    compact = context.uses_compact_latin_bilingual_profile
+    compound = context.uses_compound_meter
+    grouped = (
+        index in context.duration_group_members and index not in context.duration_group_terminals
+    )
+    event, next_event = row[index].event, row[index + 1].event
+    next_bar = next_event.kind == MusicTokenKind.BARLINE
+    opens_hook = "zkh" in next_event.decorations
     if event.kind == MusicTokenKind.BARLINE:
-        opens_beamed_left_hook = "zkh" in next_event.decorations and (
-            "bc" in next_event.decorations or uses_compound_meter
-        )
-        width = (
-            0.0
-            if index == 0
-            and (
-                event.code in {"|n", "|n&hs"}
-                or event.code.startswith("|n[")
-            )
-            else 34.2
-            if (
-                index == 0
-                and event.code.startswith("|[")
-                and "zkh" in next_event.decorations
-            )
-            else 27.0
-            if index == 0 and "'p:" in event.code and "zkh" in next_event.decorations
-            else 18.0
-            if index == 0 and "'p:" in event.code
-            else 43.2
-            if "'p:" in event.code
-            else 34.2
-            if opens_beamed_left_hook
-            else 25.2
-        )
+        code = event.code
+        meter = "'p:" in code
+        if index == 0 and (code in {"|n", "|n&hs"} or code.startswith("|n[")):
+            width = 0.0
+        elif index == 0 and code.startswith("|[") and opens_hook:
+            width = 34.2
+        elif meter:
+            width = 43.2 if index else (27.0 if opens_hook else 18.0)
+        else:
+            width = 34.2 if opens_hook and ("bc" in next_event.decorations or compound) else 25.2
         if (
-            "'p:" in event.code
-            and row[-1].event.code != "|w"
-            and sum(
-                item.event.kind in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
-                for item in row[:-1]
-            )
-            < 6
-            and not (
-                row[-1].event.code == "|]/"
-                and any(
-                    "zkh" in later.event.decorations for later in row[index + 1 :]
-                )
-            )
+            meter and row[-1].event.code != "|w"
             and any("'p:" in prior.event.code for prior in row[:index])
+            and sum(x.event.kind in _RESTS for x in row[:-1]) < 6
+            and not (row[-1].event.code == "|]/" and any(
+                "zkh" in later.event.decorations for later in row[index + 1:]
+            ))
         ):
             width += 9.0
     elif _uses_closed_extension_reserve(row, index, context=context):
@@ -188,37 +141,18 @@ def intrinsic_event_width(
         and "ykh" in event.decorations
     ):
         width = 18.0
-    elif (
-        next_event.kind == MusicTokenKind.BARLINE
-        and set(event.decorations) <= {"yc", "rit"} | _OVERLAY_DECORATIONS
-        and (
-            context.shares_barline_columns
-            or not event.decorations
-            or set(event.decorations) <= {"yc", "rit"}
-            or index > 0
-            and row[index - 1].event.kind
-            in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
+    elif (next_bar and set(event.decorations) <= {"yc", "rit"} | _OVERLAY_DECORATIONS
+          and (context.shares_barline_columns or set(event.decorations) <= {"yc", "rit"}
+               or index > 0 and row[index - 1].event.kind in _RESTS)):
+        dotted = event.duration_dots and (
+            any(lyric_texts) or context.row_spanning_hooks
+            or compound and (")" in event.code or event.kind in _RESTS
+                             or not _inside_dsb_block(row, index))
         )
-    ):
-        width = (
-            34.2
-            if event.duration_dots
-            and (
-                any(lyric_texts)
-                or row_spanning_hooks
-                or uses_compound_meter
-                and (
-                    ")" in event.code
-                    or event.kind
-                    in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
-                    or not _inside_dsb_block(row, index)
-                )
-            )
-            else 25.2
-        )
+        width = 34.2 if dotted else 25.2
     elif (
         event.kind == MusicTokenKind.EXTENSION
-        and "zkh" in next_event.decorations
+        and opens_hook
         and (
             index + 2 < len(row)
             and "ykh" in row[index + 2].event.decorations
@@ -229,13 +163,9 @@ def intrinsic_event_width(
         )
     ):
         width = 36.0
-    elif any(
-        "~" in text
-        for text in (event.source_code, event.render_code, event.code, event.raw)
-        if text
-    ):
+    elif duration_marker_in_event(event, "~"):
         width = 18.0
-    elif event.code == "8" and "zkh" in next_event.decorations:
+    elif event.code == "8" and opens_hook:
         width = 36.0
     elif any(
         ":tuplet:" in role and role.endswith((":start", ":inside"))
@@ -246,119 +176,68 @@ def intrinsic_event_width(
         event.duration_dots
         and event.duration_slashes
         and any(lyric_texts)
-        and next_event.kind in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
+        and next_event.kind in _RESTS
     ):
         width = 36.0
-    elif index in duration_group_members and index not in duration_group_terminals:
+    elif grouped:
         width = 27.0 if event.duration_dots else 18.0
     elif event.duration_dots and not event.duration_slashes:
         width = 36.0
     else:
         width = 27.0
-    if uses_compound_meter and "shy" in event.decorations and event.duration_dots:
+    if compound and "shy" in event.decorations and event.duration_dots:
         width += 5.4
-    if "zkh" in event.decorations and not (
-        index in duration_group_members and index not in duration_group_terminals
-    ):
-        width += 7.2 if next_event.kind == MusicTokenKind.BARLINE else 9.0
+    if "zkh" in event.decorations and not grouped:
+        width += 7.2 if next_bar else 9.0
     if "ykh" in event.decorations:
-        width += 7.2 if next_event.kind == MusicTokenKind.BARLINE else 9.0
+        width += 7.2 if next_bar else 9.0
     # Accent-mark trailing reserves (oracle-decoded on Half-Pot-of-Yarn p1):
     # a shy/xhy note holds extra space before the following step — five-point-
     # four inside the measure, three-point-six across a barline.  Compound
     # meters keep their own dotted-shy rule above.
     if (
-        not uses_compound_meter
+        not compound
         and event.kind in {MusicTokenKind.NOTE, MusicTokenKind.REST}
         and ("shy" in event.decorations or "xhy" in event.decorations)
     ):
-        width += 3.6 if next_event.kind == MusicTokenKind.BARLINE else 5.4
-    if index in connector_split_positions:
+        width += 3.6 if next_bar else 5.4
+    if index in context.connector_split_positions:
         width += 9.0
-    if index in left_hook_group_terminals:
+    if index in context.left_hook_group_terminals:
         width += 9.0
     if (
         "(" in event.code
         and ")" in next_event.code
         and any(text.startswith("\u3000") for text in lyric_texts)
     ):
-        width += lyric_size * 2.0 / 3.0
-    lyric_width, has_long_ascii, has_parenthetical_wide = lyric_clearance(
-        lyric_texts,
-        lyric_size=lyric_size,
-    )
-    if (
-        (uses_compact_latin_bilingual_profile or uses_latin_dual_verse_clearance)
-        and len(lyric_texts) >= 2
-    ):
-        last_width, last_is_long, _last_is_parenthetical = lyric_clearance(
-            (lyric_texts[-1],),
-            lyric_size=lyric_size,
-        )
-        next_first_width = (
-            lyric_clearance((next_lyric_texts[0],), lyric_size=lyric_size)[0]
-            if len(next_lyric_texts) >= 2
-            else 0.0
-        )
-        next_last_width = (
-            lyric_clearance((next_lyric_texts[-1],), lyric_size=lyric_size)[0]
-            if len(next_lyric_texts) >= 2
-            else 0.0
-        )
+        width += context.lyric_size * 2.0 / 3.0
+    lyric_size = context.lyric_size
+    lyric_width, long_ascii, enclosed = lyric_clearance(lyric_texts, lyric_size=lyric_size)
+    if (compact or context.uses_latin_dual_verse_clearance) and len(lyric_texts) >= 2:
+        last_width, last_long, _ = lyric_clearance((lyric_texts[-1],), lyric_size=lyric_size)
+        # The enclosure flag still belongs to the full set of verses.
         if (
-            index == 0
-            and last_is_long
-            or next_event.kind == MusicTokenKind.HIDDEN_REST
-            and (uses_compact_latin_bilingual_profile or last_is_long)
-            or not uses_compact_latin_bilingual_profile
-            and "(" in event.code
-            and ")" in next_event.code
-            or last_is_long
-            and len(next_lyric_texts) >= 2
-            and next_last_width >= next_first_width
+            (index == 0 and last_long)
+            or (next_event.kind == MusicTokenKind.HIDDEN_REST and (compact or last_long))
+            or (not compact and "(" in event.code and ")" in next_event.code)
+            or (last_long and len(next_lyric_texts) >= 2
+                and lyric_clearance(next_lyric_texts[-1:], lyric_size=lyric_size)[0]
+                >= lyric_clearance(next_lyric_texts[:1], lyric_size=lyric_size)[0])
+            or (compact and long_ascii and next_bar and index > 0
+                and row[index - 1].event.kind not in _RESTS | {MusicTokenKind.EXTENSION})
         ):
-            lyric_width = last_width
-            has_long_ascii = last_is_long
+            lyric_width, long_ascii = last_width, last_long
     if (
-        uses_compact_latin_bilingual_profile
-        and has_long_ascii
-        and len(lyric_texts) >= 2
-        and next_event.kind == MusicTokenKind.BARLINE
-        and index > 0
-        and row[index - 1].event.kind
-        not in {
-            MusicTokenKind.REST,
-            MusicTokenKind.HIDDEN_REST,
-            MusicTokenKind.EXTENSION,
-        }
-    ):
-        lyric_width, has_long_ascii, _last_is_parenthetical = lyric_clearance(
-            (lyric_texts[-1],),
-            lyric_size=lyric_size,
-        )
-    if (
-        uses_compact_latin_bilingual_profile
-        and event.duration_slashes
-        and "~" in event.code
-        and not any("&dsb_a" in later.event.code for later in row[index + 1 :])
-    ):
+        compact and event.duration_slashes and "~" in event.code
+        and not any("&dsb_a" in later.event.code for later in row[index + 1:])
+    ) or (long_ascii and next_event.code.startswith("|z")):
         lyric_width = min(lyric_width, 30.0)
-    if has_long_ascii and next_event.code.startswith("|z"):
-        lyric_width = min(lyric_width, 30.0)
-    if (has_long_ascii or has_parenthetical_wide) and (
-        index in duration_group_terminals
-        or (
-            event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-            and not event.duration_slashes
-        )
+    if (long_ascii or enclosed) and (
+        index in context.duration_group_terminals
+        or (event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
+            and not event.duration_slashes)
     ):
-        lyric_width += (
-            7.2
-            if next_event.kind == MusicTokenKind.BARLINE
-            or ")" in event.code
-            and event.duration_dots
-            else 9.0
-        )
+        lyric_width += 7.2 if next_bar or ")" in event.code and event.duration_dots else 9.0
     return max(width, lyric_width)
 
 
@@ -369,21 +248,14 @@ def _inside_dsb_block(row: Sequence[LayoutEvent], index: int) -> bool:
     open across consecutive ``dsb-tail`` barlines; the first ordinary
     barline before the event (with no anchor further back) ends it.
     """
-    position = index - 1
-    while position >= 0:
+    for position in range(index - 1, -1, -1):
         item = row[position]
         if item.event.kind != MusicTokenKind.BARLINE:
-            position -= 1
             continue
         if "&dsb_a" in (item.event.code or ""):
-            return all(
-                row[later].block == "dsb-tail"
-                for later in range(position + 1, index)
-                if row[later].event.kind == MusicTokenKind.BARLINE
-            )
+            return True
         if item.block != "dsb-tail":
             return False
-        position -= 1
     return False
 
 
@@ -444,18 +316,12 @@ def closed_extension_terminal_release(
     """Return interior span width released into the terminal filler budget."""
     if shares_barline_columns:
         return 0.0
-    lyric_host_positions = frozenset(
-        index for index, texts in enumerate(lyric_texts_by_position) if any(texts)
+    return 18.0 * sum(
+        1 for i in range(len(row) - 1)
+        if (span := _closed_extension_span_indices(row, i)) is not None
+        and (span[0] >= len(lyric_texts_by_position) or not any(lyric_texts_by_position[span[0]]))
     )
-    released_intervals = 0
-    for index in range(len(row) - 1):
-        indices = _closed_extension_span_indices(row, index)
-        if indices is None:
-            continue
-        host_index, _closing_index = indices
-        if host_index not in lyric_host_positions:
-            released_intervals += 1
-    return 18.0 * released_intervals
+
 
 def assemble_intrinsic_widths(
     row: Sequence[LayoutEvent],

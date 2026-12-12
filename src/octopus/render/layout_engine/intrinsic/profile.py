@@ -11,30 +11,7 @@ from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction
 from ..signatures import measure_durations
-from .terminal import (
-    DUAL_VERSE_XHY_INTERVAL_RESERVE as _DUAL_VERSE_XHY_INTERVAL_RESERVE,
-)
-from .terminal import (
-    DUAL_VERSE_XHY_TERMINAL_RESERVE as _DUAL_VERSE_XHY_TERMINAL_RESERVE,
-)
-from .terminal import (
-    SBY_SECOND_ENDING_COLLAPSE as _SBY_SECOND_ENDING_COLLAPSE,
-)
-from .terminal import (
-    SBY_YC_PREBARLINE_COLLAPSE as _SBY_YC_PREBARLINE_COLLAPSE,
-)
-from .terminal import (
-    TIED_ZKH_EXTENSION_RESERVE as _TIED_ZKH_EXTENSION_RESERVE,
-)
-from .terminal import (
-    dual_verse_xhy_terminal_transfer_index as _dual_verse_xhy_terminal_transfer_index,
-)
-from .terminal import (
-    sby_second_ending_zkh_transfer_indices as _sby_second_ending_zkh_transfer_indices,
-)
-from .terminal import (
-    uses_sby_yc_prebarline_collapse as _uses_sby_yc_prebarline_collapse,
-)
+from . import terminal
 
 
 def collect_intrinsic_lyric_inputs(
@@ -133,42 +110,26 @@ def apply_dsb_overlay_width_corrections(
     uses_latin_dual_verse_clearance: bool,
 ) -> None:
     """Apply DSB overlay transfers after earlier intrinsic corrections."""
-    for index, item in enumerate(row[:-1]):
-        if (
-            not uses_compound_meter
-            and uses_latin_dual_verse_clearance
-            and any(
-                len(texts) >= 2 and any(texts[:-1]) and not texts[-1]
-                for texts in lyric_texts_by_position
-            )
-            and "&dsb_a" in item.event.code
-            and any(later.block == "dsb-tail" for later in row[index + 1 :])
-        ):
-            widths[index] += 14.4
+    missing_verse = not uses_compound_meter and uses_latin_dual_verse_clearance and any(
+        len(texts) >= 2 and any(texts[:-1]) and not texts[-1] for texts in lyric_texts_by_position
+    )
+    for i, item in enumerate(row[:-1]):
+        if "&dsb_a" not in item.event.code:
             continue
-        if (
-            not uses_compound_meter
-            or "&dsb_a" not in item.event.code
-            or "&bz" in item.event.code
-        ):
+        if missing_verse and any(later.block == "dsb-tail" for later in row[i + 1:]):
+            widths[i] += 14.4
+        if not uses_compound_meter or "&bz" in item.event.code:
             continue
-        closing_bar_index = next(
-            (
-                position
-                for position in range(index + 1, len(row))
-                if row[position].event.kind == MusicTokenKind.BARLINE
-            ),
+        end = next(
+            (j for j in range(i + 1, len(row)) if row[j].event.kind == MusicTokenKind.BARLINE),
             None,
         )
-        if closing_bar_index is not None and closing_bar_index - 1 > index:
-            widths[index] += 14.4
-            visible_span_events = sum(
-                row[position].event.kind
-                in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-                for position in range(index + 1, closing_bar_index)
-            )
-            if visible_span_events <= 2:
-                widths[closing_bar_index - 1] += 14.4
+        if end is not None and end > i + 1:
+            widths[i] += 14.4
+            if sum(x.event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
+                   for x in row[i + 1:end]) <= 2:
+                widths[end - 1] += 14.4
+
 
 def source_shape_denominator_adjustment(
     row: Sequence[LayoutEvent],
@@ -256,59 +217,45 @@ def apply_late_terminal_width_corrections(
         )
         widths[last_bar_index - 1] -= 1.8
     for index in range(len(row) - 1):
-        if _uses_sby_yc_prebarline_collapse(row, index):
-            widths[index] -= _SBY_YC_PREBARLINE_COLLAPSE
-    transfer_indices = _sby_second_ending_zkh_transfer_indices(row)
+        if terminal.uses_sby_yc_prebarline_collapse(row, index):
+            widths[index] -= terminal.SBY_YC_PREBARLINE_COLLAPSE
+    transfer_indices = terminal.sby_second_ending_zkh_transfer_indices(row)
     if transfer_indices is not None:
         sby_index, extension_index = transfer_indices
-        widths[sby_index] -= _SBY_SECOND_ENDING_COLLAPSE
-        widths[extension_index] += _TIED_ZKH_EXTENSION_RESERVE
-    xhy_index = _dual_verse_xhy_terminal_transfer_index(
+        widths[sby_index] -= terminal.SBY_SECOND_ENDING_COLLAPSE
+        widths[extension_index] += terminal.TIED_ZKH_EXTENSION_RESERVE
+    xhy_index = terminal.dual_verse_xhy_terminal_transfer_index(
         row,
         lyric_texts_by_position,
     )
     if xhy_index is not None:
-        widths[xhy_index] += _DUAL_VERSE_XHY_INTERVAL_RESERVE
-        widths[-1] += _DUAL_VERSE_XHY_TERMINAL_RESERVE
+        widths[xhy_index] += terminal.DUAL_VERSE_XHY_INTERVAL_RESERVE
+        widths[-1] += terminal.DUAL_VERSE_XHY_TERMINAL_RESERVE
     if not uses_normal_terminal_grid or lyric_verse_count != 2:
         return
-    last_bar_index = max(
-        (
-            index
-            for index, item in enumerate(row[:-1])
-            if item.event.kind == MusicTokenKind.BARLINE
-        ),
-        default=-1,
+    bar = next(
+        (i for i in range(len(row) - 2, 0, -1) if row[i].event.kind == MusicTokenKind.BARLINE),
+        None,
     )
-    terminal_event = row[-2].event
-    terminal_has_both_lyrics = (
-        last_bar_index >= 1
-        and len(row) - last_bar_index - 2 >= 7
-        and len(lyric_texts_by_position[-2]) == 2
-        and all(lyric_texts_by_position[-2])
-        and terminal_event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-        and all(
-            row[index].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-            for index in range(last_bar_index + 1, len(row) - 1)
+    if bar is None:
+        return
+
+    def both_verses(index: int) -> bool:
+        texts = lyric_texts_by_position[index]
+        return len(texts) == 2 and all(texts)
+
+    count = len(row) - bar - 2
+    if row[-2].event.kind == MusicTokenKind.EXTENSION:
+        release = count >= 4 and row[-3].event.octave < 0 and both_verses(-3)
+    else:
+        release = count >= 7 and both_verses(-2) and all(
+            row[i].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
+            and (")" in row[i].event.code or both_verses(i))
+            for i in range(bar + 1, len(row) - 1)
         )
-        and all(
-            len(lyric_texts_by_position[index]) == 2
-            and all(lyric_texts_by_position[index])
-            for index in range(last_bar_index + 1, len(row) - 1)
-            if row[index].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-            and ")" not in row[index].event.code
-        )
-    )
-    low_note_extension_ending = (
-        last_bar_index >= 1
-        and terminal_event.kind == MusicTokenKind.EXTENSION
-        and row[-3].event.octave < 0
-        and len(lyric_texts_by_position[-3]) == 2
-        and all(lyric_texts_by_position[-3])
-        and len(row) - last_bar_index - 2 >= 4
-    )
-    if terminal_has_both_lyrics or low_note_extension_ending:
-        widths[last_bar_index - 1] -= 1.8
+    if release:
+        widths[bar - 1] -= 1.8
+
 
 @dataclass(frozen=True, slots=True)
 class AccidentalReserveDestination:
@@ -388,109 +335,60 @@ def classify_accidental_reserve_destination(
     has_single_cjk_lyric_anchor: Callable[[tuple[str, ...]], bool],
 ) -> AccidentalReserveDestination:
     """Classify hook and trailing destinations without mutating profile widths."""
-    measure_start = next(
-        (
-            position + 1
-            for position in range(index - 1, -1, -1)
-            if row[position].event.kind == MusicTokenKind.BARLINE
-        ),
-        0,
-    )
-    measure_end = next(
-        (
-            position
-            for position in range(index + 1, len(row))
-            if row[position].event.kind == MusicTokenKind.BARLINE
-        ),
+    event = row[index].event
+    end = next(
+        (j for j in range(index + 1, len(row)) if row[j].event.kind == MusicTokenKind.BARLINE),
         len(row) - 1,
     )
     hook_end = next(
-        (
-            position
-            for position in range(index + 1, measure_end)
-            if "ykh" in row[position].event.decorations
-        ),
-        None,
+        (j for j in range(index + 1, end) if "ykh" in row[j].event.decorations), None
     )
-    inside_same_measure_hook = uses_compound_meter and hook_end is not None and any(
-        "zkh" in row[position].event.decorations
-        for position in range(measure_start, index)
-    )
-    item = row[index]
-    repeated_subdivision_boundary: int | None = None
-    if item.event.duration_slashes:
-        elapsed = event_duration_fraction(item.event)
-        repeated_subdivisions = 0
-        follows_syllabic_subdivisions = has_single_cjk_lyric_anchor(
-            lyric_texts_by_position[index]
-        )
-        for position in range(index + 1, measure_end):
-            following = row[position].event
-            follows_syllabic_subdivisions = (
-                follows_syllabic_subdivisions
-                and has_single_cjk_lyric_anchor(lyric_texts_by_position[position])
-            )
-            if (
-                following.pitch != item.event.pitch
-                and not follows_syllabic_subdivisions
-                or following.duration_slashes <= item.event.duration_slashes
-            ):
+    inside_hook = False
+    if uses_compound_meter and hook_end is not None:
+        for j in range(index - 1, -1, -1):
+            prior = row[j].event
+            if prior.kind == MusicTokenKind.BARLINE:
                 break
-            elapsed += event_duration_fraction(following)
-            repeated_subdivisions += 1
-            if elapsed.denominator == 1:
-                if repeated_subdivisions >= 2:
-                    repeated_subdivision_boundary = position
+            if "zkh" in prior.decorations:
+                inside_hook = True
                 break
-    trailing_reserve_index = (
-        repeated_subdivision_boundary
-        if repeated_subdivision_boundary is not None
-        else index + 1
-        if (
-            item.event.accidental != "="
-            and index + 1 in duration_group_terminals
-            and row[index + 1].event.duration_slashes == item.event.duration_slashes
-            and index + 2 < len(row)
-            and row[index + 2].event.kind == MusicTokenKind.BARLINE
-        )
-        else index + 2
-        if (
-            item.event.duration_slashes
-            and index + 2 < len(row) - 1
-            and "~" in row[index + 1].event.code
-            and row[index + 1].event.kind
-            in {MusicTokenKind.EXTENSION, MusicTokenKind.HIDDEN_REST}
-        )
-        or (
-            not uses_compact_latin_bilingual_profile
-            and item.event.duration_slashes
-            and index + 2 < len(row) - 1
-            and row[index + 1].event.duration_slashes
-            and "(" in row[index + 2].event.code
-            and (
-                left == 105.0
-                or row[index + 2].event.duration_slashes
-            )
-        )
-        else index + 1
-        if (
-            not uses_compact_latin_bilingual_profile
-            and item.event.duration_slashes
-            and index + 1 < len(row) - 1
-            and "(" in row[index + 1].event.code
-        )
-        else index
-    )
-    if (
-        not inside_same_measure_hook
-        and uses_compound_meter
-        and item.event.duration_slashes
-        and "~" in item.event.code
-        and index + 1 < len(row) - 1
-    ):
-        trailing_reserve_index = index + 1
-    return AccidentalReserveDestination(
-        hook_end=hook_end,
-        inside_same_measure_hook=inside_same_measure_hook,
-        trailing_reserve_index=trailing_reserve_index,
-    )
+
+    def destination() -> int:
+        # Compound continuations take precedence over any subdivision boundary.
+        short = event.duration_slashes
+        if (not inside_hook and uses_compound_meter and short
+                and "~" in event.code and index + 2 < len(row)):
+            return index + 1
+        if short:
+            elapsed = event_duration_fraction(event)
+            syllabic = has_single_cjk_lyric_anchor(lyric_texts_by_position[index])
+            for j in range(index + 1, end):
+                other = row[j].event
+                syllabic = syllabic and has_single_cjk_lyric_anchor(lyric_texts_by_position[j])
+                if other.duration_slashes <= short or (other.pitch != event.pitch and not syllabic):
+                    break
+                elapsed += event_duration_fraction(other)
+                if elapsed.denominator == 1:
+                    if j >= index + 2:
+                        return j
+                    break
+        if index + 2 >= len(row):
+            return index
+        following, second = row[index + 1].event, row[index + 2].event
+        if (event.accidental != "=" and index + 1 in duration_group_terminals
+                and following.duration_slashes == short and second.kind == MusicTokenKind.BARLINE):
+            return index + 1
+        if not short:
+            return index
+        compact = uses_compact_latin_bilingual_profile
+        if index + 3 < len(row):
+            if "~" in following.code and following.kind in {
+                MusicTokenKind.EXTENSION, MusicTokenKind.HIDDEN_REST,
+            }:
+                return index + 2
+            if (not compact and following.duration_slashes and "(" in second.code
+                    and (left == 105.0 or second.duration_slashes)):
+                return index + 2
+        return index + 1 if not compact and "(" in following.code else index
+
+    return AccidentalReserveDestination(hook_end, inside_hook, destination())

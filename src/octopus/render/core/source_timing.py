@@ -11,6 +11,14 @@ from octopus.render.core.layout_types import LayoutEvent
 from octopus.render.core.layout_widths import NOTE_WIDTH
 
 
+def duration_marker_in_event(event: MusicEvent, marker: str) -> bool:
+    return any(
+        marker in text
+        for text in (event.source_code, event.render_code, event.code, event.raw)
+        if text
+    )
+
+
 def duration_fraction(event: MusicEvent) -> Fraction:
     """Return an event duration without converting through binary floats."""
     if event.kind == MusicTokenKind.EXTENSION and event.duration is None:
