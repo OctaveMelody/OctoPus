@@ -22,6 +22,7 @@ from octopus.render.layout_engine.intrinsic.builder import _uses_cjk_dual_verse_
 from octopus.render.layout_engine.rows.row_projection import (
     project_ordinary_row as _project_ordinary_row,
 )
+from octopus.render.layout_engine.rows.row_signatures import row_lyric_profiles
 from octopus.render.layout_engine.streams import uses_compound_meter as _uses_compound_meter
 from octopus.render.layout_engine.syllabic.models import SyllabicRowRequest
 from octopus.render.layout_engine.syllabic.planning import build_syllabic_projection_plan
@@ -49,12 +50,10 @@ def _justify_voice_rows(
     right = float(metrics.width - metrics.margin_right + 3)
     previous_legacy_scale: float | None = None
     rows = list(by_line.values())
-    hook_plan = _plan_cross_row_hooks(rows, legacy_lyric_text_by_event or {})
-    lyricless_cross_row_hook_indices = hook_plan.lyricless_rows
-    lyricless_cross_row_hook_width_adjustments = hook_plan.width_adjustments
-    lyric_to_lyricless_hook_width_adjustments = hook_plan.lyric_to_lyricless_adjustments
-    lyric_to_lyricless_hook_openers = hook_plan.lyric_to_lyricless_openers
-    uses_lyricless_cross_row_cursor = hook_plan.uses_lyricless_cursor
+    lyrics = legacy_lyric_text_by_event or {}
+    graces = grace_raw_by_host or {}
+    hooks = _plan_cross_row_hooks(rows, lyrics)
+    closes = [any("ykh" in item.event.decorations for item in row) for row in rows]
     for row_index, row in enumerate(rows):
         if len(row) < 2:
             continue
@@ -76,167 +75,105 @@ def _justify_voice_rows(
             legacy_shift = target_left - natural_left
             for event in row:
                 event.style_x = event.x + legacy_shift
-        alternating_extension_reserve_count = (
-            _alternating_extension_reserve_count(
-                row,
-                legacy_lyric_text_by_event or {},
-            )
-            if selects_structural_intrinsic_entries
-            else 0
-        )
-        uses_structural_intrinsic_entry_grid = (
+        first = row[0].event
+        line = first.span.start.line
+        intrinsic = line in legacy_intrinsic_source_lines or (
             selects_structural_intrinsic_entries
-            and _uses_lyricless_intrinsic_entry_grid(
-                row,
-                legacy_lyric_text_by_event or {},
-            )
+            and _uses_lyricless_intrinsic_entry_grid(row, lyrics)
         )
-        if (
-            row[0].event.span.start.line in legacy_intrinsic_source_lines
-            or uses_structural_intrinsic_entry_grid
-        ):
-            opening_cross_row_hook_reserve = (
-                9.0
-                if "zkh" in row[0].event.decorations
-                and row[0].event.duration_slashes
-                and (
-                    row[0].event.octave < 0
-                    or row[0].event.kind == MusicTokenKind.REST
-                    or (
-                        _uses_compound_meter(metrics.time_sig)
-                        and len(row) > 1
-                        and row[1].event.kind == MusicTokenKind.BARLINE
-                    )
-                )
-                and not any(
-                    text
-                    for item in row
-                    for text in (legacy_lyric_text_by_event or {}).get(
-                        (item.event.span.start.line, item.event.index),
-                        (),
-                    )
-                )
-                and not any("ykh" in item.event.decorations for item in row)
-                and row_index + 1 < len(rows)
-                and any(
-                    "ykh" in item.event.decorations
-                    for item in rows[row_index + 1]
-                )
-                else 0.0
+        inherits = row[-1].event.code == "|j" and previous_legacy_scale is not None
+        fits = natural_right - natural_left <= right - target_left
+        if intrinsic or inherits:
+            spill = frozenset(
+                index
+                for index, item in enumerate(row[:-1])
+                if item.event.raw == "{bz-placeholder}"
+                and (item.event.span.start.offset, item.event.span.end.offset)
+                in bz_spill_placeholder_spans
             )
-            terminal_cross_row_hook = (
-                True
-                if "zkh" in row[-2].event.decorations
-                and not row[-2].event.duration_slashes
-                and not any("ykh" in item.event.decorations for item in row)
-                and any(
-                    "ykh" in item.event.decorations
-                    for later_row in rows[row_index + 1 :]
-                    for item in later_row
-                )
-                else False
-            )
-            dual_verse_continuation_adjustment = (
-                -9.0
-                if row_index > 0
-                and row[-1].event.code == "|"
-                and "zkh" not in row[0].event.decorations
-                and _uses_cjk_dual_verse_four_four_grid(
-                    metrics,
-                    legacy_lyric_text_by_event or {},
-                )
-                else 0.0
-            )
-            previous_legacy_scale = _justify_legacy_syllabic_row(
-                row,
+            request = SyllabicRowRequest(
+                row=row,
                 metrics=metrics,
                 left=left,
                 right=right,
-                lyric_text_by_event=legacy_lyric_text_by_event or {},
+                lyric_text_by_event=lyrics,
                 grace_host_indices=grace_host_indices,
-                grace_raw_by_host=grace_raw_by_host or {},
-                reserves_lyric_dotted_notes=reserves_lyric_dotted_notes,
-                bz_spill_placeholder_spans=bz_spill_placeholder_spans,
-                uses_numbered_cjk_verse_label=(
-                    row[0].event.span.start.line in numbered_lyric_source_lines
-                ),
-                intrinsic_width_adjustment=(
-                    opening_cross_row_hook_reserve
-                    + (9.0 if terminal_cross_row_hook else 0.0)
-                    + dual_verse_continuation_adjustment
-                    + lyricless_cross_row_hook_width_adjustments.get(row_index, 0.0)
-                    + lyric_to_lyricless_hook_width_adjustments.get(row_index, 0.0)
-                    - 9.0 * alternating_extension_reserve_count
-                    + (
-                        20.0
-                        if row[0].event.span.start.line
-                        in numbered_lyric_source_lines
-                        else 0.0
-                    )
-                ),
-                uses_lyricless_cross_row_cursor=uses_lyricless_cross_row_cursor,
-                terminal_cross_row_hook=terminal_cross_row_hook,
-                localizes_cross_row_hook_opener=(
-                    row_index in lyric_to_lyricless_hook_openers
-                ),
-                uses_lyricless_cross_row_compound_grid=(
-                    row_index in lyricless_cross_row_hook_indices
-                ),
-                uses_undivided_cross_row_hook_transfer=(
-                    row_index in lyricless_cross_row_hook_width_adjustments
-                ),
+                grace_raw_by_host=graces,
+                bz_spill_placeholder_positions=spill,
+                requested_scale=None,
+                ragged=False,
+                uses_lyricless_cross_row_cursor=hooks.uses_lyricless_cursor,
+                reserves_lyric_dotted_notes=False,
+                uses_numbered_cjk_verse_label=False,
+                intrinsic_width_adjustment=0.0,
+                terminal_cross_row_hook=False,
+                localizes_cross_row_hook_opener=False,
+                uses_lyricless_cross_row_compound_grid=False,
+                uses_undivided_cross_row_hook_transfer=False,
             )
-            continue
-        if (
-            row[-1].event.code == "|j"
-            and previous_legacy_scale is not None
-        ):
-            if natural_right - natural_left <= right - target_left:
-                inherited_scale = _justify_legacy_syllabic_row(
-                    row,
-                    metrics=metrics,
-                    left=left,
-                    right=right,
-                    lyric_text_by_event=legacy_lyric_text_by_event or {},
-                    scale=previous_legacy_scale,
-                    ragged=True,
-                    grace_host_indices=grace_host_indices,
-                    grace_raw_by_host=grace_raw_by_host or {},
-                    bz_spill_placeholder_spans=bz_spill_placeholder_spans,
-                    uses_lyricless_cross_row_cursor=uses_lyricless_cross_row_cursor,
+            if intrinsic:
+                numbered = line in numbered_lyric_source_lines
+                opening = (
+                    "zkh" in first.decorations
+                    and first.duration_slashes
+                    and (
+                        first.octave < 0
+                        or first.kind == MusicTokenKind.REST
+                        or (
+                            _uses_compound_meter(metrics.time_sig)
+                            and row[1].event.kind == MusicTokenKind.BARLINE
+                        )
+                    )
+                    and not any(map(any, row_lyric_profiles(row, lyrics)))
+                    and not closes[row_index]
+                    and row_index + 1 < len(rows)
+                    and closes[row_index + 1]
                 )
-                if inherited_scale is not None:
+                terminal = (
+                    "zkh" in row[-2].event.decorations
+                    and not row[-2].event.duration_slashes
+                    and not closes[row_index]
+                    and any(closes[row_index + 1 :])
+                )
+                continuation = (
+                    row_index > 0
+                    and row[-1].event.code == "|"
+                    and "zkh" not in first.decorations
+                    and _uses_cjk_dual_verse_four_four_grid(metrics, lyrics)
+                )
+                alternating = (
+                    _alternating_extension_reserve_count(row, lyrics)
+                    if selects_structural_intrinsic_entries
+                    else 0
+                )
+                request = replace(
+                    request,
+                    reserves_lyric_dotted_notes=reserves_lyric_dotted_notes,
+                    uses_numbered_cjk_verse_label=numbered,
+                    intrinsic_width_adjustment=(
+                        (9.0 if opening else 0.0)
+                        + (9.0 if terminal else 0.0)
+                        + (-9.0 if continuation else 0.0)
+                        + hooks.width_adjustments.get(row_index, 0.0)
+                        + hooks.lyric_to_lyricless_adjustments.get(row_index, 0.0)
+                        - 9.0 * alternating
+                        + (20.0 if numbered else 0.0)
+                    ),
+                    terminal_cross_row_hook=terminal,
+                    localizes_cross_row_hook_opener=row_index in hooks.lyric_to_lyricless_openers,
+                    uses_lyricless_cross_row_compound_grid=row_index in hooks.lyricless_rows,
+                    uses_undivided_cross_row_hook_transfer=row_index in hooks.width_adjustments,
+                )
+            elif fits:
+                inherited = replace(request, requested_scale=previous_legacy_scale, ragged=True)
+                if _justify_legacy_syllabic_row(inherited) is not None:
                     continue
-                previous_legacy_scale = _justify_legacy_syllabic_row(
-                    row,
-                    metrics=metrics,
-                    left=left,
-                    right=right,
-                    lyric_text_by_event=legacy_lyric_text_by_event or {},
-                    grace_host_indices=grace_host_indices,
-                    grace_raw_by_host=grace_raw_by_host or {},
-                    bz_spill_placeholder_spans=bz_spill_placeholder_spans,
-                    uses_lyricless_cross_row_cursor=uses_lyricless_cross_row_cursor,
-                )
-                continue
-            else:
-                previous_legacy_scale = _justify_legacy_syllabic_row(
-                    row,
-                    metrics=metrics,
-                    left=left,
-                    right=right,
-                    lyric_text_by_event=legacy_lyric_text_by_event or {},
-                    grace_host_indices=grace_host_indices,
-                    grace_raw_by_host=grace_raw_by_host or {},
-                    bz_spill_placeholder_spans=bz_spill_placeholder_spans,
-                    uses_lyricless_cross_row_cursor=uses_lyricless_cross_row_cursor,
-                )
-                continue
+            # An inherited scale can still overflow once fixed grace widths are included.
+            previous_legacy_scale = _justify_legacy_syllabic_row(request)
+            continue
+
         previous_legacy_scale = None
-        if (
-            row[-1].event.code == "|j"
-            and natural_right - natural_left <= right - target_left
-        ):
+        if row[-1].event.code == "|j" and fits:
             shift = target_left - natural_left
             for event in row:
                 event.x += shift
@@ -247,77 +184,21 @@ def _justify_voice_rows(
             natural_right=natural_right,
             target_left=target_left,
             right=right,
-            grace_raw_by_host=grace_raw_by_host or {},
+            grace_raw_by_host=graces,
         )
 
 
-def _justify_legacy_syllabic_row(
-    row: list[LayoutEvent],
-    *,
-    metrics: PageMetrics,
-    left: float,
-    right: float,
-    lyric_text_by_event: dict[tuple[int, int], tuple[str, ...]],
-    scale: float | None = None,
-    ragged: bool = False,
-    grace_host_indices: frozenset[int] = frozenset(),
-    grace_raw_by_host: dict[int, str] | None = None,
-    reserves_lyric_dotted_notes: bool = False,
-    bz_spill_placeholder_spans: frozenset[tuple[int, int]] = frozenset(),
-    uses_numbered_cjk_verse_label: bool = False,
-    intrinsic_width_adjustment: float = 0.0,
-    uses_lyricless_cross_row_cursor: bool = False,
-    terminal_cross_row_hook: bool = False,
-    localizes_cross_row_hook_opener: bool = False,
-    uses_lyricless_cross_row_compound_grid: bool = False,
-    uses_undivided_cross_row_hook_transfer: bool = False,
-) -> float | None:
-    request = SyllabicRowRequest(
-        row=row,
-        metrics=metrics,
-        left=left,
-        right=right,
-        lyric_text_by_event=lyric_text_by_event,
-        requested_scale=scale,
-        ragged=ragged,
-        grace_host_indices=grace_host_indices,
-        grace_raw_by_host=grace_raw_by_host or {},
-        reserves_lyric_dotted_notes=reserves_lyric_dotted_notes,
-        bz_spill_placeholder_positions=frozenset(
-            index
-            for index, item in enumerate(row[:-1])
-            if item.event.raw == "{bz-placeholder}"
-            and (
-                item.event.span.start.offset,
-                item.event.span.end.offset,
-            ) in bz_spill_placeholder_spans
-        ),
-        uses_numbered_cjk_verse_label=uses_numbered_cjk_verse_label,
-        intrinsic_width_adjustment=intrinsic_width_adjustment,
-        uses_lyricless_cross_row_cursor=uses_lyricless_cross_row_cursor,
-        terminal_cross_row_hook=terminal_cross_row_hook,
-        localizes_cross_row_hook_opener=localizes_cross_row_hook_opener,
-        uses_lyricless_cross_row_compound_grid=uses_lyricless_cross_row_compound_grid,
-        uses_undivided_cross_row_hook_transfer=uses_undivided_cross_row_hook_transfer,
-    )
-    style_row = [replace(item) for item in row]
-    style_source_row = (
-        style_row[:-1]
-        if style_row[-1].event.code == "|w"
-        else style_row
-    )
+def _justify_legacy_syllabic_row(request: SyllabicRowRequest) -> float | None:
+    style_row = [replace(item) for item in request.row]
     _justify_voice_rows(
-        style_source_row,
-        metrics,
-        note_start_x=left,
+        style_row[:-1] if style_row[-1].event.code == "|w" else style_row,
+        request.metrics,
+        note_start_x=request.left,
         selects_structural_intrinsic_entries=False,
     )
-    style_positions = [
-        item.style_x if item.style_x is not None else item.x
-        for item in style_row
-    ]
-    projection_plan = build_syllabic_projection_plan(request, tuple(style_positions))
-    if projection_plan is None:
+    positions = tuple(item.style_x if item.style_x is not None else item.x for item in style_row)
+    plan = build_syllabic_projection_plan(request, positions)
+    if plan is None:
         return None
-    project_syllabic_row(projection_plan)
-    return projection_plan.scale
+    project_syllabic_row(plan)
+    return plan.scale

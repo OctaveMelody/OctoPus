@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 
@@ -32,21 +33,6 @@ class SyllabicRowRequest:
 
 
 @dataclass(frozen=True, slots=True)
-class SyllabicReservePlan:
-    profile: LegacyIntrinsicProfile
-    intrinsic_width: float
-    leading_accidental_reserve: float
-    dotted_hook_positions: frozenset[int]
-    dsb_anchor_positions: frozenset[int]
-    fixed_lyric_connector_positions: frozenset[int]
-    bz_overlay_positions: frozenset[int]
-    subdivided_tie_release_index: int | None
-    dual_verse_middle_bar_reserve_index: int | None
-    dotted_lyric_terminal_release_indices: tuple[int, ...] | None
-    leading_first_ending_sentinel_release_index: int | None
-
-
-@dataclass(frozen=True, slots=True)
 class SyllabicProfileState:
     profile: LegacyIntrinsicProfile
     intrinsic_width: float
@@ -74,23 +60,6 @@ class SyllabicGraceState:
     fixed_width: float
     row_lyric_verse_count: int
 
-
-@dataclass(frozen=True)
-class SyllabicGraceReserveState:
-    intrinsic_width: float
-    leading_accidental_reserve: float
-    dotted_hook_positions: frozenset[int]
-    dsb_anchor_positions: frozenset[int]
-
-
-@dataclass(frozen=True, slots=True)
-class SyllabicGracePlan:
-    width_by_position: dict[int, float]
-    expiry_by_position: dict[int, Fraction]
-    replacement_by_position: dict[int, int]
-    rhythmic_onsets: tuple[Fraction, ...]
-    fixed_width: float
-
     def cursor_width(self, index: int, row_length: int) -> float:
         return sum(
             width
@@ -104,50 +73,34 @@ class SyllabicGracePlan:
         )
 
 
-@dataclass(frozen=True, slots=True)
-class SyllabicProjectionFlags:
-    uses_ascii_lyrics: bool
-    uses_cjk_dual_verse_four_four_grid: bool
-    uses_compact_latin_bilingual_profile: bool
-    uses_compact_terminal_lyric_run: bool
-    uses_compound_meter: bool
-    uses_dotted_open_extension_tail: bool
-    uses_iterative_spacing: bool
-    uses_local_scale: bool
-    uses_low_pickup_parenthesized_ending_grid: bool
-    uses_second_ending_grace_spacing: bool
-    uses_special_leading_grid: bool
+@dataclass(frozen=True)
+class SyllabicGraceReserveState:
+    intrinsic_width: float
+    leading_accidental_reserve: float
+    dotted_hook_positions: frozenset[int]
+    dsb_anchor_positions: frozenset[int]
 
 
 @dataclass(frozen=True, slots=True)
 class SyllabicProjectionPlan:
     request: SyllabicRowRequest
-    reserves: SyllabicReservePlan
-    grace: SyllabicGracePlan
-    flags: SyllabicProjectionFlags
+    profile: LegacyIntrinsicProfile
+    grace: SyllabicGraceState
     style_positions: tuple[float, ...]
     distributed_width: float
     leading_width: float
     scale: float
-    row_lyric_verse_count: int
-    duration_group_members: frozenset[int]
-    duration_group_terminals: frozenset[int]
-    first_row_bar_index: int
-
-
-@dataclass(slots=True)
-class SyllabicProjectionState:
-    iterative_x: float
-    expired_grace_positions: set[int]
+    iterative: bool
+    bz_overlay_positions: frozenset[int]
+    lyrics: tuple[Sequence[str], ...]
+    borrowed_positions: frozenset[int]
+    compact_terminal: bool
+    dotted_tail: bool
 
 
 __all__ = [
-    "SyllabicGracePlan",
     "SyllabicGraceState",
     "SyllabicProfileState",
-    "SyllabicProjectionFlags",
     "SyllabicProjectionPlan",
-    "SyllabicProjectionState",
-    "SyllabicReservePlan",
     "SyllabicRowRequest",
 ]

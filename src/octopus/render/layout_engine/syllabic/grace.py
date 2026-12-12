@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 from fractions import Fraction
 
@@ -14,6 +15,8 @@ from octopus.render.layout_engine.lyrics.lyric_selection import (
 )
 
 from ....parser.ast import MusicTokenKind
+from ..rows.row_signatures import row_event_onsets, row_lyric_profiles
+from ..shared_measure.slicing import row_barline_indices
 from .models import (
     SyllabicGraceReserveState,
     SyllabicGraceState,
@@ -59,8 +62,6 @@ def uses_hidden_rest_led_internal_zkh_reserve_release(
     )
 
 
-
-
 def _build_grace_reserve_state(
     request: SyllabicRowRequest,
     profile_state: SyllabicProfileState,
@@ -93,11 +94,7 @@ def _build_grace_reserve_state(
         )
     )
     high_double_hook_reserve = (
-        (
-            9.0
-            if any("ykh" in item.event.code for item in row[1:])
-            else 18.0
-        )
+        (9.0 if any("ykh" in item.event.code for item in row[1:]) else 18.0)
         if "zkh" in row[0].event.decorations
         and row[0].event.duration_slashes == 2
         and row[0].event.octave > 1
@@ -112,9 +109,7 @@ def _build_grace_reserve_state(
         and row[-2].event.kind == MusicTokenKind.EXTENSION
         and row[-1].event.kind == MusicTokenKind.BARLINE
     )
-    leading_accidental_reserve = (
-        2.0 * 3.6 if uses_leading_accidental_double_extension_grid else 0.0
-    )
+    leading_accidental_reserve = 2.0 * 3.6 if uses_leading_accidental_double_extension_grid else 0.0
     if uses_repeated_extension_hook_opener or uses_compound_half_beat_spanning_hook:
         intrinsic_width += 9.0
     intrinsic_width += high_double_hook_reserve
@@ -142,8 +137,7 @@ def _build_grace_reserve_state(
     hook_closing_hidden_positions = tuple(
         index
         for index, item in enumerate(row[1:-1], start=1)
-        if item.event.kind == MusicTokenKind.HIDDEN_REST
-        and "ykh" in item.event.decorations
+        if item.event.kind == MusicTokenKind.HIDDEN_REST and "ykh" in item.event.decorations
     )
     uses_tied_hidden_hook_closing_run = (
         row[-1].event.code == "|y]"
@@ -158,26 +152,24 @@ def _build_grace_reserve_state(
         )
     )
     hidden_hook_closing_reserve_positions = frozenset(
-        {hook_closing_hidden_positions[0]}
-        if uses_tied_hidden_hook_closing_run
-        else ()
+        {hook_closing_hidden_positions[0]} if uses_tied_hidden_hook_closing_run else ()
     )
     # A tied zkh note continues into the following note, so the hook's
     # opening gap is absorbed by the tie and no pre-reserve is added.  The
     # corpus census of every dotted-hook reserve site (seven rows) shows the
     # +9 present for all untied openers and absent for the single tied one
     # (Horizon p1 row `6,/&zkh~`, which otherwise over-advances by 9 units).
-    dotted_hook_reserve_positions = frozenset(
-        index
-        for index, item in enumerate(row[:-1])
-        if index > 0
-        and "zkh" in item.event.decorations
-        and not uses_hidden_rest_led_internal_zkh_reserve_release(row, index)
-        and (
-            item.event.duration_dots
-            or row[0].event.code.startswith("|n[")
+    dotted_hook_reserve_positions = (
+        frozenset(
+            index
+            for index, item in enumerate(row[:-1])
+            if index > 0
+            and "zkh" in item.event.decorations
+            and not uses_hidden_rest_led_internal_zkh_reserve_release(row, index)
+            and (item.event.duration_dots or row[0].event.code.startswith("|n["))
         )
-    ) | hidden_hook_closing_reserve_positions
+        | hidden_hook_closing_reserve_positions
+    )
     intrinsic_width += 9.0 * len(dotted_hook_reserve_positions)
     dsb_anchor_reserve_positions = frozenset(
         index + 1
@@ -186,29 +178,17 @@ def _build_grace_reserve_state(
         and "&bz" not in item.event.code
         and (row[-1].event.code == "|j" or uses_leading_hook_dsb_tail_grid)
         and (
-            row[-2].event.kind
-            in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
+            row[-2].event.kind in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
             or uses_leading_hook_dsb_tail_grid
             and row[-2].event.kind == MusicTokenKind.EXTENSION
         )
     )
     intrinsic_width += 14.4 * len(dsb_anchor_reserve_positions)
-    if (
-        any(
-            sum(char in "1234567" for char in raw) == 1
-            for raw in (grace_raw_by_host or {}).values()
-        )
-        and not any(
-            text
-            for texts in lyric_text_by_event.values()
-            for text in texts
-        )
-    ):
+    if any(
+        sum(char in "1234567" for char in raw) == 1 for raw in (grace_raw_by_host or {}).values()
+    ) and not any(text for texts in lyric_text_by_event.values() for text in texts):
         intrinsic_width += 9.0
-    if (
-        row[0].event.index in grace_host_indices
-        and row[0].event.duration_dots
-    ):
+    if row[0].event.index in grace_host_indices and row[0].event.duration_dots:
         intrinsic_width -= 9.0
     return SyllabicGraceReserveState(
         intrinsic_width=intrinsic_width,
@@ -216,7 +196,6 @@ def _build_grace_reserve_state(
         dotted_hook_positions=frozenset(dotted_hook_reserve_positions),
         dsb_anchor_positions=frozenset(dsb_anchor_reserve_positions),
     )
-
 
 
 def _build_grace_timeline_state(
@@ -230,158 +209,91 @@ def _build_grace_timeline_state(
     closer adjustments plus every reserve position from the reserve state; returns
     None when the row has no positive intrinsic width (nothing to place)."""
     row = request.row
-    lyric_text_by_event = request.lyric_text_by_event
-    grace_host_indices = request.grace_host_indices
-    grace_raw_by_host = request.grace_raw_by_host
-    uses_compound_meter = profile_state.uses_compound_meter
-    compound_tied_dotted_closers = profile_state.compound_tied_dotted_closers
     intrinsic_width = reserve_state.intrinsic_width
-    leading_accidental_reserve = reserve_state.leading_accidental_reserve
-    dotted_hook_reserve_positions = reserve_state.dotted_hook_positions
-    dsb_anchor_reserve_positions = reserve_state.dsb_anchor_positions
     if intrinsic_width <= 0:
         return None
-    grace_width_by_position = {
-        index: 7.0
-        * sum(
-            char in "1234567"
-            for char in (grace_raw_by_host or {}).get(item.event.index, "")
-        )
-        for index, item in enumerate(row[:-1])
-        if item.event.index in grace_host_indices
+    raw_graces = {
+        i: request.grace_raw_by_host.get(item.event.index, "")
+        for i, item in enumerate(row[:-1])
+        if item.event.index in request.grace_host_indices
     }
-    fixed_grace_width = sum(grace_width_by_position.values())
-    rhythmic_onsets: list[Fraction] = []
-    rhythmic_onset = Fraction()
-    for item in row:
-        rhythmic_onsets.append(rhythmic_onset)
-        if item.event.kind != MusicTokenKind.BARLINE:
-            rhythmic_onset += _event_duration_fraction(item.event)
+    widths = {i: 7.0 * sum(ch in "1234567" for ch in raw) for i, raw in raw_graces.items()}
+    onsets = row_event_onsets(row)
     compound_beat = Fraction(3, 2)
-    grace_expiry_by_position = {
-        position: (rhythmic_onsets[position] // compound_beat + 1) * compound_beat
-        for position in grace_width_by_position
-        if uses_compound_meter and "~" in row[position].event.code
+    expiry = {
+        i: (onsets[i] // compound_beat + 1) * compound_beat
+        for i in widths
+        if profile_state.uses_compound_meter and "~" in row[i].event.code
     }
-    grace_replacement_by_position: dict[int, int] = {}
-    latest_grace_position_by_measure_and_raw: dict[tuple[int, str], int] = {}
-    grace_positions_by_measure: dict[int, list[int]] = {}
-    row_lyric_verse_count = max(
-        (
-            len(
-                lyric_text_by_event.get(
-                    (item.event.span.start.line, item.event.index),
-                    (),
-                )
-            )
-            for item in row
-        ),
-        default=0,
-    )
-    for position in grace_width_by_position:
-        raw = (grace_raw_by_host or {}).get(row[position].event.index, "")
-        measure = sum(
-            item.event.kind == MusicTokenKind.BARLINE
-            for item in row[:position]
-        )
-        key = (measure, raw)
-        grace_positions_by_measure.setdefault(measure, []).append(position)
-        previous_position = latest_grace_position_by_measure_and_raw.get(key)
-        if previous_position is not None:
-            replacement_position = position
-            if row[position].event.duration_slashes:
-                replacement_position = next(
-                    (
-                        later
-                        for later in range(position + 1, len(row))
-                        if row[later].event.kind == MusicTokenKind.BARLINE
-                    ),
-                    position,
-                )
-            grace_replacement_by_position[previous_position] = replacement_position
-        latest_grace_position_by_measure_and_raw[key] = position
-    first_grace_measure = min(grace_positions_by_measure, default=None)
-    for measure, positions in grace_positions_by_measure.items():
-        measure_start = max(
-            (
-                index + 1
-                for index, item in enumerate(row[: positions[0]])
-                if item.event.kind == MusicTokenKind.BARLINE
-            ),
-            default=0,
-        )
-        uses_generated_tail_grace_expiry = (
-            row[-1].event.code == "|w"
-            and row_lyric_verse_count >= 2
-            and (
-                len(positions) >= 2
-                or measure == first_grace_measure
-                and positions[0] - measure_start >= 3
-            )
-        )
-        if len(positions) < 3 and not uses_generated_tail_grace_expiry:
-            continue
-        closing_bar = next(
-            (
-                later
-                for later in range(positions[-1] + 1, len(row))
-                if row[later].event.kind == MusicTokenKind.BARLINE
-            ),
-            None,
-        )
-        if closing_bar is not None:
-            grace_replacement_by_position.setdefault(positions[0], closing_bar)
-    if 0 in grace_width_by_position and row[0].event.duration_slashes:
-        first_bar = next(
-            (
-                position
-                for position, item in enumerate(row[1:], start=1)
-                if item.event.kind == MusicTokenKind.BARLINE
-            ),
-            None,
-        )
-        if first_bar is not None:
-            grace_replacement_by_position.setdefault(0, first_bar)
-    if 0 in grace_width_by_position and row[0].event.duration_dots:
-        grace_replacement_by_position.clear()
-        first_bar = next(
-            (
-                position
-                for position, item in enumerate(row[1:], start=1)
-                if item.event.kind == MusicTokenKind.BARLINE
-            ),
-            None,
-        )
-        if first_bar is not None:
-            grace_replacement_by_position[0] = first_bar
-
-    fixed_lyric_connector_positions = _fixed_lyric_connector_positions(
-        row,
-        lyric_text_by_event,
-    )
-    if uses_compound_meter and fixed_lyric_connector_positions:
-        terminal_connector = len(row) - 2 in fixed_lyric_connector_positions
-        if (
-            terminal_connector
-            and len(fixed_lyric_connector_positions) == 1
-            and not compound_tied_dotted_closers
-        ):
+    verse_count = max(map(len, row_lyric_profiles(row, request.lyric_text_by_event)), default=0)
+    replacements = _grace_replacements(row, raw_graces, verse_count)
+    connectors = _fixed_lyric_connector_positions(row, request.lyric_text_by_event)
+    if profile_state.uses_compound_meter and len(row) - 2 in connectors:
+        if len(connectors) == 1 and not profile_state.compound_tied_dotted_closers:
             intrinsic_width += 9.0
-        elif terminal_connector:
-            fixed_lyric_connector_positions = frozenset()
+        else:
+            connectors = frozenset()
     return SyllabicGraceState(
         intrinsic_width=intrinsic_width,
-        leading_accidental_reserve=leading_accidental_reserve,
-        dotted_hook_positions=frozenset(dotted_hook_reserve_positions),
-        dsb_anchor_positions=frozenset(dsb_anchor_reserve_positions),
-        fixed_lyric_connector_positions=fixed_lyric_connector_positions,
-        width_by_position=grace_width_by_position,
-        expiry_by_position=grace_expiry_by_position,
-        replacement_by_position=grace_replacement_by_position,
-        rhythmic_onsets=tuple(rhythmic_onsets),
-        fixed_width=fixed_grace_width,
-        row_lyric_verse_count=row_lyric_verse_count,
+        leading_accidental_reserve=reserve_state.leading_accidental_reserve,
+        dotted_hook_positions=reserve_state.dotted_hook_positions,
+        dsb_anchor_positions=reserve_state.dsb_anchor_positions,
+        fixed_lyric_connector_positions=connectors,
+        width_by_position=widths,
+        expiry_by_position=expiry,
+        replacement_by_position=replacements,
+        rhythmic_onsets=onsets,
+        fixed_width=sum(widths.values()),
+        row_lyric_verse_count=verse_count,
     )
+
+
+def _grace_replacements(
+    row: list[LayoutEvent], raw_graces: dict[int, str], verse_count: int
+) -> dict[int, int]:
+    """Match repeated graces within measures, then apply generated-tail and row-head rules."""
+    if not raw_graces:
+        return {}
+    bars = row_barline_indices(row)
+
+    def next_bar(position: int) -> int | None:
+        index = bisect_right(bars, position)
+        return bars[index] if index < len(bars) else None
+
+    replacements: dict[int, int] = {}
+    by_measure: dict[int, list[int]] = {}
+    latest: dict[tuple[int, str], int] = {}
+    for pos, raw in raw_graces.items():
+        measure = bisect_left(bars, pos)
+        by_measure.setdefault(measure, []).append(pos)
+        previous = latest.get((measure, raw))
+        if previous is not None:
+            end = next_bar(pos) if row[pos].event.duration_slashes else None
+            replacements[previous] = pos if end is None else end
+        latest[measure, raw] = pos
+
+    first_measure = min(by_measure)
+    for measure, positions in by_measure.items():
+        start = bars[measure - 1] + 1 if measure else 0
+        generated = (
+            row[-1].event.code == "|w"
+            and verse_count >= 2
+            and (len(positions) >= 2 or measure == first_measure and positions[0] - start >= 3)
+        )
+        if len(positions) >= 3 or generated:
+            closing = next_bar(positions[-1])
+            if closing is not None:
+                replacements.setdefault(positions[0], closing)
+
+    if 0 in raw_graces:
+        first = row[0].event
+        if first.duration_dots:
+            replacements.clear()
+        if first.duration_dots or first.duration_slashes:
+            first_bar = next_bar(0)
+            if first_bar is not None:
+                replacements.setdefault(0, first_bar)
+    return replacements
 
 
 __all__ = [
