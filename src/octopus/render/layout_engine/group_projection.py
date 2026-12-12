@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from octopus.normalization.types import VoiceGroupModel
 from octopus.parser.ast import MusicTokenKind
 from octopus.render.core.layout_types import (
@@ -58,91 +60,44 @@ def _justify_shared_intrinsic_voice_rows(
     grid_lyric_text_by_voice: dict[int, dict[tuple[int, int], tuple[str, ...]]] | None = None,
     hidden_events: list[LayoutEvent] | None = None,
 ) -> SharedProjectionPlan | None:
-    multi_voice_groups = tuple(
-        group
-        for group in authoritative_groups
-        if len(group.rows) >= 2
+    system = SharedSystemRequest(
+        events=events, left=left,
+        lyric_text_by_voice=lyric_text_by_voice, lyric_gap_by_voice=lyric_gap_by_voice,
+        grace_raw_by_voice=grace_raw_by_voice or {}, system_row_count=system_row_count,
+        grid_lyric_text_by_voice=grid_lyric_text_by_voice, hidden_events=tuple(hidden_events or ()),
     )
-    candidate_groups = tuple(
-        group
-        for group in multi_voice_groups
-        if _is_direct_grid_candidate(
-            [
-                item
-                for item in events
-                if item.event.span.start.line in frozenset(
-                    group.source_lines
-                )
-            ]
+
+    def project(request: SharedSystemRequest) -> SharedProjectionPlan | None:
+        return run_shared_system_pipeline(
+            SharedSystemPipelineRequest(request, metrics, primary_system_verse_count)
         )
-    )
-    if candidate_groups:
-        first_plan: SharedProjectionPlan | None = None
-        for group in candidate_groups:
-            source_lines = frozenset(group.source_lines)
-            group_events = [
-                item for item in events if item.event.span.start.line in source_lines
-            ]
-            if not group_events:
-                continue
-            # Lyric metadata belongs to the voice that owns it; a sibling
-            # group's lyrics must not make this group look like it is missing
-            # a lyric-bearing voice (admission would reject it).
-            group_voices = {item.voice for item in group_events}
-            group_hidden_events = tuple(
-                item
-                for item in hidden_events or ()
-                if item.voice in group_voices
-                and item.event.span.start.line in source_lines
-            )
-            group_plan = run_shared_system_pipeline(
-                SharedSystemPipelineRequest(
-                    system=SharedSystemRequest(
-                        events=group_events,
-                        left=left,
-                        lyric_text_by_voice={
-                            voice: text
-                            for voice, text in lyric_text_by_voice.items()
-                            if voice in group_voices
-                        },
-                        lyric_gap_by_voice={
-                            voice: gaps
-                            for voice, gaps in lyric_gap_by_voice.items()
-                            if voice in group_voices
-                        },
-                        grace_raw_by_voice=grace_raw_by_voice or {},
-                        system_row_count=len(group.rows)
-                        or system_row_count,
-                        authoritative_group_index=group.index,
-                        grid_lyric_text_by_voice=grid_lyric_text_by_voice,
-                        hidden_events=group_hidden_events,
-                    ),
-                    metrics=metrics,
-                    primary_system_verse_count=primary_system_verse_count,
-                )
-            )
-            if group_plan is not None:
-                first_plan = first_plan or group_plan
-                if projection_plans is not None:
-                    _register_shared_projection_plan(projection_plans, group_plan)
-        if first_plan is not None:
-            return first_plan
-    return run_shared_system_pipeline(
-        SharedSystemPipelineRequest(
-            system=SharedSystemRequest(
-                events=events,
-                left=left,
-                lyric_text_by_voice=lyric_text_by_voice,
-                lyric_gap_by_voice=lyric_gap_by_voice,
-                grace_raw_by_voice=grace_raw_by_voice or {},
-                system_row_count=system_row_count,
-                grid_lyric_text_by_voice=grid_lyric_text_by_voice,
-                hidden_events=tuple(hidden_events or ()),
+
+    first_plan: SharedProjectionPlan | None = None
+    for group in authoritative_groups:
+        if len(group.rows) < 2:
+            continue
+        lines = frozenset(group.source_lines)
+        members = [item for item in events if item.event.span.start.line in lines]
+        if not _is_direct_grid_candidate(members):
+            continue
+        # Sibling voices must not influence lyric admission for this group.
+        voices = {item.voice for item in members}
+        request = replace(
+            system, events=members, system_row_count=len(group.rows),
+            authoritative_group_index=group.index,
+            lyric_text_by_voice={i: v for i, v in lyric_text_by_voice.items() if i in voices},
+            lyric_gap_by_voice={i: v for i, v in lyric_gap_by_voice.items() if i in voices},
+            hidden_events=tuple(
+                item for item in system.hidden_events
+                if item.voice in voices and item.event.span.start.line in lines
             ),
-            metrics=metrics,
-            primary_system_verse_count=primary_system_verse_count,
         )
-    )
+        plan = project(request)
+        if plan is not None:
+            first_plan = first_plan or plan
+            if projection_plans is not None:
+                _register_shared_projection_plan(projection_plans, plan)
+    return first_plan if first_plan is not None else project(system)
 
 
 def _justify_lyricless_aligned_row_runs(
@@ -158,10 +113,7 @@ def _justify_lyricless_aligned_row_runs(
     rows_by_line: dict[int, list[LayoutEvent]] = {}
     for item in events:
         rows_by_line.setdefault(item.line, []).append(item)
-    if not any(
-        sum(row[0].voice == voice for row in rows_by_line.values()) > 1
-        for voice in {row[0].voice for row in rows_by_line.values() if row}
-    ):
+    if len({row[0].voice for row in rows_by_line.values()}) == len(rows_by_line):
         return
 
     run: list[list[LayoutEvent]] = []
@@ -190,11 +142,7 @@ def _justify_lyricless_aligned_row_runs(
 
     previous_line: int | None = None
     for line, row in sorted(rows_by_line.items()):
-        eligible = (
-            bool(row)
-            and row[0].x == left
-            and row[0].voice not in lyric_voices
-        )
+        eligible = row[0].x == left and row[0].voice not in lyric_voices
         if not eligible or (previous_line is not None and line != previous_line + 1):
             justify_run()
             run = []

@@ -120,32 +120,18 @@ def event_pitch_accessory_item_elements(
     x = item.x + (2.5 if (event.code or "").startswith("4") else 0.0)
     y = int(item.y) + (2 if item.block in {"bz", "bz-hidden"} else 0)
 
-    if event.octave > 0:
-        for offset in range(event.octave):
-            elements.append(
-                use_element(
-                    "yingao_gao",
-                    x=_format_reference_number(x),
-                    y=y - 8 * offset,
-                    layer="accessory",
-                    source_event_index=event.index,
-                )
-            )
-    elif event.octave < 0:
-        # The reference stacks low-octave dots six pixels apart (census
-        # 2026-08-23: all 28 double ``yingao_di`` notes in the corpus sit at
-        # note_y + 1 + 4*slashes and +6 below it), unlike the eight-pixel
-        # lanes used for high-octave dots.
-        for offset in range(-event.octave):
-            elements.append(
-                use_element(
-                    "yingao_di",
-                    x=_format_reference_number(x),
-                    y=y + 1 + 4 * event.duration_slashes + 6 * offset,
-                    layer="accessory",
-                    source_event_index=event.index,
-                )
-            )
+    # Upper dots step up by eight. Lower dots clear the beams and step down by six.
+    high = event.octave > 0
+    if not high:
+        y += 1 + 4 * event.duration_slashes
+    for offset in range(abs(event.octave)):
+        elements.append(use_element(
+            "yingao_gao" if high else "yingao_di",
+            x=_format_reference_number(x),
+            y=y + (-8 if high else 6) * offset,
+            layer="accessory",
+            source_event_index=event.index,
+        ))
     if "ykh" in event.decorations:
         return elements
     accidental_element = _accidental_item_element(item, event)
@@ -189,21 +175,39 @@ def event_augmentation_dot_item_elements(
 ) -> list[SvgElement]:
     """Build duration-dot elements in source decoration order."""
 
-    elements: list[SvgElement] = []
-    x = item.x
-    y = int(item.y)
-    for offset in range(event.duration_dots):
-        elements.append(
-            use_element(
-                "fudian",
-                x=_format_reference_number(x + offset * 6),
-                y=y,
-                layer="accessory",
-                source_event_index=event.index,
-                extra_attrs=(("data-construct", "augmentation-dot"),),
-            )
+    return [
+        use_element(
+            "fudian",
+            x=_format_reference_number(item.x + offset * 6),
+            y=int(item.y),
+            layer="accessory",
+            source_event_index=event.index,
+            extra_attrs=(("data-construct", "augmentation-dot"),),
         )
-    return elements
+        for offset in range(event.duration_dots)
+    ]
+
+
+def _decoration_element(
+    item: LayoutEvent, event: MusicEvent, decoration: str
+) -> SvgElement | None:
+    glyph: str | None
+    if decoration == "zkh":
+        glyph = left_parenthesis_glyph_id(item, event)
+    elif decoration == "ykh":
+        glyph = "kuohu_you"
+    else:
+        glyph = get_decoration_glyph(decoration)
+        if not glyph:
+            return None
+    placement = decoration_placement(event, decoration, decorations=event.decorations)
+    return use_element(
+        glyph,
+        x=_format_reference_number(item.x + placement.x_offset),
+        y=int(item.y) + placement.y_offset,
+        layer="decoration",
+        source_event_index=event.index,
+    )
 
 
 def event_decoration_item_elements(
@@ -215,8 +219,6 @@ def event_decoration_item_elements(
     """Build decorations for the opening, deferred, or complete phase."""
 
     elements: list[SvgElement] = []
-    x = item.x
-    y = int(item.y)
     for decoration in ordered_decorations(event.decorations):
         if decoration in {"fine", "dc"} and event.kind != MusicTokenKind.BARLINE:
             continue
@@ -226,44 +228,8 @@ def event_decoration_item_elements(
             continue
         if phase in {"opening", "deferred"} and is_dynamic_decoration(decoration):
             continue
-        if decoration == "zkh":
-            elements.append(
-                use_element(
-                    left_parenthesis_glyph_id(item, event),
-                    x=_format_reference_number(x),
-                    y=y,
-                    layer="decoration",
-                    source_event_index=event.index,
-                )
-            )
-            continue
-        if decoration == "ykh":
-            elements.append(
-                use_element(
-                    "kuohu_you",
-                    x=_format_reference_number(x),
-                    y=y,
-                    layer="decoration",
-                    source_event_index=event.index,
-                )
-            )
-            continue
-        glyph_id = get_decoration_glyph(decoration)
-        if glyph_id:
-            placement = decoration_placement(
-                event,
-                decoration,
-                decorations=event.decorations,
-            )
-            elements.append(
-                use_element(
-                    glyph_id,
-                    x=_format_reference_number(x + placement.x_offset),
-                    y=y + placement.y_offset,
-                    layer="decoration",
-                    source_event_index=event.index,
-                )
-            )
+        if element := _decoration_element(item, event, decoration):
+            elements.append(element)
     return elements
 
 
@@ -287,23 +253,8 @@ def event_dynamic_decoration_item_elements(
         )
         if not is_dynamic_decoration(dynamic):
             continue
-        glyph_id = get_decoration_glyph(dynamic)
-        if glyph_id is None:
-            continue
-        placement = decoration_placement(
-            event,
-            dynamic,
-            decorations=event.decorations,
-        )
-        elements.append(
-            use_element(
-                glyph_id,
-                x=_format_reference_number(item.x + placement.x_offset),
-                y=int(item.y) + placement.y_offset,
-                layer="decoration",
-                source_event_index=event.index,
-            )
-        )
+        if element := _decoration_element(item, event, dynamic):
+            elements.append(element)
     return elements
 
 

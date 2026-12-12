@@ -18,7 +18,7 @@ from ...parser.ast import MusicTokenKind
 from ..core.layout_widths import NOTE_WIDTH
 from ..core.source_timing import duration_fraction, project_source_onset, source_onsets
 from .construct_emission import late_construct_emission_plan
-from .constructs import _construct_element, _ending_label_element, _line_element
+from .constructs import _block_brace, _construct_element, _ending_label_element, _line_element
 from .event_policy import dsb_close_barline as _dsb_close_barline
 from .nested_slurs import resolve_nested_slur_lanes
 from .primitives import text_element as _text_element
@@ -35,14 +35,8 @@ def _construct_elements(layout: LayoutPage) -> list[SvgElement]:
 
 
 def _early_construct_elements(layout: LayoutPage) -> list[SvgElement]:
-    elements: list[SvgElement] = []
-    for construct in layout.constructs:
-        if construct.kind == "block":
-            if construct.start.block in {"bz", "bz-hidden"}:
-                elements.extend(
-                    _construct_element(construct, layout.metrics)
-                )
-    elements.extend(_voice_caption_elements(layout))
+    # BZ blocks have no frame. Their notes use the normal event stream.
+    elements = _voice_caption_elements(layout)
     for brace in layout.voice_braces:
         elements.extend(_voice_brace_elements(brace))
     return elements
@@ -50,18 +44,12 @@ def _early_construct_elements(layout: LayoutPage) -> list[SvgElement]:
 
 def _late_construct_elements(layout: LayoutPage) -> list[SvgElement]:
     resolved_constructs = resolve_nested_slur_lanes(layout)
-    rendered: list[tuple[LayoutConstruct, list[SvgElement]]] = []
     plan = late_construct_emission_plan(layout, constructs=resolved_constructs)
-    for emission in plan.late:
-        construct = emission.construct
-        rendered.append(
-            (
-                construct,
-                _construct_element(construct, layout.metrics),
-            )
-        )
-    elements = _legacy_late_construct_replay_elements(layout, rendered)
-    return elements
+    rendered = [
+        (item.construct, _construct_element(item.construct, layout.metrics))
+        for item in plan.late
+    ]
+    return _legacy_late_construct_replay_elements(layout, rendered)
 
 
 def _legacy_late_construct_replay_elements(
@@ -137,7 +125,7 @@ def _cumulative_source_voice_replay(
     hidden_ids = {id(event) for event in layout.hidden_events}
     hidden_constructs = sorted(
         (construct for construct, _ in rendered if id(construct.start) in hidden_ids),
-        key=_source_voice_replay_sort_key,
+        key=_slur_row_sort_key,
     )
     batches: dict[int, list[LayoutConstruct]] = {}
     for construct, _ in rendered:
@@ -165,11 +153,19 @@ def _cumulative_source_voice_replay(
             )
         )
 
-    replayed = list(hidden_constructs)
-    for end in range(1, len(ordered_batches) + 1):
-        for batch in ordered_batches[:end]:
-            replayed.extend(batch)
-    return replayed
+    return _replay_batches(hidden_constructs, ordered_batches)
+
+
+def _replay_batches(
+    single_pass: list[LayoutConstruct], batches: list[list[LayoutConstruct]]
+) -> list[LayoutConstruct]:
+    """Each successive source voice repeats all preceding batches in order."""
+    result = list(single_pass)
+    prefix: list[LayoutConstruct] = []
+    for batch in batches:
+        prefix.extend(batch)
+        result.extend(prefix)
+    return result
 
 
 def _source_voice_path_replay(
@@ -187,33 +183,27 @@ def _source_voice_path_replay(
     """
     if not rendered or not layout.source_voice_by_line:
         return None
-    ordinary: list[tuple[LayoutConstruct, list[SvgElement]]] = []
-    single_pass: list[LayoutConstruct] = []
-    for construct, elements in rendered:
-        if _source_voice_replay_item_is_eligible(layout, construct, elements):
-            ordinary.append((construct, elements))
-        elif _source_voice_replay_dsb_item_is_eligible(layout, construct, elements):
-            single_pass.append(construct)
-        else:
-            return None
-    if not ordinary:
-        return None
     groups: dict[int, list[LayoutConstruct]] = {}
+    single_pass: list[LayoutConstruct] = []
     first_source_line: dict[int, int] = {}
-    endpoint_construct_ids = {
-        construct.construct_id
-        for construct, elements in ordinary
-        if construct.construct_id is not None
-        and _construct_elements_are_endpoint_slurs(elements)
-    }
-    for construct, _ in ordinary:
+    endpoint_construct_ids: set[str] = set()
+    for construct, elements in rendered:
+        if _construct_is_dsb_owned(construct):
+            if not _source_voice_replay_dsb_item_is_eligible(layout, construct, elements):
+                return None
+            single_pass.append(construct)
+            continue
+        if not _source_voice_replay_topology_is_eligible(layout, construct, elements):
+            return None
+        if construct.construct_id is not None and _construct_elements_are_endpoint_slurs(elements):
+            endpoint_construct_ids.add(construct.construct_id)
         source_line = construct.start.event.span.start.line
         voice = layout.source_voice_by_line[source_line]
         groups.setdefault(voice, []).append(construct)
         first_source_line[voice] = min(first_source_line.get(voice, source_line), source_line)
     if len(groups) < 2:
         return None
-    single_pass.sort(key=_source_voice_replay_sort_key)
+    single_pass.sort(key=_slur_row_sort_key)
     source_kinds_by_line: dict[int, set[str | None]] = {}
     for construct in single_pass:
         source_kinds_by_line.setdefault(
@@ -226,36 +216,21 @@ def _source_voice_path_replay(
     }
     # Source-owned snapshots retain source-occurrence bucket order. Within
     # each bucket, the reference uses visual row and anchor order.
+    has_children = _source_voice_replay_has_parallel_dsb_children(single_pass)
     for bucket in groups.values():
         if source_order_lines.intersection(
             construct.start.event.span.start.line for construct in bucket
         ):
             _order_dsb_source_line_constructs(bucket, source_order_lines)
         else:
-            bucket.sort(key=_source_voice_replay_sort_key)
-        if _source_voice_replay_has_parallel_dsb_children(single_pass):
+            bucket.sort(key=_slur_row_sort_key)
+        if has_children:
             _move_shared_end_children_before_endpoint_parents(
                 bucket,
                 endpoint_construct_ids,
             )
-    buckets = [
-        groups[voice]
-        for voice in sorted(groups, key=lambda item: first_source_line[item])
-    ]
-    replayed = [
-        construct
-        for end in range(1, len(buckets) + 1)
-        for bucket in buckets[:end]
-        for construct in bucket
-    ]
-    return [*single_pass, *replayed]
-
-
-def _source_voice_replay_sort_key(
-    construct: LayoutConstruct,
-) -> tuple[float, float, float]:
-    """Return the stable visual order used inside one source replay bucket."""
-    return construct.start.y, construct.start.x, construct.end.x
+    buckets = [groups[v] for v in sorted(groups, key=first_source_line.__getitem__)]
+    return _replay_batches(single_pass, buckets)
 
 
 def _order_dsb_source_line_constructs(
@@ -263,24 +238,15 @@ def _order_dsb_source_line_constructs(
     source_order_lines: set[int],
 ) -> None:
     """Keep DSB-sharing source lines ordered without changing other rows."""
-    by_line: dict[int, tuple[int, list[LayoutConstruct]]] = {}
-    for index, construct in enumerate(bucket):
-        source_line = construct.start.event.span.start.line
-        by_line.setdefault(source_line, (index, []))[1].append(construct)
-    for source_line, (_index, constructs) in by_line.items():
-        if source_line not in source_order_lines:
-            constructs.sort(key=_source_voice_replay_sort_key)
-    bucket[:] = [
-        construct
-        for _index, constructs in sorted(
-            by_line.values(),
-            key=lambda item: (
-                min(_source_voice_replay_sort_key(construct) for construct in item[1]),
-                item[0],
-            ),
-        )
-        for construct in constructs
-    ]
+    by_line: dict[int, list[LayoutConstruct]] = {}
+    for construct in bucket:
+        by_line.setdefault(construct.start.event.span.start.line, []).append(construct)
+    for line, group in by_line.items():
+        if line not in source_order_lines:
+            group.sort(key=_slur_row_sort_key)
+    # Stable sort preserves the first occurrence when geometry ties.
+    ordered = sorted(by_line.values(), key=lambda group: min(map(_slur_row_sort_key, group)))
+    bucket[:] = [construct for group in ordered for construct in group]
 
 
 def _source_voice_replay_has_parallel_dsb_children(
@@ -319,19 +285,6 @@ def _move_shared_end_children_before_endpoint_parents(
         if child_index > parent_index:
             bucket.pop(child_index)
             bucket.insert(parent_index, child)
-
-
-def _source_voice_replay_item_is_eligible(
-    layout: LayoutPage,
-    construct: LayoutConstruct,
-    elements: list[SvgElement],
-) -> bool:
-    """Return whether one ordinary late construct can join source-owned replay."""
-    if _construct_is_dsb_owned(construct):
-        return False
-    if construct.kind == "tuplet" and not _construct_elements_are_tuplet(elements):
-        return False
-    return _source_voice_replay_topology_is_eligible(layout, construct, elements)
 
 
 def _source_voice_replay_topology_is_eligible(
@@ -496,72 +449,32 @@ def _ending_label_mark(layout: LayoutPage, construct: LayoutConstruct) -> Layout
 
 def _block_construct_elements_by_event(
     layout: LayoutPage,
-    *,
-    placement: str,
-) -> dict[int, tuple[SvgElement, ...]]:
+) -> dict[int, list[SvgElement]]:
+    """Opening and closing braces follow their respective host events."""
     grouped: dict[int, list[SvgElement]] = {}
     last_dsb_inset = 0.0
     for construct in layout.constructs:
         if construct.kind != "block" or construct.start.block in {"bz", "bz-hidden"}:
-            continue
-        if placement != "after":
-            # Closing braces are emitted with their close barline in the
-            # "after" pass; nothing is placed before events.
             continue
         if _is_leading_hidden_dsb_block(layout, construct):
             for host, element in _leading_dsb_brace_elements(layout, construct):
                 grouped.setdefault(id(host), []).append(element)
             continue
         host = _block_start_anchor(layout, construct)
-        is_dsb = construct.start.block in {"dsb", "dsb-hidden"}
-        inset = 0.0
-        if is_dsb and (host.event.code or "").startswith("|n"):
-            # A DSB opening directly on a leading repeat-start barline
-            # carries no opening brace (As-Wished p3 rows 2-3).
-            pass
-        elif is_dsb:
-            left_x, y, inset = _dsb_brace_geometry(layout, construct)
-            grouped.setdefault(id(host), []).append(
-                _use_element(
-                    "dakuohu_zuo_2",
-                    x=_format_reference_number(left_x),
-                    y=_format_reference_number(y),
-                    layer="construct",
-                    source_event_index=construct.start.event.index,
-                    extra_attrs=(("data-construct", "block"),),
-                )
+        if construct.start.block not in {"dsb", "dsb-hidden"}:
+            grouped.setdefault(id(host), []).extend(_construct_element(construct, layout.metrics))
+            continue
+        # A leading repeat suppresses the opening brace, but can still close.
+        if not (host.event.code or "").startswith("|n"):
+            x, y, inset = _dsb_brace_geometry(layout, construct, anchor=host)
+            last_dsb_inset = inset or last_dsb_inset
+            grouped.setdefault(id(host), []).append(_block_brace(construct, "dakuohu_zuo_2", x, y))
+        closer, internal = _dsb_close_barline(layout, host)
+        if closer is not None and internal:
+            grouped.setdefault(id(closer), []).append(
+                _block_brace(construct, "dakuohu_you_2", closer.x - last_dsb_inset, closer.y)
             )
-        else:
-            left_x = construct.start.x
-            y = min(construct.start.y, construct.end.y) - 25
-            grouped.setdefault(id(host), []).append(
-                _use_element(
-                    "dakuohu_zuo_2",
-                    x=_format_reference_number(left_x),
-                    y=_format_reference_number(y),
-                    layer="construct",
-                    source_event_index=construct.start.event.index,
-                    extra_attrs=(("data-construct", "block"),),
-                )
-            )
-        if is_dsb:
-            if inset:
-                last_dsb_inset = inset
-            else:
-                inset = last_dsb_inset
-            closer, is_internal = _dsb_close_barline(layout, host)
-            if closer is not None and is_internal:
-                grouped.setdefault(id(closer), []).append(
-                    _use_element(
-                        "dakuohu_you_2",
-                        x=_format_reference_number(closer.x - inset),
-                        y=_format_reference_number(closer.y),
-                        layer="construct",
-                        source_event_index=construct.start.event.index,
-                        extra_attrs=(("data-construct", "block"),),
-                    )
-                )
-    return {event_id: tuple(items) for event_id, items in grouped.items()}
+    return grouped
 
 
 def _is_leading_hidden_dsb_block(layout: LayoutPage, construct: LayoutConstruct) -> bool:
@@ -610,14 +523,8 @@ def _leading_dsb_brace_elements(
         for brace in layout.voice_braces
     )
     if not has_system_opening:
-        result.append((hidden[0], _use_element(
-            "dakuohu_zuo_2",
-            x=_format_reference_number(hidden[0].x - NOTE_WIDTH),
-            y=_format_reference_number(y),
-            layer="construct",
-            source_event_index=construct.start.event.index,
-            extra_attrs=(("data-construct", "block"),),
-        )))
+        opening = _block_brace(construct, "dakuohu_zuo_2", hidden[0].x - NOTE_WIDTH, y)
+        result.append((hidden[0], opening))
     following = next(
         (item for onset, item in timeline
          if onset >= duration and item.event.kind != MusicTokenKind.BARLINE),
@@ -642,21 +549,12 @@ def _leading_dsb_brace_elements(
         # Keep the brace left of a boundary barline instead of centering both
         # glyphs on the same stream position.
         x = min(x, closing_barline.x - _DSB_CLOSE_BRACE_BARLINE_CLEARANCE)
-    result.append((host, _use_element(
-        "dakuohu_you_2",
-        x=_format_reference_number(x),
-        y=_format_reference_number(y),
-        layer="construct",
-        source_event_index=construct.start.event.index,
-        extra_attrs=(("data-construct", "block"),),
-    )))
+    result.append((host, _block_brace(construct, "dakuohu_you_2", x, y)))
     return result
 
 
-
 def _dsb_brace_geometry(
-    layout: LayoutPage,
-    construct: LayoutConstruct,
+    layout: LayoutPage, construct: LayoutConstruct, *, anchor: LayoutEvent | None = None,
 ) -> tuple[float, float, float]:
     """Return the opening-brace x, its y, and the brace inset for a DSB block.
 
@@ -666,7 +564,8 @@ def _dsb_brace_geometry(
     width when hidden content is laid out separately. Anchors whose code starts
     with ``|n`` carry no opening brace at all.
     """
-    anchor = _block_start_anchor(layout, construct)
+    if anchor is None:
+        anchor = _block_start_anchor(layout, construct)
     delta = construct.start.x - anchor.x
     if construct.end.event.kind == MusicTokenKind.EXTENSION:
         left_x = anchor.x - delta * (4 / 7)
@@ -688,12 +587,6 @@ def _block_start_anchor(layout: LayoutPage, construct: LayoutConstruct) -> Layou
     if candidates:
         return max(candidates, key=lambda item: item.event.span.end.column)
     return construct.end
-
-
-
-
-
-
 
 
 def _voice_caption_elements(layout: LayoutPage) -> list[SvgElement]:
@@ -722,38 +615,16 @@ def _caption_dy(font_size: int) -> str:
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 def _voice_brace_elements(brace: LayoutVoiceBrace) -> list[SvgElement]:
-    x = _format_reference_number(brace.x)
-    return [
+    elements = [
         _use_element(
-            "shengbufu_shang",
-            x=x,
-            y=_format_reference_number(brace.y_top),
-            layer="construct",
-            extra_attrs=(("data-construct", "voice-brace"),),
-        ),
-        _use_element(
-            "shengbufu_xia",
-            x=x,
-            y=_format_reference_number(brace.y_bottom),
-            layer="construct",
-            extra_attrs=(("data-construct", "voice-brace"),),
-        ),
-        _line_element(
-            x1=brace.x - 25.5,
-            y1=brace.y_top - 6.5,
-            x2=brace.x - 25.5,
-            y2=brace.y_bottom + 6.5,
-            source_event_index=None,
-            data_construct="voice-connector",
-            stroke_width=4,
-        ),
-        _line_element(
-            x1=brace.x - 21,
-            y1=brace.y_top - 8,
-            x2=brace.x - 21,
-            y2=brace.y_bottom + 8,
-            source_event_index=None,
-            data_construct="voice-connector",
-            stroke_width=2,
-        ),
+            glyph, x=_format_reference_number(brace.x), y=_format_reference_number(y),
+            layer="construct", extra_attrs=(("data-construct", "voice-brace"),),
+        )
+        for glyph, y in (("shengbufu_shang", brace.y_top), ("shengbufu_xia", brace.y_bottom))
     ]
+    for dx, dy, width in ((25.5, 6.5, 4), (21, 8, 2)):
+        elements.append(_line_element(
+            x1=brace.x - dx, y1=brace.y_top - dy, x2=brace.x - dx, y2=brace.y_bottom + dy,
+            source_event_index=None, data_construct="voice-connector", stroke_width=width,
+        ))
+    return elements

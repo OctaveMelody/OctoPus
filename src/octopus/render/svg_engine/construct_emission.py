@@ -303,9 +303,7 @@ def compare_legacy_replay_order(
 ) -> ConstructEmissionComparison:
     """Compare construct occurrence order without requiring rendered elements."""
 
-    planned = _occurrences_from_emissions(plan.late)
-    replayed = _occurrences_from_constructs(replayed_constructs)
-    return ConstructEmissionComparison(planned, replayed)
+    return compare_legacy_replay_stream(plan, (), replayed_constructs)
 
 
 def compare_legacy_replay_stream(
@@ -322,81 +320,37 @@ def compare_legacy_replay_stream(
     tag, attribute order, attribute values, text, and SVG serializer syntax.
     """
 
-    planned_elements_by_object_id = {
-        id(construct): tuple(elements) for construct, elements in rendered
+    planned = {id(construct): tuple(elements) for construct, elements in rendered}
+    replayed = planned if replayed_rendered is None else {
+        id(construct): tuple(elements) for construct, elements in replayed_rendered
     }
-    planned = _occurrences_from_emissions(plan.late, planned_elements_by_object_id)
-    replayed_elements_by_object_id = planned_elements_by_object_id
-    if replayed_rendered is not None:
-        replayed_elements_by_object_id = {
-            id(construct): tuple(elements) for construct, elements in replayed_rendered
-        }
-    replayed = _occurrences_from_constructs(replayed_constructs, replayed_elements_by_object_id)
-    return ConstructEmissionComparison(planned, replayed)
-
-
-def _occurrences_from_emissions(
-    emissions: Sequence[ConstructEmission],
-    elements_by_object_id: dict[int, tuple[SvgElement, ...]] | None = None,
-) -> tuple[ConstructOccurrence, ...]:
-    counts: dict[str, int] = {}
-    occurrences: list[ConstructOccurrence] = []
-    for emission in emissions:
-        identifier = emission.construct_id
-        occurrence_index = counts.get(identifier, 0)
-        counts[identifier] = occurrence_index + 1
-        elements = (
-            ()
-            if elements_by_object_id is None
-            else elements_by_object_id.get(id(emission.construct), ())
-        )
-        occurrences.append(
-            _occurrence_from_construct(
-                emission.construct,
-                emission.emission_kind,
-                occurrence_index,
-                elements,
-            )
-        )
-    return tuple(occurrences)
-
-
-def _occurrences_from_constructs(
-    constructs: Sequence[LayoutConstruct],
-    elements_by_object_id: dict[int, tuple[SvgElement, ...]] | None = None,
-) -> tuple[ConstructOccurrence, ...]:
-    counts: dict[str, int] = {}
-    occurrences: list[ConstructOccurrence] = []
-    for construct in constructs:
-        identifier = construct_identity(construct)
-        occurrence_index = counts.get(identifier, 0)
-        counts[identifier] = occurrence_index + 1
-        elements = (
-            () if elements_by_object_id is None else elements_by_object_id.get(id(construct), ())
-        )
-        occurrences.append(
-            _occurrence_from_construct(
-                construct,
-                _emission_kind(construct),
-                occurrence_index,
-                elements,
-            )
-        )
-    return tuple(occurrences)
-
-
-def _occurrence_from_construct(
-    construct: LayoutConstruct,
-    emission_kind: ConstructEmissionKind,
-    occurrence_index: int,
-    elements: Sequence[SvgElement] = (),
-) -> ConstructOccurrence:
-    return ConstructOccurrence(
-        construct_id=construct_identity(construct),
-        occurrence_index=occurrence_index,
-        emission_kind=emission_kind,
-        serialized_elements=tuple(render_svg_element(element) for element in elements),
+    return ConstructEmissionComparison(
+        _occurrences(plan.late, planned),
+        _occurrences(replayed_constructs, replayed),
     )
+
+
+def _occurrences(
+    stream: Sequence[ConstructEmission | LayoutConstruct],
+    rendered: dict[int, tuple[SvgElement, ...]],
+) -> tuple[ConstructOccurrence, ...]:
+    counts: Counter[str] = Counter()
+    occurrences: list[ConstructOccurrence] = []
+    for item in stream:
+        if isinstance(item, ConstructEmission):
+            construct, kind = item.construct, item.emission_kind
+        else:
+            construct, kind = item, _emission_kind(item)
+        identifier = construct_identity(construct)
+        elements = rendered.get(id(construct), ())
+        occurrences.append(ConstructOccurrence(
+            construct_id=identifier,
+            occurrence_index=counts[identifier],
+            emission_kind=kind,
+            serialized_elements=tuple(render_svg_element(element) for element in elements),
+        ))
+        counts[identifier] += 1
+    return tuple(occurrences)
 
 
 def _emission_kind(construct: LayoutConstruct) -> ConstructEmissionKind:

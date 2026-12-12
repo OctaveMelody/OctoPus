@@ -9,7 +9,7 @@ geometry lives in ``tuplets.py``; slur/tie style selection lives in
 from __future__ import annotations
 
 from octopus.render.core.elements import SvgElement, _format_reference_number
-from octopus.render.core.layout_types import LayoutConstruct, LayoutMark, PageMetrics
+from octopus.render.core.layout_types import LayoutConstruct, LayoutEvent, LayoutMark, PageMetrics
 
 from ...parser.ast import MusicTokenKind
 from .marks import score_text_attrs as _score_text_attrs
@@ -136,8 +136,17 @@ def _ending_construct_elements(
     # construct's source span or page profile.
     lane_offset = 10 * max(construct.ending_plus_count, 0)
     y = min(construct.start.y, construct.end.y) - 30 - lane_offset
-    bottom_y = y + 10
     elements: list[SvgElement] = []
+
+    def line(ax: float, ay: float, bx: float, by: float) -> None:
+        elements.append(_line_element(
+            x1=ax, y1=ay, x2=bx, y2=by,
+            source_event_index=construct.start.event.index,
+            construct_ids=construct.start.event.construct_ids,
+        ))
+
+    if construct.ending_is_first_segment and not construct.ending_open_start:
+        line(x1, y + 10, x1, y)
     if (
         ending_chain_terminal_end_x is not None
         and construct.start.line != construct.end.line
@@ -145,89 +154,14 @@ def _ending_construct_elements(
         and construct.ending_is_last_segment
         and metrics is not None
     ):
-        if not construct.ending_open_start:
-            elements.append(
-                _line_element(
-                    x1=x1,
-                    y1=bottom_y,
-                    x2=x1,
-                    y2=y,
-                    source_event_index=construct.start.event.index,
-                    construct_ids=construct.start.event.construct_ids,
-                )
-            )
-        elements.append(
-            _line_element(
-                x1=x1,
-                y1=y,
-                x2=ending_chain_terminal_end_x,
-                y2=y,
-                source_event_index=construct.start.event.index,
-                construct_ids=construct.start.event.construct_ids,
-            )
-        )
-        final_x1 = metrics.note_start_x - 7
-        final_y = construct.end.y - 30 - lane_offset
-        final_x2 = max(raw_x2 - 2, final_x1 + 12)
-        elements.append(
-            _line_element(
-                x1=final_x1,
-                y1=final_y,
-                x2=final_x2,
-                y2=final_y,
-                source_event_index=construct.start.event.index,
-                construct_ids=construct.start.event.construct_ids,
-            )
-        )
-        if construct.ending_explicit_close:
-            elements.append(
-                _line_element(
-                    x1=final_x2,
-                    y1=final_y + 10,
-                    x2=final_x2,
-                    y2=final_y,
-                    source_event_index=construct.start.event.index,
-                    construct_ids=construct.start.event.construct_ids,
-                )
-            )
-        if label is not None:
-            elements.extend(_ending_label_element(label))
-        return elements
-    if construct.ending_is_first_segment and not construct.ending_open_start:
-        elements.append(
-            _line_element(
-                x1=x1,
-                y1=bottom_y,
-                x2=x1,
-                y2=y,
-                source_event_index=construct.start.event.index,
-                construct_ids=construct.start.event.construct_ids,
-            )
-        )
-    elements.append(
-        _line_element(
-            x1=x1,
-            y1=y,
-            x2=x2,
-            y2=y,
-            source_event_index=construct.start.event.index,
-            construct_ids=construct.start.event.construct_ids,
-        )
-    )
-    # The right corner is drawn only when the segment carries an explicit
-    # bracket close; a ``|]/`` closer (slash after the bracket) leaves the
-    # frame open on the right.
+        # Finish the opening row before switching to the closing row's origin.
+        line(x1, y, ending_chain_terminal_end_x, y)
+        x1 = metrics.note_start_x - 7
+        y = construct.end.y - 30 - lane_offset
+        x2 = max(raw_x2 - 2, x1 + 12)
+    line(x1, y, x2, y)
     if construct.ending_is_last_segment and construct.ending_explicit_close:
-        elements.append(
-            _line_element(
-                x1=x2,
-                y1=bottom_y,
-                x2=x2,
-                y2=y,
-                source_event_index=construct.start.event.index,
-                construct_ids=construct.start.event.construct_ids,
-            )
-        )
+        line(x2, y + 10, x2, y)
     if label is not None:
         elements.extend(_ending_label_element(label))
     return elements
@@ -242,7 +176,7 @@ def _line_element(
     source_event_index: int | None,
     construct_ids: tuple[str, ...] = (),
     data_construct: str | None = None,
-    stroke_width: int = 1,
+    stroke_width: float = 1,
 ) -> SvgElement:
     attrs = [
         ("x1", _format_reference_number(x1)),
@@ -294,17 +228,18 @@ def _block_construct_elements(construct: LayoutConstruct) -> list[SvgElement]:
     if construct.start.block in {"bz", "bz-hidden"}:
         return []
     y = min(construct.start.y, construct.end.y) - 25
-    elements = [
-        _use_element(
-            "dakuohu_zuo_2",
-            x=_format_reference_number(construct.start.x),
-            y=_format_reference_number(y),
-            layer="construct",
-            source_event_index=construct.start.event.index,
-            extra_attrs=(("data-construct", "block"),),
-        )
-    ]
-    return elements
+    return [_block_brace(construct, "dakuohu_zuo_2", construct.start.x, y)]
+
+
+def _block_brace(construct: LayoutConstruct, glyph: str, x: float, y: float) -> SvgElement:
+    return _use_element(
+        glyph,
+        x=_format_reference_number(x),
+        y=_format_reference_number(y),
+        layer="construct",
+        source_event_index=construct.start.event.index,
+        extra_attrs=(("data-construct", "block"),),
+    )
 
 
 def _path_slur_style(
@@ -329,101 +264,44 @@ def _endpoint_slur_elements(
     y: float,
     metrics: PageMetrics | None,
 ) -> list[SvgElement]:
-    left_x = _endpoint_slur_anchor_x(x1, direction="left")
-    right_x = _endpoint_slur_anchor_x(x2, direction="right")
-    start_y = _endpoint_slur_anchor_y(
-        construct.start.y
-        + _vertical_offset(construct, construct.start.line)
-        - _endpoint_slur_lift(construct.start.event),
-        construct.start.event.octave,
-    )
-    start_barline = construct.start.event.kind == MusicTokenKind.BARLINE
-    end_barline = construct.end.event.kind == MusicTokenKind.BARLINE
-    if construct.start.line == construct.end.line:
-        end_y = _endpoint_slur_anchor_y(
-            construct.end.y
-            + _vertical_offset(construct, construct.end.line)
-            - _endpoint_slur_lift(construct.end.event),
-            construct.end.event.octave,
+    def anchor(item: LayoutEvent) -> float:
+        return _endpoint_slur_anchor_y(
+            item.y + _vertical_offset(construct, item.line) - _endpoint_slur_lift(item.event),
+            item.event.octave,
         )
-        shared_y = min(start_y, end_y)
-        y_use = shared_y + 0.05
-        connector_y = shared_y + 0.8
-        elements: list[SvgElement] = []
-        if not start_barline:
-            elements.append(
-                _use_element(
-                    "lianyinxian_zuo",
-                    x=_format_reference_number(left_x),
-                    y=_format_reference_number(y_use),
-                    layer="construct",
-                    source_event_index=construct.start.event.index,
-                )
-            )
-        if not end_barline:
-            elements.append(
-                _use_element(
-                    "lianyinxian_you",
-                    x=_format_reference_number(right_x),
-                    y=_format_reference_number(y_use),
-                    layer="construct",
-                    source_event_index=construct.start.event.index,
-                )
-            )
-        line_x1 = x1 + 6.8 if start_barline else left_x + 0.8
-        line_x2 = x2 - 5.0 if end_barline else right_x + 1.0
-        # A zero-width hidden barline may share the first note's center.
-        # The endpoint curve is the entire visible continuation fragment;
-        # drawing a connector back through it creates a spurious hook.
-        if line_x2 > line_x1 or not (start_barline or end_barline):
-            elements.append(
-                _plain_construct_line(line_x1, connector_y, line_x2, connector_y, construct)
-            )
-        return elements
 
-    y_use = start_y + 0.05
-    y_line = start_y + 0.8
-    left_edge = float(metrics.note_start_x if metrics is not None else min(x1, x2))
-    right_edge = float(
-        metrics.width - metrics.margin_right - 2 if metrics is not None else max(x1, x2)
-    )
-    end_y = _endpoint_slur_anchor_y(
-        construct.end.y
-        + _vertical_offset(construct, construct.end.line)
-        - _endpoint_slur_lift(construct.end.event),
-        construct.end.event.octave,
-    )
-    end_y_use = end_y + 0.05
-    end_y_line = end_y + 0.8
-    elements = []
-    if not start_barline:
-        elements.append(
-            _use_element(
-                "lianyinxian_zuo",
-                x=_format_reference_number(left_x),
-                y=_format_reference_number(y_use),
-                layer="construct",
-                source_event_index=construct.start.event.index,
-            )
+    def hook(glyph: str, x: float, baseline: float) -> SvgElement:
+        return _use_element(
+            glyph, x=_format_reference_number(x), y=_format_reference_number(baseline + 0.05),
+            layer="construct", source_event_index=construct.start.event.index,
         )
-    line_x1 = x1 + 6.8 if start_barline else left_x + 0.8
-    if right_edge > line_x1:
-        elements.append(_plain_construct_line(line_x1, y_line, right_edge, y_line, construct))
-    if not end_barline:
-        elements.append(
-            _use_element(
-                "lianyinxian_you",
-                x=_format_reference_number(right_x),
-                y=_format_reference_number(end_y_use),
-                layer="construct",
-                source_event_index=construct.start.event.index,
-            )
-        )
-    line_x2 = x2 - 5.0 if end_barline else right_x + 1.0
-    if line_x2 > left_edge:
-        elements.append(
-            _plain_construct_line(left_edge, end_y_line, line_x2, end_y_line, construct)
-        )
+
+    start, end = construct.start, construct.end
+    left = _endpoint_slur_anchor_x(x1, direction="left")
+    right = _endpoint_slur_anchor_x(x2, direction="right")
+    start_bar = start.event.kind == MusicTokenKind.BARLINE
+    end_bar = end.event.kind == MusicTokenKind.BARLINE
+    a = x1 + 6.8 if start_bar else left + 0.8
+    b = x2 - 5.0 if end_bar else right + 1.0
+    start_y, end_y = anchor(start), anchor(end)
+    split = start.line != end.line
+    if not split:
+        start_y = end_y = min(start_y, end_y)
+
+    elements: list[SvgElement] = []
+    if not start_bar:
+        elements.append(hook("lianyinxian_zuo", left, start_y))
+    if split:
+        # Paint the outgoing line before the incoming hook on the next row.
+        edge = float(metrics.width - metrics.margin_right - 2 if metrics else max(x1, x2))
+        if edge > a:
+            elements.append(_plain_construct_line(a, start_y + 0.8, edge, start_y + 0.8, construct))
+        a = float(metrics.note_start_x if metrics else min(x1, x2))
+    if not end_bar:
+        elements.append(hook("lianyinxian_you", right, end_y))
+    # Zero-width barlines can coincide with the note. Avoid a backwards connector.
+    if b > a or not (split or start_bar or end_bar):
+        elements.append(_plain_construct_line(a, end_y + 0.8, b, end_y + 0.8, construct))
     return elements
 
 
@@ -448,19 +326,9 @@ def _plain_construct_line(
     y2: float,
     construct: LayoutConstruct,
 ) -> SvgElement:
-    return SvgElement(
-        tag="line",
-        layer="construct",
-        source_event_index=construct.start.event.index,
-        attrs=_attrs(
-            ("x1", _format_reference_number(x1)),
-            ("y1", _format_reference_number(y1)),
-            ("x2", _format_reference_number(x2)),
-            ("y2", _format_reference_number(y2)),
-            ("stroke-width", "1.2"),
-            ("stroke", "#1b1b1b"),
-            ("fill", "none"),
-        ),
+    return _line_element(
+        x1=x1, y1=y1, x2=x2, y2=y2,
+        source_event_index=construct.start.event.index, stroke_width=1.2,
     )
 
 

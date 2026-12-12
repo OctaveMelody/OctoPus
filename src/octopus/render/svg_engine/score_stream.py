@@ -10,19 +10,11 @@ from octopus.render.core.layout_types import LayoutEvent, LayoutPage
 from ...parser.ast import MusicTokenKind
 from ..duration import duration_line_elements as _duration_line_elements
 from .accessories import (
-    event_augmentation_dot_item_elements as _event_augmentation_dot_item_elements,
-)
-from .accessories import (
-    event_decoration_item_elements as _event_decoration_item_elements,
-)
-from .accessories import (
-    event_deferred_accidental_item_elements as _event_deferred_accidental_item_elements,
-)
-from .accessories import (
-    event_dynamic_decoration_item_elements as _event_dynamic_decoration_item_elements,
-)
-from .accessories import (
-    event_pitch_accessory_item_elements as _event_pitch_accessory_item_elements,
+    event_augmentation_dot_item_elements,
+    event_decoration_item_elements,
+    event_deferred_accidental_item_elements,
+    event_dynamic_decoration_item_elements,
+    event_pitch_accessory_item_elements,
 )
 from .construct_stream import (
     _block_construct_elements_by_event,
@@ -58,8 +50,7 @@ def _score_stream_elements(
     decoration_marks_by_host = _standalone_decoration_marks_by_host(layout)
     local_marks_by_host = _mark_elements_by_host(layout)
     graces_by_host = _grace_elements_by_host(grace_plan)
-    block_constructs_after_event = _block_construct_elements_by_event(layout, placement="after")
-    block_constructs_before_event = _block_construct_elements_by_event(layout, placement="before")
+    block_constructs_after_event = _block_construct_elements_by_event(layout)
     previous_musical_by_event_id = _previous_visible_musical_by_layout_event(layout)
     marks_by_host = {
         (mark.host.voice, mark.host.line, mark.host.slot): mark
@@ -77,7 +68,6 @@ def _score_stream_elements(
     emitted_hidden_event_ids: set[int] = set()
 
     def emit_event(item: LayoutEvent) -> None:
-        elements.extend(block_constructs_before_event.get(id(item), ()))
         elements.extend(
             _event_item_elements(layout, item, marks_by_host, previous_musical_by_event_id)
         )
@@ -131,14 +121,14 @@ def _score_stream_elements(
 
     for item, is_hidden, _index in accessory_items:
         host_key = (item.voice, item.line, item.slot)
-        elements.extend(_event_pitch_accessory_item_elements(item, item.event))
-        elements.extend(_event_decoration_item_elements(item, item.event, phase="opening"))
-        elements.extend(_event_augmentation_dot_item_elements(item, item.event))
+        elements.extend(event_pitch_accessory_item_elements(item, item.event))
+        elements.extend(event_decoration_item_elements(item, item.event, phase="opening"))
+        elements.extend(event_augmentation_dot_item_elements(item, item.event))
         if not is_hidden:
             for mark in decoration_marks_by_host.get(host_key, ()):
                 elements.extend(_mark_element(mark))
-        elements.extend(_event_decoration_item_elements(item, item.event, phase="deferred"))
-        elements.extend(_event_deferred_accidental_item_elements(item, item.event))
+        elements.extend(event_decoration_item_elements(item, item.event, phase="deferred"))
+        elements.extend(event_deferred_accidental_item_elements(item, item.event))
         if not is_hidden:
             elements.extend(graces_by_host.get(host_key, ()))
     elements.extend(_late_construct_elements(layout))
@@ -146,7 +136,7 @@ def _score_stream_elements(
         host_key = (item.voice, item.line, item.slot)
         if not _is_hidden:
             elements.extend(local_marks_by_host.get(host_key, ()))
-        elements.extend(_event_dynamic_decoration_item_elements(item, item.event))
+        elements.extend(event_dynamic_decoration_item_elements(item, item.event))
     elements.extend(_late_ending_construct_elements(layout))
     # Hairpins close the body: the reference emits every wedge after all late
     # dynamics, marks, and ending fragments (verified on CITL p2, Edelweiss
