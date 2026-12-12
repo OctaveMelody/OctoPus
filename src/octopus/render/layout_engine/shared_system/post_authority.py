@@ -38,35 +38,31 @@ from ..profiles import LegacyIntrinsicProfile
 from ..reserves.five_measure_reserves import (
     apply_five_measure_shared_reserves as _apply_five_measure_shared_reserves,
 )
-from .models import LyricTextByVoice
+from ..shared_measure.slicing import row_barline_indices
+from .authority import SharedAuthorityState
+from .models import LyricTextByVoice, SharedSystemClassification
+from .profile_building import SharedRawProfiles
 
 
 def apply_post_authority_reserves(
     rows: list[list[LayoutEvent]],
     profiles: list[LegacyIntrinsicProfile],
-    raw_profiles: list[LegacyIntrinsicProfile],
+    raw: SharedRawProfiles,
     reconciled_widths: list[tuple[float, ...]],
     *,
     metrics: PageMetrics,
     left: float,
     lyric_text_by_voice: LyricTextByVoice,
-    visible_lyric_rows: list[bool],
-    visible_lyric_profile_indices: list[int],
-    dual_verse_ascii_authority_indices: tuple[int, ...],
-    multi_voice_ascii_authority_indices: tuple[int, ...],
-    uses_primary_compound_beat_grid: bool,
-    uses_primary_lyric_parallel_grid: bool,
-    uses_five_measure_shared_grid: bool,
-    uses_compact_four_voice_grid: bool,
+    classification: SharedSystemClassification,
+    authority: SharedAuthorityState,
     uses_single_lyric_rhythm_grid: bool,
-    uses_two_voice_dual_verse_ascii_grid: bool,
-    uses_multi_voice_ascii_mixed_rhythm_grid: bool,
-    uses_primary_ascii_dual_verse_dsb_grid: bool,
-    uses_compound_aligned_two_voice_lyric_grid: bool,
     uses_compound_dual_verse_lyric_profile_grid: bool,
 ) -> tuple[list[LegacyIntrinsicProfile], list[tuple[float, ...]], bool]:
+    visible_lyric_rows = list(classification.visible_lyric_rows)
+    visible_lyric_profile_indices = authority.visible_indices
+    raw_profiles = list(raw.profiles)
     if (
-        uses_primary_compound_beat_grid
+        classification.uses_primary_compound_beat_grid
         and not uses_two_voice_four_measure_compound_event_swap_grid(
             rows, visible_lyric_rows
         )
@@ -75,9 +71,9 @@ def apply_post_authority_reserves(
             rows,
             reconciled_widths,
         )
-    if uses_primary_lyric_parallel_grid:
+    if authority.uses_primary_lyric_parallel_grid:
         reconciled_widths = [profiles[0].interval_widths for _row in rows]
-    if uses_five_measure_shared_grid:
+    if raw.policy.uses_five_measure_grid:
         reconciled_widths = _apply_five_measure_shared_reserves(
             rows,
             profiles,
@@ -86,7 +82,7 @@ def apply_post_authority_reserves(
             has_fullwidth_trailing_punctuation=_has_fullwidth_trailing_punctuation,
         )
     if (
-        uses_compact_four_voice_grid
+        raw.policy.uses_compact_four_voice_grid
         and len(visible_lyric_profile_indices) == 1
         and not uses_single_lyric_rhythm_grid
     ):
@@ -100,14 +96,7 @@ def apply_post_authority_reserves(
             ),
         ) or reconciled_widths
 
-    aligned_bar_slots = {
-        tuple(
-            index
-            for index, item in enumerate(row)
-            if item.event.kind == MusicTokenKind.BARLINE
-        )
-        for row in rows
-    }
+    aligned_bar_slots = {tuple(row_barline_indices(row)) for row in rows}
     uses_single_lyric_aligned_slot_grid = (
         len(rows) >= 3
         and len(visible_lyric_profile_indices) == 1
@@ -135,8 +124,8 @@ def apply_post_authority_reserves(
             authority_index=authority_index,
         )
         reconciled_widths = [tuple(authority_widths) for _row in rows]
-    if uses_two_voice_dual_verse_ascii_grid:
-        authority_index = dual_verse_ascii_authority_indices[0]
+    if classification.uses_two_voice_dual_verse_ascii_grid:
+        authority_index = classification.dual_verse_ascii_authority_indices[0]
         authority_row = rows[authority_index]
         authority_lyrics = dict(lyric_text_by_voice.get(authority_row[0].voice, {}))
         compact_profile = _legacy_intrinsic_profile(
@@ -188,8 +177,8 @@ def apply_post_authority_reserves(
             )
             for profile in profiles
         ]
-    if uses_multi_voice_ascii_mixed_rhythm_grid:
-        authority_index = multi_voice_ascii_authority_indices[0]
+    if classification.uses_multi_voice_ascii_mixed_rhythm_grid:
+        authority_index = classification.multi_voice_ascii_authority_indices[0]
         authority_profile = raw_profiles[authority_index]
         reconciled_widths = [
             authority_profile.interval_widths
@@ -204,7 +193,7 @@ def apply_post_authority_reserves(
             )
             for profile in profiles
         ]
-    if uses_primary_ascii_dual_verse_dsb_grid:
+    if authority.uses_primary_ascii_dual_verse_dsb_grid:
         authority_profile = raw_profiles[0]
         reconciled_widths = [authority_profile.interval_widths for _row in rows]
         profiles = [
@@ -216,12 +205,12 @@ def apply_post_authority_reserves(
             )
             for profile in profiles
         ]
-    if uses_compound_aligned_two_voice_lyric_grid:
+    if raw.policy.uses_compound_aligned_two_voice_lyric_grid:
         uses_compound_tied_grace_expiry = _uses_compound_tied_grace_beat_expiry(
             rows,
-            uses_primary_lyric_parallel_grid=uses_primary_lyric_parallel_grid,
+            uses_primary_lyric_parallel_grid=authority.uses_primary_lyric_parallel_grid,
             uses_compound_aligned_two_voice_lyric_grid=(
-                uses_compound_aligned_two_voice_lyric_grid
+                raw.policy.uses_compound_aligned_two_voice_lyric_grid
             ),
         )
         adjusted_profiles = [

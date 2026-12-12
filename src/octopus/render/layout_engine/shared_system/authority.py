@@ -37,7 +37,8 @@ from ..rows.sparse_projection import (
 from ..shared_measure.reconciliation import reconcile_shared_measure_widths
 from ..shared_measure.slicing import row_barline_indices
 from ..streams import uses_compound_meter
-from .models import LyricTextByVoice
+from .models import LyricTextByVoice, SharedSystemClassification
+from .profile_building import SharedRawProfiles
 
 
 @dataclass(frozen=True)
@@ -68,15 +69,9 @@ def build_shared_authority_state(
     left: float,
     lyric_text_by_voice: LyricTextByVoice,
     primary_system_verse_count: int,
-    punctuation_indices_by_row: list[frozenset[int]],
-    terminal_punctuation_by_row: list[bool],
-    skip_indices_by_row: list[frozenset[int]],
-    skip_connector_indices_by_row: list[frozenset[int]],
+    raw: SharedRawProfiles,
+    classification: SharedSystemClassification,
     uses_single_lyric_rhythm_grid: bool,
-    uses_shifted_voice_grid: bool,
-    uses_compact_four_voice_grid: bool,
-    uses_unequal_slot_duration_grid: bool,
-    uses_multi_voice_heterogeneous_authority_grid: bool,
     preserve_compound_dual_verse_terminal_reserve: bool,
 ) -> SharedAuthorityState:
     """Build the shared authority state: which rows own the grid's widths.
@@ -149,17 +144,7 @@ def build_shared_authority_state(
         and left == 125.0
         and visible_indices == [0, 1]
         and shared_measure_durations_match(rows)
-        and len(
-            {
-                tuple(
-                    index
-                    for index, item in enumerate(row)
-                    if item.event.kind == MusicTokenKind.BARLINE
-                )
-                for row in rows
-            }
-        )
-        > 1
+        and row_barline_indices(rows[0]) != row_barline_indices(rows[1])
     )
     uses_modified = uses_primary_modified_ending_grid(rows, visible_indices)
     uses_spanning = uses_primary_spanning_hook_grid(rows, visible_indices)
@@ -198,12 +183,12 @@ def build_shared_authority_state(
         else reconcile_shared_measure_widths(
             rows,
             profiles,
-            punctuation_indices_by_row=punctuation_indices_by_row,
-            terminal_punctuation_by_row=terminal_punctuation_by_row,
-            skip_indices_by_row=skip_indices_by_row,
-            skip_connector_indices_by_row=skip_connector_indices_by_row,
-            uses_shifted_voice_grid=uses_shifted_voice_grid,
-            uses_compact_four_voice_grid=uses_compact_four_voice_grid,
+            punctuation_indices_by_row=list(raw.punctuation_indices_by_row),
+            terminal_punctuation_by_row=list(raw.terminal_punctuation_by_row),
+            skip_indices_by_row=list(raw.skip_indices_by_row),
+            skip_connector_indices_by_row=list(raw.skip_connector_indices_by_row),
+            uses_shifted_voice_grid=raw.policy.uses_shifted_voice_grid,
+            uses_compact_four_voice_grid=raw.policy.uses_compact_four_voice_grid,
             uses_primary_spanning_hook_grid=uses_spanning,
             uses_primary_parallel_voice_denominator=uses_primary_denominator,
             allows_partial_boundaries=uses_multi_lyric_three or uses_modified or uses_spanning,
@@ -216,9 +201,9 @@ def build_shared_authority_state(
             rows, profiles, reconciled
         )
     reconciled = project_sparse_hidden_measure_widths(rows, reconciled)
-    if uses_unequal_slot_duration_grid:
+    if classification.uses_unequal_slot_duration_grid:
         reconciled = project_union_duration_grid(rows, profiles, reconciled)
-    if uses_multi_voice_heterogeneous_authority_grid:
+    if classification.uses_multi_voice_heterogeneous_authority_grid:
         _transfer_heterogeneous_terminal_tie(rows, reconciled, visible_indices)
     reconciled = reconcile_parallel_repeat_ending_widths(
         rows, reconciled, visible_lyric_profile_indices=visible_indices

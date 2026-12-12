@@ -21,101 +21,35 @@ def prepare_shared_profiles(
     left: float,
 ) -> tuple[SharedRawProfiles, list[LegacyIntrinsicProfile], bool]:
     rows = list(admission.rows)
-    raw = build_shared_raw_profiles(
-        rows,
-        metrics=metrics,
-        left=left,
-        lyric_text_by_voice=admission.lyric_text_by_voice,
-        lyric_gap_by_voice=admission.lyric_gap_by_voice,
-        visible_lyric_rows=list(classification.visible_lyric_rows),
-        uses_primary_compound_beat_grid=classification.uses_primary_compound_beat_grid,
-        uses_primary_dual_verse_compound_grid=(
-            classification.uses_primary_dual_verse_compound_grid
-        ),
-        uses_directive_origin_grid=classification.uses_directive_origin_grid,
-        uses_mixed_note_origins=admission.uses_mixed_note_origins,
-    )
+    raw = build_shared_raw_profiles(admission, classification, metrics=metrics, left=left)
     profiles = list(raw.profiles)
-    profiles, uses_single_lyric_rhythm_grid = harmonize_shared_profiles(
-        rows,
-        profiles,
-        list(profiles),
-        metrics=metrics,
-        left=left,
-        lyric_text_by_voice=admission.lyric_text_by_voice,
-        visible_lyric_rows=list(classification.visible_lyric_rows),
-        uses_alternating_cjk_four_voice_grid=(
-            classification.uses_alternating_cjk_four_voice_grid
-        ),
-        uses_multi_voice_heterogeneous_authority_grid=(
-            classification.uses_multi_voice_heterogeneous_authority_grid
-        ),
-        mixed_origin_four_voice_grid=admission.mixed_origin_four_voice_grid,
-        uses_compact_four_voice_grid=raw.policy.uses_compact_four_voice_grid,
-        uses_parallel_two_voice_lyric_grid=raw.policy.uses_parallel_two_voice_lyric_grid,
-    )
-    return raw, profiles, uses_single_lyric_rhythm_grid
+    lyrics = admission.lyric_text_by_voice
 
+    def compact(index: int) -> LegacyIntrinsicProfile:
+        return _compact_authority_profile(
+            rows[index], raw.profiles[index], metrics=metrics, left=left
+        )
 
-def harmonize_shared_profiles(
-    rows: list[list[LayoutEvent]],
-    profiles: list[LegacyIntrinsicProfile],
-    raw_profiles: list[LegacyIntrinsicProfile],
-    *,
-    metrics: PageMetrics,
-    left: float,
-    lyric_text_by_voice: LyricTextByVoice,
-    visible_lyric_rows: list[bool],
-    uses_alternating_cjk_four_voice_grid: bool,
-    uses_multi_voice_heterogeneous_authority_grid: bool,
-    mixed_origin_four_voice_grid: bool,
-    uses_compact_four_voice_grid: bool,
-    uses_parallel_two_voice_lyric_grid: bool,
-) -> tuple[list[LegacyIntrinsicProfile], bool]:
-    if uses_alternating_cjk_four_voice_grid:
-        _add_cjk_authority_reserves(
-            rows, profiles, metrics=metrics, lyric_text_by_voice=lyric_text_by_voice
-        )
-    if uses_multi_voice_heterogeneous_authority_grid:
-        authority_index = next(
-            index for index, visible in enumerate(visible_lyric_rows) if visible
-        )
-        profiles[authority_index] = _compact_authority_profile(
-            rows[authority_index],
-            raw_profiles[authority_index],
-            metrics=metrics,
-            left=left,
-        )
-    mixed_origin_authority_index = (
-        next(index for index, row in enumerate(rows) if row[0].x != left)
-        if mixed_origin_four_voice_grid
-        else None
-    )
-    if mixed_origin_authority_index is not None:
-        profiles[mixed_origin_authority_index] = _compact_authority_profile(
-            rows[mixed_origin_authority_index],
-            raw_profiles[mixed_origin_authority_index],
-            metrics=metrics,
-            left=left,
-        )
-    uses_single_lyric_rhythm_grid = False
-    if uses_compact_four_voice_grid:
-        profiles, uses_single_lyric_rhythm_grid = _harmonize_compact_rhythm_profiles(
-            rows,
-            profiles,
-            lyric_text_by_voice=lyric_text_by_voice,
+    if classification.uses_alternating_cjk_four_voice_grid:
+        _add_cjk_authority_reserves(rows, profiles, metrics=metrics, lyric_text_by_voice=lyrics)
+    if classification.uses_multi_voice_heterogeneous_authority_grid:
+        authority = classification.visible_lyric_rows.index(True)
+        profiles[authority] = compact(authority)
+    mixed = None
+    if admission.mixed_origin_four_voice_grid:
+        mixed = next(i for i, row in enumerate(rows) if row[0].x != left)
+        profiles[mixed] = compact(mixed)
+    single_rhythm = False
+    if raw.policy.uses_compact_four_voice_grid:
+        profiles, single_rhythm = _harmonize_compact_rhythm_profiles(
+            rows, profiles, lyric_text_by_voice=lyrics
         )
     profiles = share_matching_measure_profile_widths(rows, profiles)
-    if mixed_origin_authority_index is not None:
-        profiles[mixed_origin_authority_index] = _compact_authority_profile(
-            rows[mixed_origin_authority_index],
-            raw_profiles[mixed_origin_authority_index],
-            metrics=metrics,
-            left=left,
-        )
-    if uses_parallel_two_voice_lyric_grid:
-        _transfer_parallel_accidental_excess(rows, profiles, raw_profiles)
-    return profiles, uses_single_lyric_rhythm_grid
+    if mixed is not None:
+        profiles[mixed] = compact(mixed)
+    if raw.policy.uses_parallel_two_voice_lyric_grid:
+        _transfer_parallel_accidental_excess(rows, profiles, list(raw.profiles))
+    return raw, profiles, single_rhythm
 
 
 def _add_cjk_authority_reserves(
@@ -274,4 +208,4 @@ def _transfer_parallel_accidental_excess(
         )
 
 
-__all__ = ["harmonize_shared_profiles", "prepare_shared_profiles"]
+__all__ = ["prepare_shared_profiles"]

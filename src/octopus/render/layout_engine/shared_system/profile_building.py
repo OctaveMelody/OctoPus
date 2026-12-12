@@ -23,7 +23,7 @@ from ..rows.row_signatures import (
     shared_row_rhythm_signature,
 )
 from ..streams import uses_compound_meter
-from .models import LyricGapByVoice, LyricTextByVoice
+from .models import SharedSystemAdmission, SharedSystemClassification
 
 _ACCIDENTAL_RESERVE = 3.6
 
@@ -53,125 +53,65 @@ class SharedRawProfiles:
 
 
 def build_shared_raw_profiles(
-    rows: list[list[LayoutEvent]],
+    admission: SharedSystemAdmission,
+    classification: SharedSystemClassification,
     *,
     metrics: PageMetrics,
     left: float,
-    lyric_text_by_voice: LyricTextByVoice,
-    lyric_gap_by_voice: LyricGapByVoice,
-    visible_lyric_rows: list[bool],
-    uses_primary_compound_beat_grid: bool,
-    uses_primary_dual_verse_compound_grid: bool,
-    uses_directive_origin_grid: bool,
-    uses_mixed_note_origins: bool,
 ) -> SharedRawProfiles:
-    policy = _classify_raw_profile_policy(
-        rows,
-        metrics=metrics,
-        left=left,
-        lyric_text_by_voice=lyric_text_by_voice,
-        visible_lyric_rows=visible_lyric_rows,
-        uses_primary_compound_beat_grid=uses_primary_compound_beat_grid,
-        uses_primary_dual_verse_compound_grid=uses_primary_dual_verse_compound_grid,
-        uses_directive_origin_grid=uses_directive_origin_grid,
-        uses_mixed_note_origins=uses_mixed_note_origins,
-    )
-    profiles: list[LegacyIntrinsicProfile] = []
-    punctuation: list[frozenset[int]] = []
-    terminal_punctuation: list[bool] = []
-    skips: list[frozenset[int]] = []
-    connector_skips: list[frozenset[int]] = []
-    # Rows that share barline columns with sibling rows keep the plain
-    # note-to-barline step under dynamic/ornament marks (oracle probes E1-E3);
-    # single-row syllabic layouts use the base model instead (full 27.0 unless
-    # a rest precedes the decorated note).
-    shares_barline_columns = len(rows) > 1
-    for row_index, row in enumerate(rows):
-        result = _build_row_profile(
-            row,
-            metrics=metrics,
-            left=left,
-            lyric_text_by_event=dict(lyric_text_by_voice.get(row[0].voice, {})),
-            lyric_gap_by_event=dict(lyric_gap_by_voice.get(row[0].voice, {})),
-            policy=policy,
-            is_primary=row_index == 0,
-            shares_barline_columns=shares_barline_columns,
+    rows = list(admission.rows)
+    lyrics = admission.lyric_text_by_voice
+    # Compound dual verses can replace the admitted lyric map after classification.
+    both_sing = len(rows) == 2 and all(
+        any(
+            text
+            for item in row
+            for text in lyrics.get(row[0].voice, {}).get(
+                (item.event.span.start.line, item.event.index), ()
+            )
         )
-        profiles.append(result[0])
-        punctuation.append(result[1])
-        terminal_punctuation.append(result[2])
-        skips.append(result[3])
-        connector_skips.append(result[4])
-    return SharedRawProfiles(
-        profiles=tuple(profiles),
-        punctuation_indices_by_row=tuple(punctuation),
-        terminal_punctuation_by_row=tuple(terminal_punctuation),
-        skip_indices_by_row=tuple(skips),
-        skip_connector_indices_by_row=tuple(connector_skips),
-        policy=policy,
-    )
-
-
-def _classify_raw_profile_policy(
-    rows: list[list[LayoutEvent]],
-    *,
-    metrics: PageMetrics,
-    left: float,
-    lyric_text_by_voice: LyricTextByVoice,
-    visible_lyric_rows: list[bool],
-    uses_primary_compound_beat_grid: bool,
-    uses_primary_dual_verse_compound_grid: bool,
-    uses_directive_origin_grid: bool,
-    uses_mixed_note_origins: bool,
-) -> SharedRawProfilePolicy:
-    uses_five_measure_grid = len(rows) >= 4 and all(
-        sum(item.event.kind == MusicTokenKind.BARLINE for item in row) >= 5
-        and row[-1].event.code == "|"
         for row in rows
     )
-    uses_parallel_two_voice_lyric_grid = (
-        len(rows) == 2
-        and len({shared_row_rhythm_signature(row) for row in rows}) == 1
-        and all(
-            any(
-                text
-                for item in row
-                for text in lyric_text_by_voice.get(row[0].voice, {}).get(
-                    (item.event.span.start.line, item.event.index), ()
-                )
-            )
-            for row in rows
-        )
-    )
-    uses_compound_aligned_two_voice_lyric_grid = (
-        len(rows) == 2
-        and uses_compound_meter(metrics.time_sig)
-        and shared_measure_durations_match(rows)
-        and (
-            all(
-                any(
-                    text
-                    for item in row
-                    for text in lyric_text_by_voice.get(row[0].voice, {}).get(
-                        (item.event.span.start.line, item.event.index), ()
-                    )
-                )
-                for row in rows
-            )
-            or uses_single_lyric_compound_grid(rows, visible_lyric_rows)
-        )
-    )
-    return SharedRawProfilePolicy(
+    policy = SharedRawProfilePolicy(
         row_count=len(rows),
-        uses_five_measure_grid=uses_five_measure_grid,
+        uses_five_measure_grid=len(rows) >= 4 and all(
+            sum(item.event.kind == MusicTokenKind.BARLINE for item in row) >= 5
+            and row[-1].event.code == "|" for row in rows
+        ),
         uses_shifted_voice_grid=uses_shifted_voice_measure_grid(rows),
         uses_compact_four_voice_grid=len(rows) == 4 and left == 83.0,
-        uses_parallel_two_voice_lyric_grid=uses_parallel_two_voice_lyric_grid,
-        uses_compound_aligned_two_voice_lyric_grid=uses_compound_aligned_two_voice_lyric_grid,
-        uses_primary_compound_beat_grid=uses_primary_compound_beat_grid,
-        uses_primary_dual_verse_compound_grid=uses_primary_dual_verse_compound_grid,
-        uses_directive_origin_grid=uses_directive_origin_grid,
-        uses_mixed_note_origins=uses_mixed_note_origins,
+        uses_parallel_two_voice_lyric_grid=(
+            both_sing and len({shared_row_rhythm_signature(row) for row in rows}) == 1
+        ),
+        uses_compound_aligned_two_voice_lyric_grid=(
+            len(rows) == 2 and uses_compound_meter(metrics.time_sig)
+            and shared_measure_durations_match(rows)
+            and (both_sing or uses_single_lyric_compound_grid(
+                rows, list(classification.visible_lyric_rows)
+            ))
+        ),
+        uses_primary_compound_beat_grid=classification.uses_primary_compound_beat_grid,
+        uses_primary_dual_verse_compound_grid=classification.uses_primary_dual_verse_compound_grid,
+        uses_directive_origin_grid=classification.uses_directive_origin_grid,
+        uses_mixed_note_origins=admission.uses_mixed_note_origins,
+    )
+    results = [
+        _build_row_profile(
+            row, metrics=metrics, left=left,
+            lyric_text_by_event=dict(lyrics.get(row[0].voice, {})),
+            lyric_gap_by_event=dict(admission.lyric_gap_by_voice.get(row[0].voice, {})),
+            policy=policy, is_primary=index == 0,
+            shares_barline_columns=len(rows) > 1,
+        )
+        for index, row in enumerate(rows)
+    ]
+    return SharedRawProfiles(
+        profiles=tuple(r[0] for r in results),
+        punctuation_indices_by_row=tuple(r[1] for r in results),
+        terminal_punctuation_by_row=tuple(r[2] for r in results),
+        skip_indices_by_row=tuple(r[3] for r in results),
+        skip_connector_indices_by_row=tuple(r[4] for r in results),
+        policy=policy,
     )
 
 
@@ -283,23 +223,17 @@ def _build_row_profile(
             punctuation_indices=punctuation_indices,
             policy=policy,
         )
-        if (
-            row[index + 1].event.kind == MusicTokenKind.BARLINE
-            and _has_fullwidth_trailing_punctuation(texts)
-            and not (
+        if row[index + 1].event.kind == MusicTokenKind.BARLINE and (
+            _has_fullwidth_trailing_punctuation(texts)
+        ):
+            if policy.uses_primary_dual_verse_compound_grid:
+                aligned_punctuation_transfer += 18.0
+            elif not (
                 policy.uses_parallel_two_voice_lyric_grid
                 or policy.uses_compound_aligned_two_voice_lyric_grid
-                or policy.uses_primary_dual_verse_compound_grid
-            )
-        ):
-            interval_widths[index] += 18.0
-            punctuation_indices.add(index)
-        elif (
-            row[index + 1].event.kind == MusicTokenKind.BARLINE
-            and _has_fullwidth_trailing_punctuation(texts)
-            and policy.uses_primary_dual_verse_compound_grid
-        ):
-            aligned_punctuation_transfer += 18.0
+            ):
+                interval_widths[index] += 18.0
+                punctuation_indices.add(index)
         if (
             texts
             and not any(texts)

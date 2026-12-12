@@ -132,17 +132,9 @@ def run_shared_system_pipeline(
         left=left,
         lyric_text_by_voice=lyrics,
         primary_system_verse_count=primary_system_verse_count,
-        punctuation_indices_by_row=list(raw.punctuation_indices_by_row),
-        terminal_punctuation_by_row=list(raw.terminal_punctuation_by_row),
-        skip_indices_by_row=list(raw.skip_indices_by_row),
-        skip_connector_indices_by_row=list(raw.skip_connector_indices_by_row),
+        raw=raw,
+        classification=classification,
         uses_single_lyric_rhythm_grid=single_rhythm,
-        uses_shifted_voice_grid=policy.uses_shifted_voice_grid,
-        uses_compact_four_voice_grid=policy.uses_compact_four_voice_grid,
-        uses_unequal_slot_duration_grid=classification.uses_unequal_slot_duration_grid,
-        uses_multi_voice_heterogeneous_authority_grid=(
-            classification.uses_multi_voice_heterogeneous_authority_grid
-        ),
         preserve_compound_dual_verse_terminal_reserve=preserve_terminal,
     )
     profiles, widths = apply_shared_dotted_system_reserve(
@@ -156,36 +148,19 @@ def run_shared_system_pipeline(
         lyric_text_by_voice=lyrics,
     )
     profiles, widths = apply_phrase_transition_policies(
-        rows, phrase.profiles, phrase.reconciled_widths,
+        rows, phrase,
         left=left,
         visible_lyric_profile_indices=authority.visible_indices,
         lyric_text_by_voice=lyrics,
-        uses_two_voice_five_measure_lyric_grid=phrase.uses_two_voice_five_measure_lyric_grid,
-        uses_two_voice_call_response_lyric_grid=phrase.uses_two_voice_call_response_lyric_grid,
-        uses_two_voice_tied_response_lyric_grid=phrase.uses_two_voice_tied_response_lyric_grid,
     )
     profiles, widths, aligned = apply_post_authority_reserves(
-        rows, profiles, list(raw.profiles), widths,
+        rows, profiles, raw, widths,
         metrics=metrics,
         left=left,
-        lyric_text_by_voice={voice: dict(text) for voice, text in lyrics.items()},
-        visible_lyric_rows=visible,
-        visible_lyric_profile_indices=authority.visible_indices,
-        dual_verse_ascii_authority_indices=classification.dual_verse_ascii_authority_indices,
-        multi_voice_ascii_authority_indices=classification.multi_voice_ascii_authority_indices,
-        uses_primary_compound_beat_grid=classification.uses_primary_compound_beat_grid,
-        uses_primary_lyric_parallel_grid=authority.uses_primary_lyric_parallel_grid,
-        uses_five_measure_shared_grid=policy.uses_five_measure_grid,
-        uses_compact_four_voice_grid=policy.uses_compact_four_voice_grid,
+        lyric_text_by_voice=lyrics,
+        classification=classification,
+        authority=authority,
         uses_single_lyric_rhythm_grid=single_rhythm,
-        uses_two_voice_dual_verse_ascii_grid=classification.uses_two_voice_dual_verse_ascii_grid,
-        uses_multi_voice_ascii_mixed_rhythm_grid=(
-            classification.uses_multi_voice_ascii_mixed_rhythm_grid
-        ),
-        uses_primary_ascii_dual_verse_dsb_grid=authority.uses_primary_ascii_dual_verse_dsb_grid,
-        uses_compound_aligned_two_voice_lyric_grid=(
-            policy.uses_compound_aligned_two_voice_lyric_grid
-        ),
         uses_compound_dual_verse_lyric_profile_grid=dual_verse,
     )
     profiles, widths = apply_terminal_reserve_policies(
