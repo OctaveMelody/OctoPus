@@ -18,23 +18,10 @@ from octopus.render.layout_engine.rows.row_projection import (
     split_row_into_measures as _split_row_into_measures,
 )
 from octopus.render.layout_engine.spacing.system_spacing import DSB_INCOMING_CLEARANCE
-from octopus.render.layout_engine.streams import dsb_stream_beat_unit
-from octopus.render.layout_engine.streams import (
-    duration_bucket as _duration_bucket,
-)
-from octopus.render.layout_engine.streams import (
-    split_events_into_measures as _split_events_into_measures,
-)
-from octopus.render.layout_engine.visibility import is_visible_event as _is_visible_event
+from octopus.render.layout_engine.streams import dsb_stream_beat_unit, split_events_into_measures
 
 from .bz_layout import layout_bz_events
-from .hidden_streams import (
-    event_duration_fraction as _event_duration_fraction,
-)
-from .hidden_streams import (
-    measure_aligned_hidden_dsb_events as _measure_aligned_hidden_dsb_events_impl,
-)
-from .hidden_streams import outer_bz_constructs
+from .hidden_streams import align_dsb_measure, block_events, outer_bz_constructs
 from .leading_dsb import (
     is_leading_dsb_construct,
     layout_leading_dsb_events,
@@ -54,7 +41,7 @@ def hidden_dsb_events_for_layout(
     bz_legacy_slots: bool = True,
 ) -> list[LayoutEvent]:
     source_by_index = {event.index: event for event in events}
-    visible_by_index = {item.event.index: item for item in laid_out}
+    visible = {item.event.index for item in laid_out}
     hidden_events: list[LayoutEvent] = []
     bz_blocks = outer_bz_constructs(constructs)
     for construct in constructs:
@@ -63,11 +50,7 @@ def hidden_dsb_events_for_layout(
         if construct.value == "bz" and construct not in bz_blocks:
             continue
         hidden_block_events = [
-            event
-            for event_index in construct.event_indices
-            if (event := source_by_index.get(event_index)) is not None
-            and event.index not in visible_by_index
-            and _is_visible_event(event)
+            e for e in block_events(construct, source_by_index) if e.index not in visible
         ]
         construct_events = [
             event for event in hidden_block_events if event.kind != MusicTokenKind.BARLINE
@@ -89,61 +72,35 @@ def hidden_dsb_events_for_layout(
             ))
             continue
 
-        measure_aligned_events = _measure_aligned_hidden_dsb_events(
-            construct,
-            hidden_block_events,
-            laid_out,
-            page_index=page_index,
-            voice=voice,
-            beat_unit=beat_unit,
-            metrics=metrics,
+        aligned = _measure_aligned_hidden_dsb_events(
+            construct, hidden_block_events, laid_out, page_index=page_index, voice=voice,
+            beat_unit=beat_unit, metrics=metrics,
         )
-        if measure_aligned_events:
-            hidden_events.extend(measure_aligned_events)
+        if aligned:
+            hidden_events.extend(aligned)
             continue
 
         anchor = _previous_visible_event(construct.start_event_index, construct, laid_out)
         tail = _first_barline_after(construct.end_event_index, laid_out)
-        if tail is None:
-            tail = _synthetic_tail_after_construct(construct, laid_out)
-        if anchor is None or tail is None or tail.x <= anchor.x:
+        right = tail.x if tail else _synthetic_tail_x(construct, laid_out)
+        if anchor is None or right is None or right <= anchor.x:
             continue
-
-        hidden_weights = [
-            event_duration_weight(
-                LayoutEvent(
-                    event=event,
-                    x=0.0,
-                    y=anchor.y,
-                    page_index=page_index,
-                    voice=voice,
-                    line=anchor.line,
-                    slot=0,
-                )
-            )
-            for event in construct_events
+        # Interpolate from the preceding main-voice event, including its width.
+        items = [
+            LayoutEvent(e, 0.0, anchor.y - 28.0, page_index, voice, anchor.line, anchor.slot,
+                        block="dsb-hidden")
+            for e in construct_events
         ]
-        placement_weights = [event_duration_weight(anchor), *hidden_weights[:-1]]
-        total_weight = sum(placement_weights) + hidden_weights[-1]
-        if total_weight <= 0:
+        weights = [event_duration_weight(anchor), *(event_duration_weight(i) for i in items)]
+        total = sum(weights)
+        if total <= 0:
             continue
-
         x = anchor.x
-        unit = (tail.x - anchor.x) / total_weight
-        for event, weight in zip(construct_events, placement_weights, strict=True):
+        unit = (right - anchor.x) / total
+        for item, weight in zip(items, weights[:-1], strict=True):
             x += weight * unit
-            hidden_events.append(
-                LayoutEvent(
-                    event=event,
-                    x=x,
-                    y=anchor.y - 28.0,
-                    page_index=page_index,
-                    voice=voice,
-                    line=anchor.line,
-                    slot=anchor.slot,
-                    block="dsb-hidden",
-                )
-            )
+            item.x = x
+        hidden_events.extend(items)
     return hidden_events
 
 
@@ -160,20 +117,13 @@ def lower_aligned_visible_dsb_targets(
     for construct in constructs:
         if construct.kind != "block" or construct.value not in {None, "dsb"}:
             continue
-        hidden_block_events = [
-            event
-            for event_index in construct.event_indices
-            if (event := source_by_index.get(event_index)) is not None
-            and _is_visible_event(event)
-        ]
-        if not any(
-            event.kind != MusicTokenKind.BARLINE for event in hidden_block_events
-        ):
+        hidden_block_events = block_events(construct, source_by_index)
+        if not any(e.kind != MusicTokenKind.BARLINE for e in hidden_block_events):
             continue
         if is_leading_dsb_construct(construct, (item.event for item in laid_out), constructs):
             lower_leading_dsb_targets(construct, hidden_block_events, laid_out, shifted_items)
             continue
-        hidden_measures = _split_events_into_measures(hidden_block_events)
+        hidden_measures = split_events_into_measures(hidden_block_events)
         target_measures = _following_visible_measures_after_construct(construct, laid_out)
         if len(target_measures) < len(hidden_measures):
             continue
@@ -221,30 +171,24 @@ def _measure_aligned_hidden_dsb_events(
     beat_unit: Fraction,
     metrics: PageMetrics,
 ) -> list[LayoutEvent]:
-    def justify_hidden_measure(
-        items: list[LayoutEvent], left: float, target_width: float
-    ) -> None:
-        _justify_hidden_measure(
-            items,
-            left,
-            target_width,
-            metrics=metrics,
+    measures = split_events_into_measures(hidden_block_events)
+    targets = _following_visible_measures_after_construct(construct, laid_out)
+    if len(targets) < len(measures):
+        return []
+    result: list[LayoutEvent] = []
+    for measure, target in zip(measures, targets, strict=False):
+        width = target[-1].x - target[0].x
+        if width <= 0:
+            return []
+        items = _natural_hidden_measure_layout(
+            measure, target[0], page_index=page_index, voice=voice,
         )
-
-    return _measure_aligned_hidden_dsb_events_impl(
-        construct,
-        hidden_block_events,
-        laid_out,
-        page_index=page_index,
-        voice=voice,
-        beat_unit=beat_unit,
-        split_events_into_measures=_split_events_into_measures,
-        following_visible_measures=_following_visible_measures_after_construct,
-        natural_hidden_measure_layout=_natural_hidden_measure_layout,
-        justify_hidden_measure=justify_hidden_measure,
-        target_slot_by_beat_bucket=_target_slot_by_beat_bucket,
-        duration_bucket=_duration_bucket,
-    )
+        if items[-1].x <= items[0].x:
+            return []
+        _justify_hidden_measure(items, target[0].x, width, metrics=metrics)
+        align_dsb_measure(items, target, beat_unit)
+        result.extend(items)
+    return result
 
 
 def reproject_dsb_at_generated_row_ends(
@@ -306,8 +250,6 @@ def _justify_hidden_measure(
     """Project a hidden measure, excluding a suppressed leading sentinel."""
 
     natural_width = items[-1].x - items[0].x
-    if natural_width <= 0:
-        return
     if _has_suppressed_leading_sentinel(items):
         profile = build_legacy_intrinsic_profile(
             items,
@@ -355,27 +297,6 @@ def _has_suppressed_leading_sentinel(items: list[LayoutEvent]) -> bool:
     )
 
 
-def _target_slot_by_beat_bucket(
-    target_measure: list[LayoutEvent],
-    *,
-    beat_unit: Fraction,
-    include_placeholders: bool = True,
-) -> dict[int, int]:
-    result: dict[int, int] = {}
-    onset = Fraction(0, 1)
-    for item in target_measure:
-        if item.event.kind == MusicTokenKind.BARLINE:
-            onset += _event_duration_fraction(item.event)
-            continue
-        if not include_placeholders and item.block in {"bz-placeholder", "dsb-placeholder"}:
-            onset += _event_duration_fraction(item.event)
-            continue
-        bucket = _duration_bucket(onset, beat_unit)
-        result.setdefault(bucket, item.slot)
-        onset += _event_duration_fraction(item.event)
-    return result
-
-
 def _following_visible_measures_after_construct(
     construct: SemanticConstruct,
     laid_out: list[LayoutEvent],
@@ -406,71 +327,27 @@ def _natural_hidden_measure_layout(
     items: list[LayoutEvent] = []
     x = 0.0
     for event in events:
-        items.append(
-            LayoutEvent(
-                event=event,
-                x=x,
-                y=target.y - 28.0,
-                page_index=page_index,
-                voice=voice,
-                line=target.line,
-                slot=target.slot,
-                block="dsb-hidden",
-            )
-        )
+        items.append(LayoutEvent(
+            event, x, target.y - 28.0, page_index, voice, target.line, target.slot,
+            block="dsb-hidden",
+        ))
         x += event_duration_weight(items[-1])
     return items
 
 
-def _synthetic_tail_after_construct(
-    construct: SemanticConstruct,
-    laid_out: list[LayoutEvent],
-) -> LayoutEvent | None:
+def _synthetic_tail_x(construct: SemanticConstruct, laid_out: list[LayoutEvent]) -> float | None:
     if construct.end_event_index is None:
         return None
-    placement_events = [
-        item
-        for item in laid_out
-        if item.event.index > construct.end_event_index
-        and item.event.span.start.line == construct.source_span.end.line
-        and item.event.span.start.offset >= construct.source_span.end.offset
-        and item.event.kind != MusicTokenKind.BARLINE
-    ]
-    if not placement_events:
-        return None
-    last = placement_events[-1]
-    return LayoutEvent(
-        event=last.event,
-        x=last.x + NOTE_WIDTH,
-        y=last.y,
-        page_index=last.page_index,
-        voice=last.voice,
-        line=last.line,
-        slot=last.slot,
-    )
-
-
-def _tail_layout_event(
-    *,
-    event: MusicEvent,
-    x: float,
-    y: float,
-    page_index: int,
-    voice: int,
-    line: int,
-    slot: int,
-    block: str | None,
-) -> LayoutEvent:
-    return LayoutEvent(
-        event=event,
-        x=x,
-        y=y,
-        page_index=page_index,
-        voice=voice,
-        line=line,
-        slot=slot,
-        block=block,
-    )
+    for item in reversed(laid_out):
+        event = item.event
+        if (
+            event.index > construct.end_event_index
+            and event.span.start.line == construct.source_span.end.line
+            and event.span.start.offset >= construct.source_span.end.offset
+            and event.kind != MusicTokenKind.BARLINE
+        ):
+            return item.x + NOTE_WIDTH
+    return None
 
 
 def _previous_visible_event(
@@ -480,19 +357,15 @@ def _previous_visible_event(
 ) -> LayoutEvent | None:
     if event_index is None:
         return None
-    candidates = [
-        item
-        for item in laid_out
-        if item.event.index >= 0
-        and item.event.index < event_index
+    return next((
+        item for item in reversed(laid_out)
+        if 0 <= item.event.index < event_index
         and item.event.span.start.line == construct.source_span.start.line
         and item.event.span.start.offset < construct.source_span.start.offset
-    ]
-    return candidates[-1] if candidates else None
+    ), None)
 
 
 __all__ = [
-    "_tail_layout_event",
     "hidden_dsb_events_for_layout",
     "lower_aligned_visible_dsb_targets",
 ]

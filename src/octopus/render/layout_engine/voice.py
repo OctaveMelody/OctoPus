@@ -19,7 +19,6 @@ from octopus.render.core.layout_widths import (
 )
 
 from .hidden import hidden_streams as streams
-from .hidden.hidden_stream_layout import _tail_layout_event
 from .lyrics.lyric_selection import associate_lyrics
 from .spacing import system_spacing as spacing
 from .system_state import (
@@ -139,34 +138,16 @@ def _layout_system_voices(
                 dsb = identity.is_dsb_generated_tail_reference(last)
                 if dsb:
                     placeholder = streams.empty_alignment_placeholder_event(
-                        last,
-                        indices.take(),
-                        "{dsb-placeholder}",
+                        last, indices.take(), "{dsb-placeholder}",
                     )
-                    tails.append(
-                        _tail_layout_event(
-                            event=placeholder,
-                            x=state.right - REST_WIDTH,
-                            y=y,
-                            page_index=page_index,
-                            voice=i,
-                            line=event_line,
-                            slot=slot + 1,
-                            block="dsb-placeholder",
-                        )
-                    )
-                tails.append(
-                    _tail_layout_event(
-                        event=streams.generated_tail_barline(last),
-                        x=state.right,
-                        y=y,
-                        page_index=page_index,
-                        voice=i,
-                        line=event_line,
-                        slot=slot + 1,
-                        block="dsb-tail" if dsb else None,
-                    )
-                )
+                    tails.append(LayoutEvent(
+                        placeholder, state.right - REST_WIDTH, y, page_index, i, event_line,
+                        slot + 1, block="dsb-placeholder",
+                    ))
+                tails.append(LayoutEvent(
+                    streams.generated_tail_barline(last), state.right, y, page_index, i,
+                    event_line, slot + 1, block="dsb-tail" if dsb else None,
+                ))
         if single:
             state.system_rows = max(1, row + 1)
             state.system_tail_height += _single_row_height(

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass
 from fractions import Fraction
 
@@ -10,6 +11,7 @@ from octopus.normalization.types import MusicEvent, SemanticConstruct
 from octopus.parser.ast import MusicTokenKind
 from octopus.parser.source import SourceSpan
 from octopus.render.core.layout_types import LayoutEvent, _SyntheticIndexAllocator
+from octopus.render.layout_engine.streams import split_events_into_measures
 from octopus.render.layout_engine.visibility import (
     is_bz_placeholder_event,
     is_dsb_placeholder_event,
@@ -108,6 +110,54 @@ def bz_placeholder_event(reference: MusicEvent, index: int) -> MusicEvent:
     return empty_alignment_placeholder_event(reference, index, "{bz-placeholder}")
 
 
+def block_events(
+    block: SemanticConstruct, source: dict[int, MusicEvent],
+) -> list[MusicEvent]:
+    return [
+        source[i] for i in block.event_indices if i in source and is_visible_event(source[i])
+    ]
+
+
+def bz_spans(
+    events: tuple[MusicEvent, ...], constructs: tuple[SemanticConstruct, ...],
+) -> Iterator[tuple[SemanticConstruct, int, int]]:
+    """Yield each outer BZ block, its source measure count and its legacy gap count."""
+    blocks = outer_bz_constructs(constructs)
+    if not blocks:
+        return
+    source = {event.index: event for event in events}
+    for block in blocks:
+        hidden = block_events(block, source)
+        count = sum(event.kind != MusicTokenKind.BARLINE for event in hidden)
+        if count:
+            yield block, len(split_events_into_measures(hidden)), count // 2
+
+
+def _following(
+    event: MusicEvent, block: SemanticConstruct,
+) -> bool:
+    return (
+        block.end_event_index is not None and event.index > block.end_event_index
+        and event.span.start.line == block.source_span.end.line
+    )
+
+
+def bz_gap_owners(
+    visible: list[MusicEvent], block: SemanticConstruct, count: int, *, source_only: bool,
+) -> Iterator[int]:
+    """Only spill transfers exclude synthetic events before counting the first N owners."""
+    if not count:
+        return
+    for event in visible:
+        if source_only and event.index < 0:
+            continue
+        if _following(event, block) and event.kind != MusicTokenKind.BARLINE:
+            yield event.index
+            count -= 1
+            if not count:
+                return
+
+
 def with_bz_placeholders(
     visible_events: list[MusicEvent],
     events: tuple[MusicEvent, ...],
@@ -120,93 +170,40 @@ def with_bz_placeholders(
     In a multi-voice system, ordinary melody durations own the shared grid.
     The legacy one-quarter BZ gaps must not be counted as musical beats there.
     """
-    placeholders_after: dict[int, int] = {}
-    source_by_index = {event.index: event for event in events}
-    blocks = outer_bz_constructs(constructs)
-    for construct in blocks:
-        if (
-            construct.kind != "block"
-            or construct.value != "bz"
-            or construct.end_event_index is None
-        ):
+    gaps: Counter[int] = Counter()
+    host_spans: list[SourceSpan] = []
+    for block, measures, count in bz_spans(events, constructs):
+        if block.end_event_index is None:
             continue
-        hidden_count = sum(
-            1
-            for event_index in construct.event_indices
-            if (event := source_by_index.get(event_index)) is not None
-            and is_visible_event(event)
-            and event.kind != MusicTokenKind.BARLINE
-        )
-        placeholder_count = hidden_count // 2
-        if placeholder_count == 0 or not reserve_slots:
-            continue
-        following_events = [
-            event
-            for event in visible_events
-            if event.index > construct.end_event_index
-            and event.span.start.line == construct.source_span.end.line
-            and event.kind != MusicTokenKind.BARLINE
-        ]
-        for event in following_events[:placeholder_count]:
-            placeholders_after[event.index] = placeholders_after.get(event.index, 0) + 1
+        if reserve_slots:
+            gaps.update(bz_gap_owners(visible_events, block, count, source_only=False))
+        # Empty target measures still need a zero-time host for row allocation.
+        end = block.source_span.end
+        following = [e for e in visible_events if e.span.start.offset >= end.offset]
+        if not following:
+            host_spans.append(SourceSpan(end, end))
+        for target in split_events_into_measures(following)[:measures]:
+            if len(target) == 1 and target[0].kind == MusicTokenKind.BARLINE:
+                start = target[0].span.start
+                host_spans.append(SourceSpan(start, start))
 
+    if not gaps and not host_spans:
+        return visible_events.copy()
+
+    # Gaps receive their synthetic indices before all hosts, in visible source order.
+    indices = _SyntheticIndexAllocator(BZ_PLACEHOLDER_INDEX_START)
     result: list[MusicEvent] = []
-    placeholder_indices = _SyntheticIndexAllocator(BZ_PLACEHOLDER_INDEX_START)
     for event in visible_events:
         result.append(event)
-        for _ in range(placeholders_after.get(event.index, 0)):
-            result.append(bz_placeholder_event(event, placeholder_indices.take()))
-
-    # Let ordinary voice layout allocate a row even without a following melody.
-    # Empty anchors carry no source note or audio; the whole BZ still renders.
-    hosts: list[MusicEvent] = []
-    for construct in blocks:
-        if construct.end_event_index is None:
-            continue
-        following = [
-            event
-            for event in visible_events
-            if event.span.start.offset >= construct.source_span.end.offset
-        ]
-        hidden = [
-            event
-            for index in construct.event_indices
-            if (event := source_by_index.get(index)) is not None and is_visible_event(event)
-        ]
-        if not any(event.kind != MusicTokenKind.BARLINE for event in hidden):
-            continue
-        measure_count = sum(event.kind == MusicTokenKind.BARLINE for event in hidden)
-        measure_count += int(hidden[-1].kind != MusicTokenKind.BARLINE)
-        positions = []
-        has_music = False
-        measure_index = 0
-        for event in following:
-            if measure_index >= measure_count:
-                break
-            if event.kind != MusicTokenKind.BARLINE:
-                has_music = True
-                continue
-            if not has_music:
-                positions.append(event.span.start)
-            measure_index += 1
-            has_music = False
-        if not following:
-            positions.append(construct.source_span.end)
-        for position in positions:
-            hosts.append(
-                MusicEvent(
-                    index=placeholder_indices.take(),
-                    kind=MusicTokenKind.HIDDEN_REST,
-                    raw="{bz-host-placeholder}",
-                    span=SourceSpan(position, position),
-                    code="",
-                    source_code="",
-                    render_code="",
-                    pitch=None,
-                    time="0",
-                    audio="",
-                )
-            )
+        for _ in range(gaps[event.index]):
+            result.append(bz_placeholder_event(event, indices.take()))
+    hosts = [
+        MusicEvent(
+            index=indices.take(), kind=MusicTokenKind.HIDDEN_REST, raw="{bz-host-placeholder}",
+            span=span, code="", source_code="", render_code="", pitch=None, time="0", audio="",
+        )
+        for span in host_spans
+    ]
     for host in reversed(hosts):
         insertion = next(
             (
@@ -225,161 +222,49 @@ def block_tail_identity(
     events: tuple[MusicEvent, ...],
     constructs: tuple[SemanticConstruct, ...],
 ) -> BlockTailIdentity:
-    source_by_index = {event.index: event for event in events}
-    dsb_tail_indices: set[int] = set()
-    dsb_advance_indices: set[int] = set()
-    dsb_placeholder_indices: set[int] = set()
-    dsb_generated_reference_indices: set[int] = set()
-    bz_tail_indices = bz_tail_barline_indices(visible_events, constructs)
-
-    for construct in constructs:
-        if (
-            construct.kind != "block"
-            or construct.value not in {None, "dsb"}
-            or construct.end_event_index is None
+    blocks = [c for c in constructs if c.kind == "block" and c.end_event_index is not None]
+    source = {event.index: event for event in events} if blocks else {}
+    tails: set[int] = set()
+    advances: set[int] = set()
+    placeholders: set[int] = set()
+    generated: set[int] = set()
+    bz_tails: set[int] = set()
+    for block in blocks:
+        if block.value == "bz":
+            bar = next((e for e in visible_events
+                        if e.kind == MusicTokenKind.BARLINE and _following(e, block)), None)
+            if bar is not None:
+                bz_tails.add(bar.index)
+            continue
+        if block.value not in {None, "dsb"} or is_leading_dsb_construct(
+            block, visible_events, constructs
         ):
             continue
-        if is_leading_dsb_construct(construct, visible_events, constructs):
-            # Its main stream owns the written timing; mid-row cursor gaps
-            # and suppressed-barline tail identities do not belong to it.
+        hidden = block_events(block, source)
+        count = sum(event.kind == MusicTokenKind.BARLINE for event in hidden)
+        if not count:
+            if not any(e.kind == MusicTokenKind.BARLINE and _following(e, block) for e in events):
+                generated.update(e.index for e in visible_events
+                                 if e.kind != MusicTokenKind.BARLINE and _following(e, block))
             continue
-        suppressed_barline_count = suppressed_barline_count_for(construct, source_by_index)
-        following_barlines = following_barlines_after_construct(visible_events, construct)
-
-        if suppressed_barline_count == 0:
-            following_source_barlines = following_barlines_after_construct(list(events), construct)
-            if not following_source_barlines:
-                dsb_generated_reference_indices.update(
-                    dsb_generated_tail_reference_indices(visible_events, construct)
-                )
-            continue
-
-        for event in following_barlines[:suppressed_barline_count]:
-            dsb_tail_indices.add(event.index)
-            if construct.value == "dsb" and suppressed_barline_count == 1:
-                dsb_advance_indices.add(event.index)
-
-        if dsb_has_trailing_segment(construct, source_by_index):
-            implicit_tail = event_after_explicit_dsb_tail_barlines(
-                following_barlines,
-                suppressed_barline_count,
-            )
-            if implicit_tail is not None:
-                dsb_tail_indices.add(implicit_tail.index)
-                dsb_advance_indices.add(implicit_tail.index)
-                dsb_placeholder_indices.add(implicit_tail.index)
+        bars = [e.index for e in visible_events
+                if e.kind == MusicTokenKind.BARLINE and _following(e, block)]
+        tails.update(bars[:count])
+        if block.value == "dsb" and count == 1:
+            advances.update(bars[:1])
+        # An unfinished segment after a written bar owns one extra tail and gap.
+        if len(bars) > count and hidden[-1].kind != MusicTokenKind.BARLINE:
+            tails.add(bars[count])
+            advances.add(bars[count])
+            placeholders.add(bars[count])
 
     return BlockTailIdentity(
-        dsb_tail_barline_indices=frozenset(dsb_tail_indices),
-        dsb_tail_advance_indices=frozenset(dsb_advance_indices),
-        dsb_placeholder_barline_indices=frozenset(dsb_placeholder_indices),
-        dsb_generated_tail_reference_indices=frozenset(dsb_generated_reference_indices),
-        bz_tail_barline_indices=frozenset(bz_tail_indices),
+        dsb_tail_barline_indices=frozenset(tails),
+        dsb_tail_advance_indices=frozenset(advances),
+        dsb_placeholder_barline_indices=frozenset(placeholders),
+        dsb_generated_tail_reference_indices=frozenset(generated),
+        bz_tail_barline_indices=frozenset(bz_tails),
     )
-
-
-def suppressed_barline_count_for(
-    construct: SemanticConstruct,
-    source_by_index: dict[int, MusicEvent],
-) -> int:
-    return sum(
-        1
-        for event_index in construct.event_indices
-        if (event := source_by_index.get(event_index)) is not None
-        and event.kind == MusicTokenKind.BARLINE
-    )
-
-
-def following_barlines_after_construct(
-    visible_events: list[MusicEvent],
-    construct: SemanticConstruct,
-) -> list[MusicEvent]:
-    if construct.end_event_index is None:
-        return []
-    return [
-        event
-        for event in visible_events
-        if event.index > construct.end_event_index
-        and event.span.start.line == construct.source_span.end.line
-        and event.kind == MusicTokenKind.BARLINE
-    ]
-
-
-def dsb_generated_tail_reference_indices(
-    visible_events: list[MusicEvent],
-    construct: SemanticConstruct,
-) -> set[int]:
-    if construct.end_event_index is None:
-        return set()
-    trailing_visible_events = [
-        event
-        for event in visible_events
-        if event.index > construct.end_event_index
-        and event.span.start.line == construct.source_span.end.line
-        and event.kind != MusicTokenKind.BARLINE
-    ]
-    return {event.index for event in trailing_visible_events}
-
-
-def dsb_has_trailing_segment(
-    construct: SemanticConstruct,
-    source_by_index: dict[int, MusicEvent],
-) -> bool:
-    construct_events = [
-        event
-        for event_index in construct.event_indices
-        if (event := source_by_index.get(event_index)) is not None and is_visible_event(event)
-    ]
-    last_barline_position = next(
-        (
-            position
-            for position in range(len(construct_events) - 1, -1, -1)
-            if construct_events[position].kind == MusicTokenKind.BARLINE
-        ),
-        None,
-    )
-    if last_barline_position is None:
-        return False
-    return any(
-        event.kind != MusicTokenKind.BARLINE
-        for event in construct_events[last_barline_position + 1 :]
-    )
-
-
-def event_after_explicit_dsb_tail_barlines(
-    following_barlines: list[MusicEvent],
-    suppressed_barline_count: int,
-) -> MusicEvent | None:
-    if len(following_barlines) <= suppressed_barline_count:
-        return None
-    return following_barlines[suppressed_barline_count]
-
-
-def bz_tail_barline_indices(
-    visible_events: list[MusicEvent],
-    constructs: tuple[SemanticConstruct, ...],
-) -> set[int]:
-    tail_indices: set[int] = set()
-    for construct in constructs:
-        if (
-            construct.kind != "block"
-            or construct.value != "bz"
-            or construct.end_event_index is None
-        ):
-            continue
-        tail = next(
-            (
-                event
-                for event in visible_events
-                if event.index > construct.end_event_index
-                and event.span.start.line == construct.source_span.end.line
-                and event.kind == MusicTokenKind.BARLINE
-            ),
-            None,
-        )
-        if tail is not None:
-            tail_indices.add(tail.index)
-    return tail_indices
 
 
 def generated_tail_barline(reference: MusicEvent) -> MusicEvent:
@@ -439,51 +324,24 @@ def hidden_dsb_stream_groups(
     group_unit: Fraction,
 ) -> list[HiddenDsbStreamGroup]:
     groups: list[HiddenDsbStreamGroup] = []
-    onset = Fraction(0, 1)
-    group_onset = onset
-    group_items: list[LayoutEvent] = []
-    group_duration = Fraction(0, 1)
-    non_barline_events = [
-        item for item in hidden_measure if item.event.kind != MusicTokenKind.BARLINE
-    ]
-    for index, item in enumerate(non_barline_events):
+    onset = group_onset = Fraction()
+    group: list[LayoutEvent] = []
+    for item in hidden_measure:
+        if item.event.kind == MusicTokenKind.BARLINE:
+            continue
         duration = event_duration_fraction(item.event)
-        if not group_items:
-            group_onset = onset
-        group_items.append(item)
-        group_duration += duration
+        if group:
+            elapsed = onset - group_onset
+            tied = elapsed + duration <= 1 and continues_same_slur_group(group[-1], item)
+            if not tied and (elapsed >= group_unit or starts_slur_group(item) or duration >= 1):
+                groups.append(HiddenDsbStreamGroup(group_onset, tuple(group)))
+                group.clear()
+                group_onset = onset
+        group.append(item)
         onset += duration
-
-        next_item = (
-            non_barline_events[index + 1] if index + 1 < len(non_barline_events) else None
-        )
-        if next_item is None or ends_hidden_dsb_stream_group(
-            item,
-            next_item,
-            group_duration,
-            group_unit=group_unit,
-        ):
-            groups.append(HiddenDsbStreamGroup(group_onset, tuple(group_items)))
-            group_items = []
-            group_duration = Fraction(0, 1)
+    if group:
+        groups.append(HiddenDsbStreamGroup(group_onset, tuple(group)))
     return groups
-
-
-def ends_hidden_dsb_stream_group(
-    item: LayoutEvent,
-    next_item: LayoutEvent,
-    group_duration: Fraction,
-    *,
-    group_unit: Fraction,
-) -> bool:
-    next_duration = event_duration_fraction(next_item.event)
-    if continues_same_slur_group(item, next_item) and group_duration + next_duration <= 1:
-        return False
-    if group_duration >= group_unit:
-        return True
-    if starts_slur_group(next_item):
-        return True
-    return next_duration >= 1
 
 
 def continues_same_slur_group(item: LayoutEvent, next_item: LayoutEvent) -> bool:
@@ -504,19 +362,11 @@ def starts_slur_group(item: LayoutEvent) -> bool:
     return any(":slur:" in role and role.endswith(":start") for role in item.event.construct_roles)
 
 
-def target_slots_by_onset(target_measure: list[LayoutEvent]) -> list[tuple[Fraction, int]]:
-    result: list[tuple[Fraction, int]] = []
-    onset = Fraction(0, 1)
-    for item in target_measure:
-        if item.event.kind == MusicTokenKind.BARLINE:
-            onset += event_duration_fraction(item.event)
-            continue
-        if item.block in {"bz-placeholder", "dsb-placeholder"}:
-            onset += event_duration_fraction(item.event)
-            continue
-        result.append((onset, item.slot))
-        onset += event_duration_fraction(item.event)
-    return result
+def _takes_onset(item: LayoutEvent) -> bool:
+    return (
+        item.event.kind != MusicTokenKind.BARLINE
+        and item.block not in {"bz-placeholder", "dsb-placeholder"}
+    )
 
 
 def target_slot_at_or_after_onset(
@@ -533,208 +383,61 @@ def target_slot_at_or_after_onset(
     return default
 
 
-def append_hidden_dsb_tail_barline_if_needed(
-    hidden_measure: list[LayoutEvent],
-    target_measure: list[LayoutEvent],
-    *,
-    page_index: int,
-    voice: int,
+def align_dsb_measure(
+    hidden: list[LayoutEvent], target: list[LayoutEvent], beat_unit: Fraction,
 ) -> None:
-    if not hidden_measure or hidden_measure[-1].event.kind == MusicTokenKind.BARLINE:
-        return
-    target_barline = next(
-        (item for item in target_measure if item.event.kind == MusicTokenKind.BARLINE),
-        None,
-    )
-    if (
-        target_barline is None
-        or target_barline.block != "dsb-tail"
-        or target_barline.event.index >= 0
-    ):
-        return
-    hidden_measure.append(
-        LayoutEvent(
-            event=generated_tail_barline(hidden_measure[-1].event),
-            x=target_barline.x,
-            y=target_barline.y - 28.0,
-            page_index=page_index,
-            voice=voice,
-            line=target_barline.line,
-            slot=target_barline.slot,
-            block="dsb-hidden-tail",
-            stream_slot=target_barline.slot,
-        )
-    )
+    """Assign stream slots, then exact onsets, then translate unbeamed groups."""
+    bars = [item for item in target if item.event.kind == MusicTokenKind.BARLINE]
+    bar = bars[0] if bars else None
+    generated = bar is not None and bar.block == "dsb-tail" and bar.event.index < 0
+    if generated and bar is not None and hidden[-1].event.kind != MusicTokenKind.BARLINE:
+        last = hidden[-1]
+        hidden.append(LayoutEvent(
+            generated_tail_barline(last.event), bar.x, bar.y - 28.0, last.page_index,
+            last.voice, bar.line, bar.slot, block="dsb-hidden-tail", stream_slot=bar.slot,
+        ))
 
-
-def assign_hidden_dsb_stream_slots(
-    hidden_measure: list[LayoutEvent],
-    target_measure: list[LayoutEvent],
-    *,
-    beat_unit: Fraction,
-    target_slot_by_beat_bucket: Callable[..., dict[int, int]],
-    duration_bucket: Callable[[Fraction, Fraction], int],
-) -> None:
-    target_slots = target_slots_by_onset(target_measure)
-    target_barline = next(
-        (item for item in target_measure if item.event.kind == MusicTokenKind.BARLINE),
-        None,
-    )
-    for group in hidden_dsb_stream_groups(hidden_measure, group_unit=beat_unit):
-        group_slot = target_slot_at_or_after_onset(
-            target_slots,
-            group.onset,
-            default=group.items[0].slot,
-        )
+    slots: list[tuple[Fraction, int]] = []
+    onset = Fraction()
+    for item in target:
+        if _takes_onset(item):
+            slots.append((onset, item.slot))
+        onset += event_duration_fraction(item.event)
+    groups = hidden_dsb_stream_groups(hidden, group_unit=beat_unit)
+    for group in groups:
+        slot = target_slot_at_or_after_onset(slots, group.onset, default=group.items[0].slot)
         for item in group.items:
-            item.stream_slot = group_slot
-    for item in hidden_measure:
-        if item.event.kind == MusicTokenKind.BARLINE:
-            item.stream_slot = target_barline.slot if target_barline is not None else item.slot
-            if (
-                target_barline is not None
-                and target_barline.block == "dsb-tail"
-                and target_barline.event.index < 0
-            ):
-                item.block = "dsb-hidden-tail"
-    _assign_exact_onset_slots(hidden_measure, target_measure)
+            item.stream_slot = slot
+    hidden_bars = [item for item in hidden if item.event.kind == MusicTokenKind.BARLINE]
+    for item in hidden_bars:
+        item.stream_slot = bar.slot if bar is not None else item.slot
+        if generated:
+            item.block = "dsb-hidden-tail"
 
-
-def _assign_exact_onset_slots(
-    hidden_measure: list[LayoutEvent], target_measure: list[LayoutEvent]
-) -> None:
-    """Pair hidden events with visible columns when rational rhythm matches."""
-    hidden_items = [
-        item for item in hidden_measure
-        if item.event.kind != MusicTokenKind.BARLINE
-        and item.block not in {"bz-placeholder", "dsb-placeholder"}
-    ]
-    target_items = [
-        item for item in target_measure
-        if item.event.kind != MusicTokenKind.BARLINE
-        and item.block not in {"bz-placeholder", "dsb-placeholder"}
-    ]
-    if len(hidden_items) != len(target_items):
-        return
-    # The first enrolled cohort is the temporary-note-group topology carrying
-    # explicit continuation marks.  Other exact-rhythm DSB rows remain on the
-    # legacy beam-group projection until their shared-grid behavior is audited.
-    if not any("~" in item.event.raw for item in hidden_items + target_items):
-        return
-    hidden_durations = tuple(event_duration_fraction(item.event) for item in hidden_items)
-    target_durations = tuple(event_duration_fraction(item.event) for item in target_items)
-    if hidden_durations != target_durations:
-        return
-    for hidden_item, target_item in zip(hidden_items, target_items, strict=True):
-        hidden_item.onset_slot = target_item.slot
-        hidden_item.onset_aligned = True
-        hidden_item.x = target_item.x
-    hidden_barlines = [item for item in hidden_measure if item.event.kind == MusicTokenKind.BARLINE]
-    target_barlines = [item for item in target_measure if item.event.kind == MusicTokenKind.BARLINE]
-    for hidden_barline, target_barline in zip(hidden_barlines, target_barlines, strict=False):
-        hidden_barline.onset_slot = target_barline.slot
-        hidden_barline.onset_aligned = True
-        hidden_barline.x = target_barline.x
-
-
-def measure_aligned_hidden_dsb_events(
-    construct: SemanticConstruct,
-    hidden_block_events: list[MusicEvent],
-    laid_out: list[LayoutEvent],
-    *,
-    page_index: int,
-    voice: int,
-    beat_unit: Fraction,
-    split_events_into_measures: Callable[[list[MusicEvent]], list[list[MusicEvent]]],
-    following_visible_measures: Callable[
-        [SemanticConstruct, list[LayoutEvent]], list[list[LayoutEvent]]
-    ],
-    natural_hidden_measure_layout: Callable[..., list[LayoutEvent]],
-    justify_hidden_measure: Callable[[list[LayoutEvent], float, float], None],
-    target_slot_by_beat_bucket: Callable[..., dict[int, int]],
-    duration_bucket: Callable[[Fraction, Fraction], int],
-) -> list[LayoutEvent]:
-    hidden_measures = split_events_into_measures(hidden_block_events)
-    if not hidden_measures:
-        return []
-    target_measures = following_visible_measures(construct, laid_out)
-    if len(target_measures) < len(hidden_measures):
-        return []
-
-    hidden_events: list[LayoutEvent] = []
-    for hidden_measure, target_measure in zip(hidden_measures, target_measures, strict=False):
-        first_target = target_measure[0]
-        last_target = target_measure[-1]
-        target_width = last_target.x - first_target.x
-        if target_width <= 0:
-            return []
-        measure_items = natural_hidden_measure_layout(
-            hidden_measure,
-            first_target,
-            page_index=page_index,
-            voice=voice,
-        )
-        natural_width = measure_items[-1].x - measure_items[0].x
-        if natural_width <= 0:
-            return []
-        justify_hidden_measure(measure_items, first_target.x, target_width)
-        append_hidden_dsb_tail_barline_if_needed(
-            measure_items,
-            target_measure,
-            page_index=page_index,
-            voice=voice,
-        )
-        assign_hidden_dsb_stream_slots(
-            measure_items,
-            target_measure,
-            beat_unit=beat_unit,
-            target_slot_by_beat_bucket=target_slot_by_beat_bucket,
-            duration_bucket=duration_bucket,
-        )
-        _snap_hidden_dsb_measure_to_target(measure_items, target_measure, beat_unit)
-        hidden_events.extend(measure_items)
-    return hidden_events
-
-
-def _snap_hidden_dsb_measure_to_target(
-    hidden_measure: list[LayoutEvent],
-    target_measure: list[LayoutEvent],
-    beat_unit: Fraction,
-) -> None:
-    """Snap measure-aligned DSB overlays to their assigned visible onsets."""
-
-    # Beamed streams have meaningful intra-group cursor geometry; their
-    # existing duration projection remains the safe fallback until a pinned
-    # reference topology enrolls them.  Unbeamed groups expose one onset per
-    # stream slot and can be translated as a whole.
-    if any(
-        item.event.kind != MusicTokenKind.BARLINE and item.event.duration_slashes
-        for item in hidden_measure
+    # Only explicit continuation cohorts with equal written rhythms use exact slots.
+    notes = [item for item in hidden if _takes_onset(item)]
+    hosts = [item for item in target if _takes_onset(item)]
+    if (
+        len(notes) == len(hosts)
+        and any("~" in item.event.raw for item in notes + hosts)
+        and all(event_duration_fraction(a.event) == event_duration_fraction(b.event)
+                for a, b in zip(notes, hosts, strict=True))
     ):
-        return
+        for item, host in zip(notes + hidden_bars, hosts + bars, strict=False):
+            item.onset_slot = host.slot
+            item.onset_aligned = True
+            item.x = host.x
 
-    target_by_slot = {
-        item.slot: item
-        for item in target_measure
-        if item.event.kind != MusicTokenKind.BARLINE
-    }
-    target_barline = next(
-        (item for item in target_measure if item.event.kind == MusicTokenKind.BARLINE),
-        None,
-    )
-    for stream_group in hidden_dsb_stream_groups(hidden_measure, group_unit=beat_unit):
-        group = list(stream_group.items)
-        if not group:
-            continue
-        target = (
-            target_by_slot.get(group[0].stream_slot)
-            if group[0].stream_slot is not None
-            else None
-        )
-        if target is not None:
-            delta = target.x - group[0].x
-            for grouped_item in group:
-                grouped_item.x += delta
-    for item in hidden_measure:
-        if item.event.kind == MusicTokenKind.BARLINE and target_barline is not None:
-            item.x = target_barline.x
+    # Beams retain their intra-group geometry. Unbeamed groups move as a unit.
+    if any(i.event.duration_slashes for i in hidden if i.event.kind != MusicTokenKind.BARLINE):
+        return
+    by_slot = {i.slot: i for i in target if i.event.kind != MusicTokenKind.BARLINE}
+    for group in groups:
+        first = group.items[0]
+        if first.stream_slot is not None and first.stream_slot in by_slot:
+            delta = by_slot[first.stream_slot].x - first.x
+            for item in group.items:
+                item.x += delta
+    if bar is not None:
+        for item in hidden_bars:
+            item.x = bar.x

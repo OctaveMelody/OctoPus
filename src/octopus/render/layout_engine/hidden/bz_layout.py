@@ -8,9 +8,15 @@ from octopus.normalization.types import MusicEvent, SemanticConstruct, SystemMod
 from octopus.parser.ast import MusicTokenKind
 from octopus.render.core.layout_types import LayoutEvent, PageMetrics
 from octopus.render.core.layout_widths import MEASURE_GAP, NOTE_WIDTH
-from octopus.render.layout_engine.visibility import is_visible_event
+from octopus.render.layout_engine.streams import split_events_into_measures
 
-from .hidden_streams import event_duration_fraction, outer_bz_constructs
+from .hidden_streams import (
+    bz_gap_owners,
+    bz_spans,
+    event_duration_fraction,
+    outer_bz_constructs,
+    target_slot_at_or_after_onset,
+)
 
 
 def bz_target_source_lines(
@@ -19,21 +25,13 @@ def bz_target_source_lines(
     constructs: tuple[SemanticConstruct, ...],
 ) -> frozenset[int]:
     """Find melody rows that need room above them for a BZ stream."""
-    source = {event.index: event for event in events}
     result: set[int] = set()
-    for block in outer_bz_constructs(constructs):
-        hidden = [source[index] for index in block.event_indices if index in source]
-        if not any(is_visible_event(event) and event.kind != MusicTokenKind.BARLINE
-                   for event in hidden):
-            continue
-        measure_count = max(
-            1, len(_measures([event for event in hidden if is_visible_event(event)]))
-        )
+    for block, measure_count, _ in bz_spans(events, constructs):
         following = [
             event for event in visible_events
             if event.span.start.offset >= block.source_span.end.offset
         ]
-        for measure in _measures(following)[:measure_count]:
+        for measure in split_events_into_measures(following)[:measure_count]:
             result.update(event.span.start.line for event in measure)
     return frozenset(result)
 
@@ -51,50 +49,18 @@ def bz_spill_placeholder_owner_spans(
     measures as the hidden stream contains. Only owners outside all such covered
     measures are eligible for reserve transfer.
     """
-    source = {event.index: event for event in events}
     candidates: set[int] = set()
     covered: set[int] = set()
-    for block in outer_bz_constructs(constructs):
-        if block.end_event_index is None:
+    for block, measures, count in bz_spans(events, constructs):
+        if not count or block.end_event_index is None:
             continue
-        hidden = [
-            source[index]
-            for index in block.event_indices
-            if index in source and is_visible_event(source[index])
-        ]
-        hidden_measures = _measures(hidden)
-        hidden_count = sum(
-            event.kind != MusicTokenKind.BARLINE
-            for event in hidden
-        )
-        placeholder_count = hidden_count // 2
-        if not placeholder_count or not hidden_measures:
-            continue
-        following_sources = [
-            event
-            for event in visible_events
-            if event.index >= 0
-            and event.index > block.end_event_index
-            and event.span.start.line == block.source_span.end.line
-            and event.kind != MusicTokenKind.BARLINE
-        ]
-        candidates.update(event.index for event in following_sources[:placeholder_count])
-
-        following_layout = sorted(
-            (
-                item for item in laid_out
-                if item.event.span.start.offset >= block.source_span.end.offset
-            ),
-            key=lambda item: (item.line, item.x, item.slot),
-        )
-        target_measures = _layout_measures(following_layout)
+        candidates.update(bz_gap_owners(visible_events, block, count, source_only=True))
         covered.update(
-            item.event.index
-            for measure in target_measures[:len(hidden_measures)]
-            for item in measure
-            if item.event.index >= 0
+            item.event.index for measure in _target_measures(block, laid_out)[:measures]
+            for item in measure if item.event.index >= 0
         )
-
+    if not candidates:
+        return frozenset()
     source_by_index = {event.index: event for event in visible_events if event.index >= 0}
     return frozenset(
         (source_by_index[index].span.start.offset, source_by_index[index].span.end.offset)
@@ -114,15 +80,8 @@ def layout_bz_events(
     preserve_legacy_slots: bool = True,
 ) -> list[LayoutEvent]:
     """Retain every BZ event, preserving established complete-slot placement."""
-    following = sorted(
-        (
-            item for item in laid_out
-            if item.event.span.start.offset >= block.source_span.end.offset
-        ),
-        key=lambda item: (item.line, item.x, item.slot),
-    )
-    targets = _layout_measures(following)
-    hidden_measures = _measures(hidden)
+    targets = _target_measures(block, laid_out)
+    hidden_measures = split_events_into_measures(hidden)
     if not targets or not hidden_measures:
         return []
     result: list[LayoutEvent] = []
@@ -207,20 +166,13 @@ def reproject_bz_events(
                 item.stream_slot = replacement.stream_slot
 
 
-def _measures(events: list[MusicEvent]) -> list[list[MusicEvent]]:
-    result: list[list[MusicEvent]] = []
-    current: list[MusicEvent] = []
-    for event in events:
-        current.append(event)
-        if event.kind == MusicTokenKind.BARLINE:
-            result.append(current)
-            current = []
-    if current:
-        result.append(current)
-    return result
-
-
-def _layout_measures(events: list[LayoutEvent]) -> list[list[LayoutEvent]]:
+def _target_measures(
+    block: SemanticConstruct, laid_out: list[LayoutEvent],
+) -> list[list[LayoutEvent]]:
+    events = sorted(
+        (i for i in laid_out if i.event.span.start.offset >= block.source_span.end.offset),
+        key=lambda item: (item.line, item.x, item.slot),
+    )
     result: list[list[LayoutEvent]] = []
     current: list[LayoutEvent] = []
     for index, item in enumerate(events):
@@ -252,13 +204,8 @@ def _duration_positions(
         notes = [target[0]]
     musical = [item for item in notes if item.block != "bz-placeholder"] or notes
     duration = sum((event_duration_fraction(event) for event in events), Fraction(0))
-    target_duration = sum(
-        (event_duration_fraction(item.event) for item in musical), Fraction(0)
-    )
     if duration <= 0:
         duration = Fraction(len(events))
-    if target_duration <= 0:
-        target_duration = Fraction(1)
     right = tail.x if tail else min(
         float(metrics.width - metrics.margin_right + 3), notes[-1].x + NOTE_WIDTH
     )
@@ -267,6 +214,7 @@ def _duration_positions(
     for item in musical:
         anchors.append((onset, item.x, item))
         onset += event_duration_fraction(item.event)
+    target_duration = onset if onset > 0 else Fraction(1)
     if bare_target or all(item.event.raw == "{bz-host-placeholder}" for item in musical):
         left = empty_left if bare_target or musical[0].x >= right else musical[0].x
         left = max(metrics.note_start_x, min(left, right - NOTE_WIDTH))
@@ -319,10 +267,7 @@ def _assign_stream_slots(
         else:
             current_bucket = int(onset // 1)
             if bucket != current_bucket:
-                group_slot = next(
-                    (slot for start, slot in slots if start >= onset),
-                    slots[-1][1] if slots else item.slot,
-                )
+                group_slot = target_slot_at_or_after_onset(slots, onset, default=item.slot)
                 bucket = current_bucket
             item.stream_slot = group_slot
         onset += event_duration_fraction(item.event)
