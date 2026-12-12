@@ -40,6 +40,7 @@ from dataclasses import dataclass, replace
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..profiles import LegacyIntrinsicProfile
+from ..shared_measure.slicing import row_barline_indices as _barline_event_indices
 
 # Reconciled widths use legacy intrinsic units (one underlined step = 18.0).
 # Reference targets in grid units (underlined step = 25) converted at 18/25.
@@ -58,14 +59,6 @@ class TwoOwnerTrailingDsbTopology:
     anchor_index: int
     anchor_ordinal: int
     owner_indices: tuple[int, int]
-
-
-def _barline_event_indices(row: list[LayoutEvent]) -> list[int]:
-    return [
-        index
-        for index, item in enumerate(row)
-        if item.event.kind == MusicTokenKind.BARLINE
-    ]
 
 
 def two_owner_trailing_dsb_topology(

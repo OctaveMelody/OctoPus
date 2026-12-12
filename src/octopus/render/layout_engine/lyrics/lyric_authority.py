@@ -10,6 +10,7 @@ from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
 from ..duration_partition import partition_shared_measure_widths_by_duration
 from ..hidden.hidden_streams import event_duration_fraction
 from ..profiles import LegacyIntrinsicProfile
+from ..shared_measure.slicing import measure_barline_indices
 
 
 def reconcile_single_lyric_authority_grid(
@@ -19,10 +20,7 @@ def reconcile_single_lyric_authority_grid(
     lyric_profile_index: int,
     lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
 ) -> list[tuple[float, ...]] | None:
-    bar_indices = [
-        [index for index, item in enumerate(row) if item.event.kind == MusicTokenKind.BARLINE]
-        for row in rows
-    ]
+    bar_indices = measure_barline_indices(rows)
     if not bar_indices or len({len(indices) for indices in bar_indices}) != 1:
         return None
 

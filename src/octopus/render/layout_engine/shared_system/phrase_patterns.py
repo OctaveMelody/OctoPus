@@ -10,6 +10,7 @@ from ..profiles import LegacyIntrinsicProfile
 from ..rows.row_signatures import (
     row_event_has_lyric as _row_event_has_lyric,
 )
+from ..shared_measure.slicing import row_barline_indices
 from .five_measure_union import apply_five_measure_dual_lyric_union
 from .immediate_tied_response import apply_immediate_dotted_tie_response_reserves
 from .models import LyricTextByVoice
@@ -113,11 +114,7 @@ def _apply_extension_measure_policies(
         adjusted_widths: list[tuple[float, ...]] = []
         for row, row_widths in zip(rows, reconciled_widths, strict=True):
             adjusted = list(row_widths)
-            bar_indices = [
-                index
-                for index, item in enumerate(row)
-                if item.event.kind == MusicTokenKind.BARLINE
-            ]
+            bar_indices = row_barline_indices(row)
             for measure_start, measure_end in zip(
                 bar_indices,
                 bar_indices[1:-1],
@@ -168,11 +165,7 @@ def _apply_extension_measure_policies(
         adjusted_widths = []
         for row, row_widths in zip(rows, reconciled_widths, strict=True):
             adjusted = list(row_widths)
-            bar_indices = [
-                index
-                for index, item in enumerate(row)
-                if item.event.kind == MusicTokenKind.BARLINE
-            ]
+            bar_indices = row_barline_indices(row)
             for measure_start, measure_end in zip(
                 bar_indices,
                 bar_indices[1:4],

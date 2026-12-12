@@ -9,18 +9,19 @@ from ...core.layout_types import LayoutEvent
 from .models import MeasureSlice
 
 
+def row_barline_indices(row: Sequence[LayoutEvent]) -> list[int]:
+    return [
+        index
+        for index, item in enumerate(row)
+        if item.event.kind == MusicTokenKind.BARLINE
+    ]
+
+
 def measure_barline_indices(
     rows: Sequence[Sequence[LayoutEvent]],
 ) -> list[list[int]]:
     """Return each row's ordered barline positions."""
-    return [
-        [
-            index
-            for index, item in enumerate(row)
-            if item.event.kind == MusicTokenKind.BARLINE
-        ]
-        for row in rows
-    ]
+    return [row_barline_indices(row) for row in rows]
 
 
 def iter_shared_measure_slices(

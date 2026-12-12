@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..duration_partition import (
     partition_shared_measure_widths_by_duration,
 )
 from ..profiles import LegacyIntrinsicProfile
+from ..shared_measure.slicing import measure_barline_indices
 from ..signatures import measure_duration_boundaries
 
 
@@ -19,14 +19,7 @@ def project_refined_shared_measure_widths(
     reconciled_widths: Sequence[Sequence[float]],
 ) -> list[tuple[float, ...]]:
     """Use a coarser compatible row to project widths onto a strict refinement."""
-    bar_indices = [
-        [
-            index
-            for index, item in enumerate(row)
-            if item.event.kind == MusicTokenKind.BARLINE
-        ]
-        for row in rows
-    ]
+    bar_indices = measure_barline_indices(rows)
     projected_widths = [tuple(widths) for widths in reconciled_widths]
     for current_index, current_row in enumerate(rows):
         candidates: list[tuple[int, tuple[float, ...]]] = []

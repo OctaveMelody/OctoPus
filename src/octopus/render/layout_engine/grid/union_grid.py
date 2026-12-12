@@ -9,6 +9,7 @@ from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction
 from ..profiles import LegacyIntrinsicProfile
+from ..shared_measure.slicing import measure_barline_indices
 
 
 def project_union_duration_grid(
@@ -17,10 +18,7 @@ def project_union_duration_grid(
     widths: Sequence[tuple[float, ...]],
 ) -> list[tuple[float, ...]]:
     """Project unequal event slots onto the union of their duration boundaries."""
-    bar_indices = [
-        [index for index, item in enumerate(row) if item.event.kind == MusicTokenKind.BARLINE]
-        for row in rows
-    ]
+    bar_indices = measure_barline_indices(rows)
     if not bar_indices or len({len(indices) for indices in bar_indices}) != 1:
         return list(widths)
 

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..keys import SourceEventKey, source_event_key
+from ..shared_measure.slicing import row_barline_indices
 
 _SOUNDED = {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
 
@@ -43,10 +44,7 @@ def hidden_sentinel_dotted_terminal_reserve_indices(
         index for index, item in enumerate(row)
         if item.event.kind == MusicTokenKind.HIDDEN_REST
     ]
-    bars = [
-        index for index, item in enumerate(row)
-        if item.event.kind == MusicTokenKind.BARLINE
-    ]
+    bars = row_barline_indices(row)
     if len(sentinels) != 1 or len(bars) < 2:
         return None
 

@@ -8,6 +8,7 @@ from fractions import Fraction
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
 from ..profiles import LegacyIntrinsicProfile
+from ..shared_measure.slicing import measure_barline_indices
 
 
 def apply_five_measure_shared_reserves(
@@ -20,14 +21,7 @@ def apply_five_measure_shared_reserves(
 ) -> list[tuple[float, ...]]:
     """Allocate punctuation reserves for the recognized five-measure row shape."""
     widths = [list(items) for items in reconciled_widths]
-    bar_indices = [
-        [
-            index
-            for index, item in enumerate(row)
-            if item.event.kind == MusicTokenKind.BARLINE
-        ]
-        for row in rows
-    ]
+    bar_indices = measure_barline_indices(rows)
     punctuation_measures: set[int] = set()
     visible_lyrics_by_voice = [
         any(

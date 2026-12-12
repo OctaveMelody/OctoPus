@@ -53,6 +53,7 @@ from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction
 from .dsb_gap_reserves import _barline_event_indices
+from .dsb_trailing_widths import _has_regular_marker
 from .dsb_union_common import (
     _ACCIDENTAL_UNIT,
     _CHAIN_KINDS,
@@ -84,29 +85,6 @@ def _row_has_crossing_group(row: list[LayoutEvent]) -> bool:
                 return True
             continue
         depth += code.count("(") - code.count(")")
-    return False
-
-
-def _has_regular_marker(
-    placed: list[tuple[int, int, LayoutEvent]],
-    cursor: list[tuple[float, Fraction, MusicEvent] | None],
-    onset: Fraction,
-) -> bool:
-    """True when some row marks ``onset`` with a plain chain step."""
-    for row_index, _, item in placed:
-        if item.event.kind not in _CHAIN_KINDS:
-            continue
-        previous = cursor[row_index]
-        if previous is None:
-            return True
-        _, previous_onset, previous_event = previous
-        previous_duration = event_duration_fraction(previous_event)
-        if (
-            previous_duration in _STEP_OUT_BY_DURATION
-            and previous_onset + previous_duration == onset
-        ):
-            continue
-        return True
     return False
 
 

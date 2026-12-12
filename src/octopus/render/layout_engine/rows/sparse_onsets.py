@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
+from ..shared_measure.slicing import row_barline_indices
 
 
 def align_sparse_compound_measure_onsets(
@@ -17,17 +17,9 @@ def align_sparse_compound_measure_onsets(
         return [tuple(widths) for widths in reconciled_widths]
     adjusted = [list(widths) for widths in reconciled_widths]
     primary = rows[0]
-    primary_bars = [
-        index
-        for index, item in enumerate(primary)
-        if item.event.kind == MusicTokenKind.BARLINE
-    ]
+    primary_bars = row_barline_indices(primary)
     for voice_index, row in enumerate(rows[1:], start=1):
-        bars = [
-            index
-            for index, item in enumerate(row)
-            if item.event.kind == MusicTokenKind.BARLINE
-        ]
+        bars = row_barline_indices(row)
         for primary_bar, bar in zip(primary_bars[:-1], bars[:-1], strict=False):
             primary_first = primary_bar + 1
             first = bar + 1

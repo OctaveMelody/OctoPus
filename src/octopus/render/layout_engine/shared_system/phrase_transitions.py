@@ -15,6 +15,7 @@ from ..rows.row_signatures import (
     row_event_has_lyric as _row_event_has_lyric,
 )
 from ..rows.row_signatures import row_event_onsets as _row_event_onsets
+from ..shared_measure.slicing import row_barline_indices
 from .models import LyricTextByVoice
 
 
@@ -213,11 +214,7 @@ def apply_phrase_transition_policies(
     if uses_three_voice_quarter_pickup_lyric_grid:
         adjusted_widths = []
         authority_row = rows[visible_lyric_profile_indices[0]]
-        authority_bars = [
-            index
-            for index, item in enumerate(authority_row)
-            if item.event.kind == MusicTokenKind.BARLINE
-        ]
+        authority_bars = row_barline_indices(authority_row)
         authority_final_start = authority_bars[-2] + 1
         authority_first_beat = _event_duration_fraction(
             authority_row[authority_final_start].event
@@ -226,11 +223,7 @@ def apply_phrase_transition_policies(
             zip(rows, reconciled_widths, strict=True)
         ):
             adjusted = list(row_widths)
-            bar_indices = [
-                index
-                for index, item in enumerate(row)
-                if item.event.kind == MusicTokenKind.BARLINE
-            ]
+            bar_indices = row_barline_indices(row)
             for index, item in enumerate(row[:-2]):
                 if (
                     item.event.duration_dots

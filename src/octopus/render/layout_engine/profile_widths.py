@@ -15,6 +15,7 @@ from .rows.row_signatures import (
     shared_measure_durations_match,
     shared_row_rhythm_signature,
 )
+from .shared_measure.slicing import measure_barline_indices
 
 
 def share_matching_measure_profile_widths(
@@ -22,10 +23,7 @@ def share_matching_measure_profile_widths(
     profiles: Sequence[LegacyIntrinsicProfile],
 ) -> list[LegacyIntrinsicProfile]:
     profile_widths = [list(profile.interval_widths) for profile in profiles]
-    bar_indices = [
-        [index for index, item in enumerate(row) if item.event.kind == MusicTokenKind.BARLINE]
-        for row in rows
-    ]
+    bar_indices = measure_barline_indices(rows)
     measure_starts = [0 for _row in rows]
     for bar_ordinal in range(min((len(indices) for indices in bar_indices), default=0)):
         measure_signatures: list[tuple[object, ...]] = []
@@ -65,10 +63,7 @@ def merge_shared_onset_reserves(
     matching_durations_only: bool = False,
 ) -> list[LegacyIntrinsicProfile]:
     widths = [list(profile.interval_widths) for profile in profiles]
-    bar_indices = [
-        [index for index, item in enumerate(row) if item.event.kind == MusicTokenKind.BARLINE]
-        for row in rows
-    ]
+    bar_indices = measure_barline_indices(rows)
     measure_starts = [0 for _row in rows]
     for bar_ordinal in range(min((len(indices) for indices in bar_indices), default=0)):
         events_by_onset: dict[Fraction, list[tuple[int, int, LayoutEvent]]] = {}

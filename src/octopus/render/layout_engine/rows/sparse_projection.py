@@ -9,6 +9,7 @@ from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent, PageMetrics
 from ..hidden.hidden_streams import event_duration_fraction
 from ..intrinsic.builder import build_legacy_intrinsic_profile
+from ..shared_measure.slicing import measure_barline_indices, row_barline_indices
 from ..visibility import is_synthetic_hidden_rest_placeholder
 
 
@@ -27,11 +28,7 @@ def project_sparse_leading_rows_from_continuation(
         left=left,
         lyric_text_by_event=lyric_text_by_voice.get(authority_row[0].voice, {}),
     )
-    authority_bars = [
-        index
-        for index, item in enumerate(authority_row)
-        if item.event.kind == MusicTokenKind.BARLINE
-    ]
+    authority_bars = row_barline_indices(authority_row)
     denominator = fsum(
         (
             *authority_profile.interval_widths,
@@ -53,11 +50,7 @@ def project_sparse_leading_rows_from_continuation(
             left=left,
             lyric_text_by_event=lyric_text_by_voice.get(row[0].voice, {}),
         )
-        row_bars = [
-            index
-            for index, item in enumerate(row)
-            if item.event.kind == MusicTokenKind.BARLINE
-        ]
+        row_bars = row_barline_indices(row)
         if len(row_bars) != len(authority_bars):
             continue
         projected: list[float] = []
@@ -179,14 +172,7 @@ def project_sparse_hidden_measure_widths(
 ) -> list[tuple[float, ...]]:
     if len({len(row) for row in rows}) == 1:
         return widths
-    bar_indices = [
-        [
-            index
-            for index, item in enumerate(row)
-            if item.event.kind == MusicTokenKind.BARLINE
-        ]
-        for row in rows
-    ]
+    bar_indices = measure_barline_indices(rows)
     if not bar_indices or len({len(indices) for indices in bar_indices}) != 1:
         return widths
 

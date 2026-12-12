@@ -9,6 +9,7 @@ from ...core.source_timing import duration_fraction
 from ..beat_grid_engine.analysis import analyze_line_with_lyric_text
 from ..beat_grid_engine.lyrics import lyric_overflow
 from ..beat_grid_engine.natural import compression_scale, natural_layout
+from ..shared_measure.slicing import row_barline_indices
 from ..visibility import is_synthetic_hidden_rest_placeholder
 
 # REF-derived cumulative x offsets for the catalog-grace template rows: the engraver
@@ -221,9 +222,7 @@ def apply_catalog_grace_row_template(
     right: float,
     grace_raw_by_host: dict[int, str],
 ) -> None:
-    barline_indices = [
-        index for index, item in enumerate(row) if item.event.kind == MusicTokenKind.BARLINE
-    ]
+    barline_indices = row_barline_indices(row)
     grace_signature = [
         (
             "h" if grace_raw_by_host.get(item.event.index, "").startswith("[h") else "q",

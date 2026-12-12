@@ -67,7 +67,6 @@ def _score_stream_elements(
         if _inline_time_signature(mark) is not None
     }
     emitted_lyric_hosts: set[tuple[int, int, int]] = set()
-    event_order = {id(item): index for index, item in enumerate(layout.events)}
     hidden_by_line: dict[int, list[LayoutEvent]] = {}
     for item in layout.hidden_events:
         if item.block not in {"bz-hidden", "dsb-hidden", "dsb-hidden-tail"}:
@@ -77,24 +76,23 @@ def _score_stream_elements(
         line_events.sort(key=_hidden_stream_sort_key)
     emitted_hidden_event_ids: set[int] = set()
 
-    def emit_hidden_events(hidden_items: list[LayoutEvent]) -> None:
-        for hidden_item in hidden_items:
-            emitted_hidden_event_ids.add(id(hidden_item))
-            elements.extend(block_constructs_before_event.get(id(hidden_item), ()))
-            hidden_event_elements = _event_item_elements(
-                layout,
-                hidden_item,
-                marks_by_host,
-                previous_musical_by_event_id,
-            )
-            elements.extend(hidden_event_elements)
-            after_event_elements = list(block_constructs_after_event.get(id(hidden_item), ()))
-            elements.extend(after_event_elements)
+    def emit_event(item: LayoutEvent) -> None:
+        elements.extend(block_constructs_before_event.get(id(item), ()))
+        elements.extend(
+            _event_item_elements(layout, item, marks_by_host, previous_musical_by_event_id)
+        )
+        elements.extend(block_constructs_after_event.get(id(item), ()))
 
-    for item in sorted(
-        layout.events,
-        key=lambda item: (item.line, item.slot, item.voice, event_order[id(item)]),
-    ):
+    def emit_hidden_events(hidden_items: list[LayoutEvent]) -> None:
+        for item in hidden_items:
+            emitted_hidden_event_ids.add(id(item))
+            emit_event(item)
+
+    event_order = {id(item): index for index, item in enumerate(layout.events)}
+    ordered_events = sorted(
+        layout.events, key=lambda item: (item.line, item.slot, item.voice, event_order[id(item)])
+    )
+    for item in ordered_events:
         host_key = (item.voice, item.line, item.slot)
         line_hidden = hidden_by_line.get(item.line, [])
         ready_hidden = [
@@ -109,16 +107,7 @@ def _score_stream_elements(
             emitted_hidden_event_ids,
         )
         emit_hidden_events(ready_hidden)
-        elements.extend(block_constructs_before_event.get(id(item), ()))
-        event_elements = _event_item_elements(
-            layout,
-            item,
-            marks_by_host,
-            previous_musical_by_event_id,
-        )
-        elements.extend(event_elements)
-        after_event_elements = list(block_constructs_after_event.get(id(item), ()))
-        elements.extend(after_event_elements)
+        emit_event(item)
         if host_key not in emitted_lyric_hosts:
             elements.extend(lyrics_by_host.get(host_key, ()))
             emitted_lyric_hosts.add(host_key)
@@ -126,79 +115,34 @@ def _score_stream_elements(
         [item for item in layout.hidden_events if id(item) not in emitted_hidden_event_ids]
     )
 
-    ordered_events = sorted(
-        layout.events,
-        key=lambda item: (item.line, item.slot, item.voice, event_order[id(item)]),
-    )
     elements.extend(_early_construct_elements(layout))
     elements.extend(_duration_line_elements(layout))
-    if accessory_order == "legacy":
-        accessory_items = [
-            (item, False, index) for index, item in enumerate(ordered_events)
-        ] + [
-            (item, True, index) for index, item in enumerate(layout.hidden_events)
-        ]
-    else:
-        visible_accessory_items = [
-            (item, False, index) for index, item in enumerate(ordered_events)
-        ]
-        hidden_accessory_items = [
-            (item, True, index) for index, item in enumerate(layout.hidden_events)
-            if item.block in _HIDDEN_VISUAL_ACCESSORY_BLOCKS
-        ]
-        hidden_accessory_items.sort(key=_accessory_stream_sort_key)
-        accessory_items = _merge_hidden_visual_items(
-            visible_accessory_items,
-            hidden_accessory_items,
-        )
-        accessory_items.extend(
-            (item, True, index)
-            for index, item in enumerate(layout.hidden_events)
-            if item.block not in _HIDDEN_VISUAL_ACCESSORY_BLOCKS
-        )
+    visible_items = [(item, False, idx) for idx, item in enumerate(ordered_events)]
+    hidden_items = [(item, True, idx) for idx, item in enumerate(layout.hidden_events)]
+    hidden_visual = [
+        entry for entry in hidden_items if entry[0].block in _HIDDEN_VISUAL_ACCESSORY_BLOCKS
+    ]
+    hidden_visual.sort(key=_accessory_stream_sort_key)
+    visual_items = _merge_hidden_visual_items(visible_items, hidden_visual)
+    visual_items.extend(
+        entry for entry in hidden_items if entry[0].block not in _HIDDEN_VISUAL_ACCESSORY_BLOCKS
+    )
+    accessory_items = visible_items + hidden_items if accessory_order == "legacy" else visual_items
+
     for item, is_hidden, _index in accessory_items:
-        if is_hidden:
-            elements.extend(_event_pitch_accessory_item_elements(item, item.event))
-            elements.extend(_event_decoration_item_elements(item, item.event, phase="opening"))
-            elements.extend(_event_augmentation_dot_item_elements(item, item.event))
-            elements.extend(_event_decoration_item_elements(item, item.event, phase="deferred"))
-            elements.extend(_event_deferred_accidental_item_elements(item, item.event))
-            continue
         host_key = (item.voice, item.line, item.slot)
-        for pass_elements in (
-            _event_pitch_accessory_item_elements(item, item.event),
-            _event_decoration_item_elements(item, item.event, phase="opening"),
-            _event_augmentation_dot_item_elements(item, item.event),
-        ):
-            elements.extend(pass_elements)
-        for mark in decoration_marks_by_host.get(host_key, ()):
-            elements.extend(_mark_element(mark))
-        for pass_elements in (
-            _event_decoration_item_elements(item, item.event, phase="deferred"),
-            _event_deferred_accidental_item_elements(item, item.event),
-            list(graces_by_host.get(host_key, ())),
-        ):
-            elements.extend(pass_elements)
+        elements.extend(_event_pitch_accessory_item_elements(item, item.event))
+        elements.extend(_event_decoration_item_elements(item, item.event, phase="opening"))
+        elements.extend(_event_augmentation_dot_item_elements(item, item.event))
+        if not is_hidden:
+            for mark in decoration_marks_by_host.get(host_key, ()):
+                elements.extend(_mark_element(mark))
+        elements.extend(_event_decoration_item_elements(item, item.event, phase="deferred"))
+        elements.extend(_event_deferred_accidental_item_elements(item, item.event))
+        if not is_hidden:
+            elements.extend(graces_by_host.get(host_key, ()))
     elements.extend(_late_construct_elements(layout))
-    visible_dynamic_items = [
-        (item, False, index) for index, item in enumerate(ordered_events)
-    ]
-    hidden_dynamic_items = [
-        (item, True, index)
-        for index, item in enumerate(layout.hidden_events)
-        if item.block in _HIDDEN_VISUAL_ACCESSORY_BLOCKS
-    ]
-    hidden_dynamic_items.sort(key=_accessory_stream_sort_key)
-    dynamic_items = _merge_hidden_visual_items(
-        visible_dynamic_items,
-        hidden_dynamic_items,
-    )
-    dynamic_items.extend(
-        (item, True, index)
-        for index, item in enumerate(layout.hidden_events)
-        if item.block not in _HIDDEN_VISUAL_ACCESSORY_BLOCKS
-    )
-    for item, _is_hidden, _index in dynamic_items:
+    for item, _is_hidden, _index in visual_items:
         host_key = (item.voice, item.line, item.slot)
         if not _is_hidden:
             elements.extend(local_marks_by_host.get(host_key, ()))

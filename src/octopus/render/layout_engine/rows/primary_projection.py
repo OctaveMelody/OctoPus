@@ -10,6 +10,7 @@ from ..duration_partition import (
     partition_shared_measure_widths_by_duration,
 )
 from ..profiles import LegacyIntrinsicProfile
+from ..shared_measure.slicing import measure_barline_indices
 
 
 def project_primary_profile_widths(
@@ -17,14 +18,7 @@ def project_primary_profile_widths(
     profiles: Sequence[LegacyIntrinsicProfile],
 ) -> list[tuple[float, ...]] | None:
     """Project the primary row's measure widths onto secondary voice profiles."""
-    bar_indices = [
-        [
-            index
-            for index, item in enumerate(row)
-            if item.event.kind == MusicTokenKind.BARLINE
-        ]
-        for row in rows
-    ]
+    bar_indices = measure_barline_indices(rows)
     if not bar_indices or len({len(indices) for indices in bar_indices}) != 1:
         return None
 

@@ -35,6 +35,7 @@ from ..rows.sparse_projection import (
     project_sparse_hidden_measure_widths,
 )
 from ..shared_measure.reconciliation import reconcile_shared_measure_widths
+from ..shared_measure.slicing import row_barline_indices
 from ..streams import uses_compound_meter
 from .models import LyricTextByVoice
 
@@ -249,11 +250,7 @@ def _transfer_heterogeneous_terminal_tie(
 ) -> None:
     authority_index = visible_indices[0]
     authority_row = rows[authority_index]
-    authority_bars = [
-        index
-        for index, item in enumerate(authority_row)
-        if item.event.kind == MusicTokenKind.BARLINE
-    ]
+    authority_bars = row_barline_indices(authority_row)
     if len(authority_bars) < 2:
         return
     authority_start, authority_end = authority_bars[-2] + 1, authority_bars[-1]
@@ -266,11 +263,7 @@ def _transfer_heterogeneous_terminal_tie(
     for voice_index, row in enumerate(rows):
         if voice_index == authority_index:
             continue
-        bars = [
-            index
-            for index, item in enumerate(row)
-            if item.event.kind == MusicTokenKind.BARLINE
-        ]
+        bars = row_barline_indices(row)
         if len(bars) < 2:
             continue
         for index in range(bars[-2] + 1, bars[-1] - 1):
