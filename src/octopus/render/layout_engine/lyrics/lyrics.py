@@ -19,7 +19,6 @@ from octopus.render.layout_engine.annotation_placement import (
     fixup_annotation_x as _fixup_annotation_x,
 )
 
-from .lyric_selection import associate_lyrics as _associate_lyrics
 from .lyrics_placement import (
     _aligned_punctuation_lyric,
     _append_empty_lyric_placeholders,
@@ -39,19 +38,13 @@ def _layout_lyrics(
     system: SystemModel,
     system_line_start: int,
     system_rows: int,
+    associations: dict[int, list[LyricLineModel]],
 ) -> None:
     source_voice_owner_by_line = _single_voice_owner_by_line(system)
     by_source_line: dict[int, list[LayoutEvent]] = {}
     for event in layout.events:
         if system_line_start <= event.line < system_line_start + system_rows:
             by_source_line.setdefault(event.event.span.start.line, []).append(event)
-    lyric_lines = tuple(
-        sorted(
-            (lyric for voice in system.voices for lyric in voice.lyrics),
-            key=lambda lyric: lyric.span.start.offset,
-        )
-    )
-    associations = _associate_lyrics(system.music_line_numbers, lyric_lines)
     for source_line, lyrics in associations.items():
         line_events = by_source_line.get(source_line, [])
         # Start at the bottom row, then use only this verse's visible lyric hosts.
@@ -88,6 +81,7 @@ def _legacy_lyric_text_by_event(
     lyrics_by_music_line: dict[int, list[LyricLineModel]],
     *,
     append_floating_punctuation: bool = True,
+    gaps: dict[tuple[int, int], int] | None = None,
     source_voice_owner_by_line: dict[int, int] | None = None,
 ) -> dict[tuple[int, int], tuple[str, ...]]:
     """Map music events to their rendered lyric text.
@@ -107,6 +101,7 @@ def _legacy_lyric_text_by_event(
             [item for item in events if item.event.span.start.line == source_line]
         )
         for verse, lyric_line in enumerate(lyric_lines, start=1):
+            start = len(scratch.lyrics)
             _layout_lyric_line(
                 scratch,
                 lyric_line,
@@ -116,6 +111,9 @@ def _legacy_lyric_text_by_event(
                 record_skips=True,
                 source_voice_owner=(source_voice_owner_by_line or {}).get(source_line),
             )
+
+            if gaps is not None:
+                _record_lyric_gaps(lyric_line, scratch.lyrics[start:], event_by_address, gaps)
 
     uses_compact_latin_bilingual_profile = (
         metrics.note_start_x == 53.0
@@ -184,60 +182,27 @@ def _normalize_compact_latin_clearance_text(text: str, *, original: str) -> str:
     )
     return normalized.ljust(3) if len(original) >= 3 and len(normalized) < 3 else normalized
 
-def _legacy_lyric_gap_by_event(
-    metrics: PageMetrics,
-    header: LayoutHeader,
-    events: list[LayoutEvent],
-    lyrics_by_music_line: dict[int, list[LyricLineModel]],
-    *,
-    source_voice_owner_by_line: dict[int, int] | None = None,
-) -> dict[tuple[int, int], int]:
-    scratch = LayoutPage(metrics=metrics, header=header)
-    event_by_address = {item.address.notepos: item for item in events}
-    result: dict[tuple[int, int], int] = {}
-    for source_line, lyric_lines in lyrics_by_music_line.items():
-        source_events = _lyric_consumable_events(
-            [item for item in events if item.event.span.start.line == source_line]
-        )
-        for verse, lyric_line in enumerate(lyric_lines, start=1):
-            rendered_start = len(scratch.lyrics)
-            _layout_lyric_line(
-                scratch,
-                lyric_line,
-                0.0,
-                verse,
-                source_events,
-                record_skips=True,
-                source_voice_owner=(source_voice_owner_by_line or {}).get(source_line),
-            )
-            rendered = scratch.lyrics[rendered_start:]
-            rendered_index = 0
-            for token_index, token in enumerate(lyric_line.tokens):
-                if token.kind != LyricTokenKind.TEXT:
-                    continue
-                while rendered_index < len(rendered):
-                    lyric = rendered[rendered_index]
-                    rendered_index += 1
-                    if (
-                        lyric.cipos is not None
-                        and lyric.cipos in event_by_address
-                        and token.raw in lyric.text
-                    ):
-                        break
-                else:
-                    continue
-                next_offset = (
-                    lyric_line.tokens[token_index + 1].span.start.offset
-                    if token_index + 1 < len(lyric_line.tokens)
-                    else lyric_line.span.end.offset
-                )
-                gap = next_offset - token.span.end.offset
-                if gap <= 0:
-                    continue
-                event = event_by_address[lyric.cipos].event
-                key = (event.span.start.line, event.index)
-                result[key] = max(result.get(key, 0), gap)
-    return result
+def _record_lyric_gaps(
+    line: LyricLineModel,
+    lyrics: list[LayoutLyric],
+    events: dict[str, LayoutEvent],
+    gaps: dict[tuple[int, int], int],
+) -> None:
+    rendered = iter(lyrics)
+    for i, token in enumerate(line.tokens):
+        if token.kind != LyricTokenKind.TEXT:
+            continue
+        for lyric in rendered:
+            if lyric.cipos is not None and lyric.cipos in events and token.raw in lyric.text:
+                break
+        else:
+            return
+        end = line.tokens[i + 1].span.start if i + 1 < len(line.tokens) else line.span.end
+        gap = end.offset - token.span.end.offset
+        if gap > 0:
+            event = events[lyric.cipos].event
+            key = (event.span.start.line, event.index)
+            gaps[key] = max(gaps.get(key, 0), gap)
 
 def _lyric_consumable_events(events: list[LayoutEvent]) -> list[LayoutEvent]:
     return [
