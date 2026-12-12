@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections.abc import Iterable
 from dataclasses import replace
 
@@ -30,6 +31,7 @@ def collect_constructs(
 ) -> None:
     by_index = {item.event.index: item for item in [*laid_out, *hidden_events]}
     source_by_index = {event.index: event for event in source_events}
+    openers: list[int] | None = None
     if layout.metrics.lianyinxian_type != "2":
         constructs = project_parenthesis_chains(constructs, source_events, by_index)
     brackets = tuple(construct for construct in constructs if construct.kind == "bracket")
@@ -45,19 +47,48 @@ def collect_constructs(
             continue
         if construct.kind in {"tie", "slur", "tuplet", "bracket"}:
             _collect_line_construct(layout, construct, by_index)
-        elif construct.kind == "grace" and construct.host_event_index is not None:
-            _collect_grace(layout, construct, by_index, source_by_index)
+            continue
+        if construct.host_event_index is None or construct.start_event_index is None:
+            continue
+        host = by_index.get(construct.host_event_index)
+        event = source_by_index.get(construct.start_event_index)
+        if host is None or event is None:
+            continue
+        if construct.kind == "grace":
+            layout.graces.append(LayoutGrace(host, event.raw, event.children))
         elif construct.kind in {"annotation", "decoration"}:
-            _collect_mark(layout, construct, brackets, by_index, source_by_index)
-        elif construct.kind == "modifier" and construct.value in {"<", ">"}:
-            _collect_hairpin_mark(
-                layout,
-                construct,
-                constructs,
-                by_index,
-                source_events,
-                laid_out,
+            mark = _mark_event_for_construct(event, construct)
+            bracket = (
+                _ending_label_bracket(construct, brackets, source_by_index)
+                if mark.kind == MusicTokenKind.ANNOTATION else None
             )
+            if bracket is not None and bracket.start_event_index is not None:
+                anchor = by_index.get(bracket.start_event_index)
+                if anchor is not None:
+                    layout.marks.append(LayoutMark(
+                        anchor, mark, "ending-label", ending_plus_count=bracket.ending_plus_count,
+                    ))
+                    continue
+            # A detached opener between the host and modifier (1(.&f) lifts the mark.
+            if openers is None:
+                openers = sorted(
+                    i for i, e in source_by_index.items() if e.kind == MusicTokenKind.SPAN_START
+                )
+            pos = bisect_right(openers, construct.host_event_index)
+            upper = pos < len(openers) and openers[pos] < construct.start_event_index
+            layout.marks.append(LayoutMark(host, mark, "above", starts_upper_span=upper))
+        elif construct.kind == "modifier" and construct.value in {"<", ">"}:
+            if construct.value == ">":
+                boundary = min(
+                    (item for item in laid_out if item.event.index > event.index),
+                    key=lambda item: (item.slot, item.x, item.event.index), default=None,
+                )
+            else:
+                boundary = _opening_hairpin_boundary(
+                    host, event, constructs, by_index, source_events,
+                )
+            if boundary is not None:
+                layout.hairpin_marks.append(LayoutHairpinMark(host, construct.value, boundary))
 
 
 def _collect_block(
@@ -111,37 +142,16 @@ def _collect_line_construct(
     construct: SemanticConstruct,
     by_index: dict[int, LayoutEvent],
 ) -> None:
-    logical_start = (
-        by_index.get(construct.start_event_index)
-        if construct.start_event_index is not None
-        else None
-    )
-    logical_end = (
-        by_index.get(construct.end_event_index)
-        if construct.end_event_index is not None
-        else None
-    )
+    def endpoint(index: int | None) -> LayoutEvent | None:
+        return by_index.get(index) if index is not None else None
+
+    logical_start = endpoint(construct.start_event_index)
+    logical_end = endpoint(construct.end_event_index)
     if logical_start is None or logical_end is None:
         return
-    visual_start_index = construct.visual_start_event_index
-    visual_end_index = construct.visual_end_event_index
-    start = (
-        by_index.get(visual_start_index)
-        if visual_start_index is not None
-        else None
-    )
-    if start is None:
-        start = logical_start
-    end = (
-        by_index.get(visual_end_index)
-        if visual_end_index is not None
-        else None
-    )
-    if end is None:
-        end = logical_end
-    kind = "ending" if construct.kind == "bracket" else (
-        "slur" if construct.kind == "tie" else construct.kind
-    )
+    start = endpoint(construct.visual_start_event_index) or logical_start
+    end = endpoint(construct.visual_end_event_index) or logical_end
+    kind = {"bracket": "ending", "tie": "slur"}.get(construct.kind, construct.kind)
     layout_construct = LayoutConstruct(
         kind,
         start,
@@ -171,173 +181,44 @@ def _collect_line_construct(
 def retarget_unresolved_endpoint_starts(layout: LayoutPage) -> None:
     """Repair endpoint starts after the final shared-grid coordinates settle."""
 
-    layout.constructs[:] = [
-        _retarget_unresolved_endpoint_start(layout, construct, layout.events)
-        for construct in layout.constructs
-    ]
-
-
-def _retarget_unresolved_endpoint_start(
-    layout: LayoutPage,
-    construct: LayoutConstruct,
-    laid_out: list[LayoutEvent],
-) -> LayoutConstruct:
-    """Use the first content note for a later endpoint of an open outer span."""
-
-    if construct.source_kind != "slur" or _slur_uses_path(construct):
-        return construct
-    source_line = construct.start.event.span.start.line
-    source_voice = layout.source_voice_by_line.get(source_line)
-    if source_voice is None:
-        return construct
-    for state in layout.unresolved_span_states:
-        if (
-            state.page_index != layout.page_index
-            or state.family != "span"
-            or state.source_voice != source_voice
-            or state.source_span.start.line != source_line
-            or construct.start.event.span.start.offset <= state.source_span.start.offset
-        ):
+    if not layout.unresolved_span_states:
+        return
+    # Read every decision from the original anchors before replacing any starts.
+    replacements = layout.constructs.copy()
+    for index, item in enumerate(layout.constructs):
+        if item.source_kind != "slur" or _slur_uses_path(item):
             continue
-        has_prior_path = any(
-            item.start.event.span.start.line == source_line
-            and state.source_span.start.offset < item.start.event.span.start.offset
-            < construct.start.event.span.start.offset
-            and _slur_uses_path(item)
-            for item in layout.constructs
-        )
-        if not has_prior_path:
+        start = item.start.event.span.start
+        voice = layout.source_voice_by_line.get(start.line)
+        if voice is None:
             continue
-        anchor = next(
-            (
-                item
-                for item in laid_out
-                if item.event.span.start.line == source_line
-                and item.event.span.start.offset > state.source_span.end.offset
-                and item.event.kind
-                in {
-                    MusicTokenKind.NOTE,
-                    MusicTokenKind.REST,
-                    MusicTokenKind.RHYTHM_NOTE,
-                    MusicTokenKind.HIDDEN_REST,
-                    MusicTokenKind.BARLINE,
-                    MusicTokenKind.EXTENSION,
+        for state in layout.unresolved_span_states:
+            opener = state.source_span.start
+            if (
+                state.page_index != layout.page_index or state.family != "span"
+                or state.source_voice != voice or opener.line != start.line
+                or opener.offset >= start.offset
+            ):
+                continue
+            if not any(
+                c.start.event.span.start.line == start.line
+                and opener.offset < c.start.event.span.start.offset < start.offset
+                and _slur_uses_path(c)
+                for c in layout.constructs
+            ):
+                continue
+            anchor = next((
+                e for e in layout.events if e.event.span.start.line == start.line
+                and e.event.span.start.offset > state.source_span.end.offset
+                and e.event.kind in {
+                    MusicTokenKind.NOTE, MusicTokenKind.REST, MusicTokenKind.RHYTHM_NOTE,
+                    MusicTokenKind.HIDDEN_REST, MusicTokenKind.BARLINE, MusicTokenKind.EXTENSION,
                 }
-            ),
-            None,
-        )
-        if anchor is not None:
-            return replace(construct, start=anchor)
-    return construct
-
-
-def _collect_grace(
-    layout: LayoutPage,
-    construct: SemanticConstruct,
-    by_index: dict[int, LayoutEvent],
-    source_by_index: dict[int, MusicEvent],
-) -> None:
-    host = (
-        by_index.get(construct.host_event_index)
-        if construct.host_event_index is not None
-        else None
-    )
-    event = _source_event_for_construct(source_by_index, construct)
-    if host is not None and event is not None:
-        layout.graces.append(LayoutGrace(host, event.raw, event.children))
-
-
-def _collect_mark(
-    layout: LayoutPage,
-    construct: SemanticConstruct,
-    brackets: Iterable[SemanticConstruct],
-    by_index: dict[int, LayoutEvent],
-    source_by_index: dict[int, MusicEvent],
-) -> None:
-    host = (
-        by_index.get(construct.host_event_index)
-        if construct.host_event_index is not None
-        else None
-    )
-    event = _mark_event_for_construct(source_by_index, construct)
-    if host is None or event is None:
-        return
-    label_bracket = (
-        _ending_label_bracket(construct, brackets, source_by_index)
-        if event.kind == MusicTokenKind.ANNOTATION
-        else None
-    )
-    if label_bracket is not None:
-        bracket_host = (
-            by_index.get(label_bracket.start_event_index)
-            if label_bracket.start_event_index is not None
-            else None
-        )
-        if bracket_host is not None:
-            layout.marks.append(
-                LayoutMark(
-                    bracket_host,
-                    event,
-                    "ending-label",
-                    ending_plus_count=label_bracket.ending_plus_count,
-                )
-            )
-            return
-    layout.marks.append(
-        LayoutMark(
-            host,
-            event,
-            "above",
-            starts_upper_span=_mark_starts_upper_span(
-                construct,
-                tuple(sorted(source_by_index.values(), key=lambda item: item.index)),
-            ),
-        )
-    )
-
-
-def _collect_hairpin_mark(
-    layout: LayoutPage,
-    construct: SemanticConstruct,
-    constructs: tuple[SemanticConstruct, ...],
-    by_index: dict[int, LayoutEvent],
-    source_events: tuple[MusicEvent, ...],
-    laid_out: list[LayoutEvent],
-) -> None:
-    """Project standalone source hairpin modifiers into visual row metadata."""
-
-    if construct.host_event_index is None or construct.start_event_index is None:
-        return
-    host = by_index.get(construct.host_event_index)
-    marker = source_events_by_index(source_events).get(construct.start_event_index)
-    if host is None or marker is None or construct.value not in {"<", ">"}:
-        return
-    if construct.value == ">":
-        boundary = next(
-            (
-                item
-                for item in sorted(
-                    laid_out,
-                    key=lambda candidate: (
-                        candidate.slot,
-                        candidate.x,
-                        candidate.event.index,
-                    ),
-                )
-                if item.event.index > marker.index
-            ),
-            None,
-        )
-    else:
-        boundary = _opening_hairpin_boundary(
-            host,
-            marker,
-            constructs,
-            by_index,
-            source_events,
-        )
-    if boundary is not None:
-        layout.hairpin_marks.append(LayoutHairpinMark(host, construct.value, boundary))
+            ), None)
+            if anchor is not None:
+                replacements[index] = replace(item, start=anchor)
+                break
+    layout.constructs[:] = replacements
 
 
 def _opening_hairpin_boundary(
@@ -349,76 +230,22 @@ def _opening_hairpin_boundary(
 ) -> LayoutEvent | None:
     """Find the source-owned endpoint for a detached opening modifier."""
 
-    closing_event = next(
-        (
-            event
-            for event in source_events
-            if event.index > marker.index and ">" in event.raw
-        ),
-        None,
-    )
-    if closing_event is not None:
-        previous = next(
-            (
-                event
-                for event in reversed(source_events)
-                if (
-                    event.index < closing_event.index
-                    and event.index in by_index
-                    and event.kind != MusicTokenKind.BARLINE
-                )
-            ),
-            None,
-        )
-        if previous is not None:
-            return by_index[previous.index]
+    closing = next((e for e in source_events if e.index > marker.index and ">" in e.raw), None)
+    if closing is not None:
+        for event in reversed(source_events):
+            if (
+                event.index < closing.index and event.index in by_index
+                and event.kind != MusicTokenKind.BARLINE
+            ):
+                return by_index[event.index]
 
-    enclosing = [
-        candidate
-        for candidate in constructs
-        if candidate.kind in {"tie", "slur"}
-        and candidate.semantic_parent_id is None
-        and candidate.start_event_index is not None
-        and candidate.end_event_index is not None
-        and candidate.start_event_index <= marker.index < candidate.end_event_index
-    ]
-    if not enclosing:
-        return None
-    end_index = max(
-        candidate.end_event_index
-        for candidate in enclosing
-        if candidate.end_event_index is not None
-    )
-    if end_index == host.event.index:
-        return None
-    return by_index.get(end_index)
-
-
-def source_events_by_index(source_events: tuple[MusicEvent, ...]) -> dict[int, MusicEvent]:
-    return {event.index: event for event in source_events}
-
-
-def _mark_starts_upper_span(
-    construct: SemanticConstruct,
-    source_events: tuple[MusicEvent, ...],
-) -> bool:
-    """Whether a mark's host is immediately followed by a span opener.
-
-    A modifier such as ``1(.&f`` is represented by a note, a separate
-    ``SPAN_START`` event, and then a modifier construct.  The host note cannot
-    carry a slur role in this form, so preserve the semantic opener while
-    projecting the modifier into a ``LayoutMark``.
-    """
-
-    host_index = construct.host_event_index
-    mark_index = construct.start_event_index
-    if host_index is None or mark_index is None or mark_index <= host_index:
-        return False
-    return any(
-        event.kind == MusicTokenKind.SPAN_START
-        for event in source_events
-        if host_index < event.index < mark_index
-    )
+    end = max((
+        c.end_event_index for c in constructs
+        if c.kind in {"tie", "slur"} and c.semantic_parent_id is None
+        and c.start_event_index is not None and c.end_event_index is not None
+        and c.start_event_index <= marker.index < c.end_event_index
+    ), default=None)
+    return by_index.get(end) if end is not None and end != host.event.index else None
 
 
 def first_barline_after(
@@ -437,21 +264,8 @@ def first_barline_after(
     )
 
 
-def _source_event_for_construct(
-    source_by_index: dict[int, MusicEvent],
-    construct: SemanticConstruct,
-) -> MusicEvent | None:
-    if construct.start_event_index is None:
-        return None
-    return source_by_index.get(construct.start_event_index)
-
-
-def _mark_event_for_construct(
-    source_by_index: dict[int, MusicEvent],
-    construct: SemanticConstruct,
-) -> MusicEvent | None:
-    event = _source_event_for_construct(source_by_index, construct)
-    if event is None or event.kind != MusicTokenKind.GRACE_GROUP:
+def _mark_event_for_construct(event: MusicEvent, construct: SemanticConstruct) -> MusicEvent:
+    if event.kind != MusicTokenKind.GRACE_GROUP:
         return event
     kind = {
         "annotation": MusicTokenKind.ANNOTATION,
