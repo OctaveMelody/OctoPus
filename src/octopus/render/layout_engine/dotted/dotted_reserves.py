@@ -9,6 +9,7 @@ from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction
 from ..keys import source_event_key
+from ..rows.row_signatures import has_single_verse, row_lyric_profiles
 from ..signatures import (
     construct_role_signature,
     event_signature,
@@ -49,20 +50,8 @@ def dotted_second_ending_release(
     ):
         return None
 
-    row_keys = {
-        (item.event.span.start.line, item.event.index)
-        for item in row
-    }
-    row_lyric_text_by_event = {
-        key: texts for key, texts in lyric_text_by_event.items() if key in row_keys
-    }
-    lyric_profiles = tuple(
-        row_lyric_text_by_event.get((item.event.span.start.line, item.event.index), ())
-        for item in row
-    )
-    if not any(text for texts in lyric_profiles for text in texts) or any(
-        len(texts) > 1 for texts in lyric_profiles
-    ):
+    lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)
+    if not has_single_verse(lyric_profiles):
         return None
     if any(
         any(lyric_profiles[index])
@@ -124,9 +113,9 @@ def dotted_second_ending_release(
     ) + 1
     terminal_hosts = row[terminal_start:-1]
     if any(
-        (item.event.span.start.line, item.event.index) not in row_lyric_text_by_event
+        (item.event.span.start.line, item.event.index) not in lyric_text_by_event
         or any(
-            row_lyric_text_by_event[(item.event.span.start.line, item.event.index)]
+            lyric_text_by_event[(item.event.span.start.line, item.event.index)]
         )
         for item in terminal_hosts
     ):
@@ -154,13 +143,8 @@ def lyric_owned_hidden_sentinel_reserve_index(
         or measure_durations(row) != (Fraction(2),) * 14
     ):
         return None
-    lyric_profiles = tuple(
-        lyric_text_by_event.get((item.event.span.start.line, item.event.index), ())
-        for item in row
-    )
-    if not any(text for texts in lyric_profiles for text in texts) or any(
-        len(texts) > 1 for texts in lyric_profiles
-    ):
+    lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)
+    if not has_single_verse(lyric_profiles):
         return None
     note = MusicTokenKind.NOTE
     if terminal_signature(row) != (
@@ -200,13 +184,8 @@ def second_ending_dotted_lyric_reserve_indices(
         != (Fraction(), Fraction(4), Fraction(4), Fraction(4), Fraction(4))
     ):
         return ()
-    lyric_profiles = tuple(
-        lyric_text_by_event.get((item.event.span.start.line, item.event.index), ())
-        for item in row
-    )
-    if not any(text for texts in lyric_profiles for text in texts) or any(
-        len(texts) > 1 for texts in lyric_profiles
-    ):
+    lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)
+    if not has_single_verse(lyric_profiles):
         return ()
     note = MusicTokenKind.NOTE
     terminal_profile = (
@@ -254,10 +233,7 @@ def lyric_deferred_hook_terminal_transfer_index(
         or "zkh" not in row[0].event.code
     ):
         return None
-    lyric_profiles = tuple(
-        lyric_text_by_event.get((item.event.span.start.line, item.event.index), ())
-        for item in row
-    )
+    lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)
     if (
         any(len(texts) > 1 for texts in lyric_profiles)
         or any(text for texts in lyric_profiles[:10] for text in texts)
@@ -316,14 +292,10 @@ def dual_verse_middle_bar_reserve_index(
         or measure_durations(row) != (Fraction(4),) * 3
     ):
         return None
-    lyric_profiles = tuple(
-        lyric_text_by_event.get((item.event.span.start.line, item.event.index), ())
-        for item in row
-    )
+    lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)
     if (
         max((len(texts) for texts in lyric_profiles), default=0) != 2
-        or any(len(texts) > 2 for texts in lyric_profiles)
-        or not any(text for texts in lyric_profiles for text in texts)
+        or not any(map(any, lyric_profiles))
     ):
         return None
     note = MusicTokenKind.NOTE
@@ -362,18 +334,8 @@ def single_verse_cross_bar_dotted_reserve_indices(
     ):
         return ()
 
-    lyric_profiles = tuple(
-        lyric_text_by_event.get(
-            (item.event.span.start.line, item.event.index),
-            (),
-        )
-        for item in row
-    )
-    if (
-        max((len(texts) for texts in lyric_profiles), default=0) != 1
-        or any(len(texts) > 1 for texts in lyric_profiles)
-        or not any(text for texts in lyric_profiles for text in texts)
-    ):
+    lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)
+    if not has_single_verse(lyric_profiles):
         return ()
 
     note = MusicTokenKind.NOTE
@@ -447,16 +409,9 @@ def dotted_cross_row_entry_reserve_indices(
     ):
         return ()
 
-    lyric_profiles = tuple(
-        lyric_text_by_event.get(
-            (item.event.span.start.line, item.event.index),
-            (),
-        )
-        for item in row
-    )
+    lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)
     if (
-        max((len(texts) for texts in lyric_profiles), default=0) != 1
-        or any(len(texts) > 1 for texts in lyric_profiles)
+        not has_single_verse(lyric_profiles)
         or not any(lyric_profiles[6])
         or lyric_profiles[24] != ("",)
     ):

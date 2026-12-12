@@ -6,7 +6,7 @@ instead of independent per-row widths:
 
 * Integer-beat onsets share one column per zone. Every row's event at such an
   onset snaps to the max of all rows' chain values plus structural reserves
-  (dotted-span projections, accidental and &zkh debts). A sparse voice is
+  (dotted-span projections, &zkh debts). A sparse voice is
   pulled up to the shared value; a dense voice defines it (TTC p1 y449 z4:
   the quarter-note voice's b2 note joins the sixteenth voice at column 72).
 * Sub-beat onsets keep per-row chain values. Each row measures from the
@@ -19,11 +19,7 @@ instead of independent per-row widths:
   draw at 99; TTC p2 y80: 3/.@b2 stays at 90 because its span marks no beat).
 * A &zkh-decorated event claims +9 on its step-in and pays +9 debt on the
   next integer-beat step (TTC p1 y983 z4: 0&zkh@b3, then b4 at 36).
-* Zero-duration hidden rests are placed like rests (they render a null glyph)
-  but carry no beat (TTC p1 y983 z4: the hidden rest shares column b4).
-* A zone-start glyph needs clearance left of the first notehead: an
-  accidental mark adds 3.6 to the lead (I-Like p1 y326 z3: lead 28.8) and a
-  &zkh opening paren adds 9 (China-In-The-Lights p1 y910 z5: lead 34.2).
+* A zone-start &zkh opening paren adds 9 (China-In-The-Lights p1 y910 z5).
 * A closing paren (&ykh) on the zone's final event reserves one dot-span unit
   (9) of clearance after it (China-In-The-Lights p1 y910 z5: last column 99
   instead of 90).
@@ -55,7 +51,6 @@ from ..hidden.hidden_streams import event_duration_fraction
 from .dsb_gap_reserves import _barline_event_indices
 from .dsb_trailing_widths import _has_regular_marker
 from .dsb_union_common import (
-    _ACCIDENTAL_UNIT,
     _CHAIN_KINDS,
     _DENOMINATOR_EXTRA,
     _DOT_SPAN_EXTRA,
@@ -65,10 +60,11 @@ from .dsb_union_common import (
     _SUBSTEP,
     _TERMINAL_GAP,
     _base_step,
+    _zone_columns,
 )
 
 _ZKH_UNIT = 9.0
-_CROSSING_PLACED_KINDS = _PLACED_KINDS | frozenset({MusicTokenKind.HIDDEN_REST})
+
 _METER_CHANGE_RE = re.compile(r"p:\d+/\d+")
 # Float-match tolerance from the acceptance policy: below this, a coordinate
 # difference is float noise rather than a real repositioning.
@@ -118,37 +114,14 @@ def _model_segment_crossing(
     Returns (last_x, leading_gap) where last_x is the maximum assigned x in
     the zone, or None when the zone cannot be modeled.
     """
-    row_events: list[list[tuple[int, LayoutEvent, Fraction]]] = []
-    for r in range(len(rows)):
-        events: list[tuple[int, LayoutEvent, Fraction]] = []
-        beat = Fraction(0)
-        for idx in segments_by_row[r][ordinal]:
-            item = rows[r][idx]
-            if item.event.kind not in _CROSSING_PLACED_KINDS:
-                return None
-            events.append((idx, item, beat))
-            beat += event_duration_fraction(item.event)
-        if not events:
-            return None
-        row_events.append(events)
-
-    union_onsets = sorted({o for ev in row_events for _, _, o in ev})
-    if not union_onsets:
+    placed_by_onset = _zone_columns(rows, segments_by_row, ordinal)
+    if placed_by_onset is None or min(placed_by_onset) != 0:
         return None
-    # Every row must anchor the zone at its first union onset; a row entering
-    # mid-zone has no verified placement rule and keeps the legacy widths.
-    for ev in row_events:
-        if ev[0][2] != union_onsets[0]:
-            return None
-    placed_by_onset: dict[Fraction, list[tuple[int, int, LayoutEvent]]] = {}
-    for row_index, ev in enumerate(row_events):
-        for idx, item, onset in ev:
-            placed_by_onset.setdefault(onset, []).append((row_index, idx, item))
+    union_onsets = sorted(placed_by_onset)
 
     columns: dict[Fraction, float] = {}
     cursor: list[tuple[float, Fraction, MusicEvent] | None] = [None] * len(rows)
     dotted_notes: list[tuple[Fraction, float, Fraction, bool]] = []
-    accidental_debt: list[bool] = [False] * len(rows)
     zkh_debt: list[bool] = [False] * len(rows)
     previous_column = 0.0
     zone_max_x = 0.0
@@ -157,7 +130,6 @@ def _model_segment_crossing(
         prev_onset: Fraction,
         onset: Fraction,
         event: object,
-        debt: bool,
         zdebt: bool,
     ) -> float:
         step = _base_step(onset) + sum(
@@ -165,10 +137,6 @@ def _model_segment_crossing(
             for u in union_onsets
             if prev_onset < u < onset and u.denominator <= 2
         )
-        if getattr(event, "accidental", None) is not None:
-            step += _ACCIDENTAL_UNIT
-        if debt and onset.denominator == 1:
-            step += _ACCIDENTAL_UNIT
         if "zkh" in (getattr(event, "decorations", None) or ()):
             step += _ZKH_UNIT
         if zdebt and onset.denominator == 1:
@@ -202,7 +170,6 @@ def _model_segment_crossing(
                 prev_onset,
                 onset,
                 item.event,
-                accidental_debt[row_index],
                 zkh_debt[row_index],
             ),
             False,
@@ -234,10 +201,6 @@ def _model_segment_crossing(
         assigned[(row_index, event_index)] = x
         cursor[row_index] = (x, onset, item.event)
         zone_max_x = max(zone_max_x, x)
-        if item.event.accidental is not None:
-            accidental_debt[row_index] = True
-        elif onset.denominator == 1:
-            accidental_debt[row_index] = False
         if "zkh" in (item.event.decorations or ()):
             zkh_debt[row_index] = True
         elif onset.denominator == 1:
@@ -293,19 +256,12 @@ def _model_segment_crossing(
 
     # Trailing reserves at the zone's last column.
     for r in range(len(rows)):
-        idx, item, onset = row_events[r][-1]
+        idx = segments_by_row[r][ordinal][-1]
+        item = rows[r][idx]
         x = assigned[(r, idx)]
-        duration = event_duration_fraction(item.event)
-        beat_total = sum(
-            event_duration_fraction(it.event) for _, it, _ in row_events[r]
-        )
-        # A final dotted note ending exactly at the zone's beat total reserves
-        # the dot-mark width after its step-out position (Looking-Back p4
-        # y1043: 0.@b1.5 draws at 36 but the zone's last column is 45).
-        if (
-            item.event.kind in _CHAIN_KINDS
-            and duration in _STEP_OUT_BY_DURATION
-            and onset + duration == beat_total
+        # A final dotted note reserves the dot-mark width after its step-out.
+        if item.event.kind in _CHAIN_KINDS and (
+            event_duration_fraction(item.event) in _STEP_OUT_BY_DURATION
         ):
             x += _DOT_SPAN_EXTRA
         # A closing paren (&ykh) on the zone's final event reserves one
@@ -318,18 +274,10 @@ def _model_segment_crossing(
     if is_first:
         leading_gap = 0.0
     else:
-        # A zone-start glyph needs clearance left of the first notehead: an
-        # accidental mark (3.6, I-Like p1 y326 z3) or a &zkh opening paren
-        # (9, China-In-The-Lights p1 y910 z5).
-        leading_gap = _LEADING_GAP + (
-            _ACCIDENTAL_UNIT
-            if any(ev[0][1].event.accidental is not None for ev in row_events)
-            else 0.0
-        ) + (
-            _ZKH_UNIT
-            if any("zkh" in (ev[0][1].event.decorations or ()) for ev in row_events)
-            else 0.0
-        )
+        leading_gap = _LEADING_GAP
+        if any("zkh" in (row[segments[ordinal][0]].event.decorations or ())
+               for row, segments in zip(rows, segments_by_row, strict=True)):
+            leading_gap += _ZKH_UNIT
         # A meter-change barline (code like |'p:2/4') carries the new meter
         # label, which needs one extra sub-step of clearance after it: the
         # zone that follows draws at lead 43.2 instead of 25.2 (Wait-For-My-
@@ -365,7 +313,7 @@ def compute_crossing_union_widths(
     for row in rows:
         if len(_barline_event_indices(row)) != barline_count:
             return None
-        if not row or row[0].event.kind not in _CROSSING_PLACED_KINDS:
+        if not row or row[0].event.kind not in _PLACED_KINDS:
             return None
         if any(item.event.accidental is not None for item in row):
             return None
@@ -411,7 +359,7 @@ def compute_crossing_union_widths(
             last_x, leading_gap = zone_info[ordinal]
             for event_index in segment:
                 item = row[event_index]
-                if item.event.kind not in _CROSSING_PLACED_KINDS:
+                if item.event.kind not in _PLACED_KINDS:
                     continue
                 x = assigned.get((row_index, event_index))
                 if x is None:

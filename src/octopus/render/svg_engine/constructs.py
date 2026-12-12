@@ -17,6 +17,7 @@ from .nested_slurs import endpoint_slur_lift as _endpoint_slur_lift
 from .nested_slurs import octave_stack_lift as _octave_stack_lift
 from .nested_slurs import slur_stack_anchor as _slur_stack_anchor
 from .primitives import attrs as _attrs
+from .primitives import curve_element
 from .primitives import text_element as _text_element
 from .primitives import use_element as _use_element
 from .slur_style import slur_uses_path as _slur_uses_path
@@ -317,32 +318,8 @@ def _path_slur_style(
 
 
 def _slur_path(x1: float, y: float, x2: float, construct: LayoutConstruct) -> SvgElement:
-    base_y = y + 9
-    span = x2 - x1
-    control_offset = 0.3 * span - 0.4
-    number = _format_reference_number
-    return SvgElement(
-        tag="path",
-        layer="construct",
-        source_event_index=construct.start.event.index,
-        attrs=_attrs(
-            (
-                "d",
-                f"M {number(x1)},{number(base_y)} "
-                f"C {number(x1 + control_offset)},{number(base_y - 10)},"
-                f"{number(x2 - control_offset)},{number(base_y - 10)},"
-                f"{number(x2)},{number(base_y)} "
-                f"M {number(x2)},{number(base_y)} "
-                f"C  {number(x2 - control_offset)},{number(base_y - 9)},"
-                f"{number(x1 + control_offset)},{number(base_y - 9)},"
-                f"{number(x1)},{number(base_y)}",
-            ),
-            ("stroke-width", "0.5"),
-            ("stroke", "#1b1b1b"),
-            ("data-construct", "tuplet" if construct.kind == "tuplet" else "slur"),
-        ),
-        construct_ids=construct.start.event.construct_ids,
-    )
+    label = "tuplet" if construct.kind == "tuplet" else "slur"
+    return curve_element(construct, x1, y + 9, x2, label)
 
 
 def _endpoint_slur_elements(

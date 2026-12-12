@@ -10,6 +10,18 @@ from ...core.layout_types import LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction
 
 
+def row_lyric_profiles(
+    row: Sequence[LayoutEvent],
+    texts: Mapping[tuple[int, int], Sequence[str]],
+) -> tuple[Sequence[str], ...]:
+    """Keep source order and explicit empty syllables, ignoring off-row lyrics."""
+    return tuple(texts.get((i.event.span.start.line, i.event.index), ()) for i in row)
+
+
+def has_single_verse(profiles: Sequence[Sequence[str]]) -> bool:
+    return any(any(p) for p in profiles) and all(len(p) <= 1 for p in profiles)
+
+
 def row_event_has_lyric(
     row: Sequence[LayoutEvent],
     index: int,

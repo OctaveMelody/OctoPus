@@ -21,6 +21,7 @@ from ..reserves.reserve_classifiers import (
     four_beat_leading_dotted_tie_reserve_index,
     four_beat_leading_tied_pickup_reserves,
 )
+from ..rows.row_signatures import has_single_verse, row_lyric_profiles
 from ..signatures import (
     construct_role_signature,
     measure_durations,
@@ -58,13 +59,7 @@ def leading_first_ending_hidden_sentinel_release(
     ):
         return None
 
-    lyric_profiles = tuple(
-        lyric_text_by_event.get((item.event.span.start.line, item.event.index), ())
-        for item in row
-    )
-    if not any(text for texts in lyric_profiles for text in texts) or any(
-        len(texts) > 1 for texts in lyric_profiles
-    ):
+    if not has_single_verse(row_lyric_profiles(row, lyric_text_by_event)):
         return None
 
     bracket_end_indices = tuple(
@@ -135,13 +130,7 @@ def repeated_hidden_pickup_releases(
         or row[-1].event.code != "|"
     ):
         return ()
-    lyric_profiles = tuple(
-        lyric_text_by_event.get((item.event.span.start.line, item.event.index), ())
-        for item in row
-    )
-    if not any(text for texts in lyric_profiles for text in texts) or any(
-        len(texts) > 1 for texts in lyric_profiles
-    ):
+    if not has_single_verse(row_lyric_profiles(row, lyric_text_by_event)):
         return ()
     candidates = tuple(
         index

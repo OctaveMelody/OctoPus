@@ -10,6 +10,7 @@ from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction
 from ..keys import SourceEventKey, source_event_key
+from ..rows.row_signatures import row_lyric_profiles
 from ..signatures import (
     construct_role_signature,
     event_signature,
@@ -127,13 +128,7 @@ def dotted_lyric_terminal_release_indices(
     ):
         return ()
 
-    lyric_profiles = tuple(
-        lyric_text_by_event.get(
-            (item.event.span.start.line, item.event.index),
-            (),
-        )
-        for item in row
-    )
+    lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)
     if (
         max((len(texts) for texts in lyric_profiles), default=0) != 1
         or any(len(texts) > 1 for texts in lyric_profiles)

@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from fractions import Fraction
 
-from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent, MusicEvent
+from ...core.layout_types import LayoutEvent, MusicEvent
 from ..hidden.hidden_streams import event_duration_fraction
 from .dsb_gap_reserves import _barline_event_indices
 from .dsb_midrow_steps import (
@@ -43,9 +43,8 @@ from .dsb_union_common import (
     _PLACED_KINDS,
     _STEP_OUT_BY_DURATION,
     _TERMINAL_GAP,
-    OnsetMaxTracker,
     _base_step,
-    _is_pair,
+    _zone_columns,
 )
 
 # The natural total of a mid-row system is c x (span + one DSB zone gap)
@@ -149,33 +148,6 @@ def _midrow_block_zone_ordinals(rows: list[list[LayoutEvent]]) -> set[int] | Non
     return ordinals
 
 
-def _segment_row_events_midrow(
-    rows: list[list[LayoutEvent]],
-    segments_by_row: list[list[list[int]]],
-    ordinal: int,
-) -> list[list[tuple[int, LayoutEvent, Fraction]]] | None:
-    """Collect each row's placed events with beat onsets for one mid-row zone.
-
-    Unlike the trailing shape, mid-row zones may hold unequal beat totals per
-    row (parser quirks and partial block measures); the union grid only needs
-    each row's onsets, and extension glyphs create onsets of their own.
-    """
-    row_events: list[list[tuple[int, LayoutEvent, Fraction]]] = []
-    for row_index in range(len(rows)):
-        events: list[tuple[int, LayoutEvent, Fraction]] = []
-        beat = Fraction(0)
-        for event_index in segments_by_row[row_index][ordinal]:
-            item = rows[row_index][event_index]
-            if item.event.kind not in _PLACED_KINDS:
-                return None
-            events.append((event_index, item, beat))
-            beat += event_duration_fraction(item.event)
-        if not events:
-            return None
-        row_events.append(events)
-    return row_events
-
-
 def _model_segment_midrow(
     rows: list[list[LayoutEvent]],
     segments_by_row: list[list[list[int]]],
@@ -201,98 +173,49 @@ def _model_segment_midrow(
     one leading gap per row (zone 1's are genuinely per-row; other zones
     repeat a single shared value).
     """
-    row_events = _segment_row_events_midrow(rows, segments_by_row, ordinal)
-    if row_events is None:
+    placed_by_onset = _zone_columns(rows, segments_by_row, ordinal)
+    if placed_by_onset is None:
         return None
-
-    union_onsets = sorted(
-        {onset for events in row_events for _, item, onset in events}
-    )
-    if not union_onsets:
-        return None
-    first_onset = union_onsets[0]
-    last_onset = union_onsets[-1]
+    union_onsets = sorted(placed_by_onset)
+    first_onset, last_onset = union_onsets[0], union_onsets[-1]
     leading_accidental = any(
         item.event.accidental is not None
-        for events in row_events
-        for _, item, onset in events
-        if onset == first_onset and item.event.kind in _CHAIN_KINDS
+        for _, _, item in placed_by_onset[first_onset] if item.event.kind in _CHAIN_KINDS
     )
-
-    placed_by_onset: dict[Fraction, list[tuple[int, int, LayoutEvent]]] = {}
-    for row_index, events in enumerate(row_events):
-        for event_index, item, onset in events:
-            placed_by_onset.setdefault(onset, []).append((row_index, event_index, item))
-
-    columns: dict[Fraction, float] = {}
-    directly_strong: dict[Fraction, bool] = {}
-    binding_max: dict[Fraction, float] = {}
-    slots: list[float] = []
     cursor: list[tuple[float, Fraction, MusicEvent] | None] = [None] * len(rows)
     dotted_notes: list[tuple[Fraction, float, Fraction, bool]] = []
     pending_debt: list[bool] = [False] * len(rows)
     previous_column = 0.0
-    previous_onset_global: Fraction | None = None
+
+    def row_step(
+        voice: int, item: LayoutEvent, beat: Fraction,
+    ) -> tuple[float, bool]:
+        previous = cursor[voice]
+        if previous is None:
+            return 0.0, False
+        x, start, event = previous
+        duration = event_duration_fraction(event)
+        if (
+            item.event.kind in _CHAIN_KINDS and duration in _STEP_OUT_BY_DURATION
+            and start + duration == beat
+        ):
+            return _midrow_continuation_ideal(
+                x, start, beat, duration, first_onset=first_onset,
+                union_onsets=union_onsets, leading_accidental=leading_accidental,
+            ), True
+        step = _midrow_gap_step(
+            start, beat, event, item.event, union_onsets=union_onsets,
+            last_onset=last_onset, leading_accidental=leading_accidental,
+            debt_fires=pending_debt[voice] and beat.denominator == 1,
+        )
+        return x + step, False
+
     for onset in union_onsets:
         placed = placed_by_onset[onset]
-        tracker = OnsetMaxTracker()
 
-        tracker.note(
-            previous_column,
-            binding=(
-                previous_onset_global is not None
-                and directly_strong.get(previous_onset_global, False)
-            ),
-        )
-        for row_index, _, item in placed:
-            previous = cursor[row_index]
-            if previous is None:
-                tracker.note(0.0, direct=True, binding=True)
-                continue
-            previous_x, previous_onset, previous_event = previous
-            # Mid-row rows measure from their own position: a row sitting
-            # below its shared column (target Z4 Q3 b1.5 at 66.6 under the
-            # shared 84.6) keeps chaining from there.
-            base_x = previous_x
-            duration = event_duration_fraction(previous_event)
-            if (
-                item.event.kind in _CHAIN_KINDS
-                and duration in _STEP_OUT_BY_DURATION
-                and previous_onset + duration == onset
-            ):
-                ideal = _midrow_continuation_ideal(
-                    base_x,
-                    previous_onset,
-                    onset,
-                    duration,
-                    first_onset=first_onset,
-                    union_onsets=union_onsets,
-                    leading_accidental=leading_accidental,
-                )
-                tracker.note(ideal, direct=True, binding=True)
-            else:
-                debt_fires = pending_debt[row_index] and onset.denominator == 1
-                step = _midrow_gap_step(
-                    previous_onset,
-                    onset,
-                    previous_event,
-                    item.event,
-                    union_onsets=union_onsets,
-                    last_onset=last_onset,
-                    leading_accidental=leading_accidental,
-                    debt_fires=debt_fires,
-                )
-                structural_candidate = (
-                    item.event.accidental is not None
-                    or _is_pair(item.event.code)
-                    or debt_fires
-                )
-                tracker.note(
-                    base_x + step,
-                    direct=structural_candidate,
-                    binding=structural_candidate
-                    or directly_strong.get(previous_onset, False),
-                )
+        # Score all rows before advancing any cursor. A sub-beat may retain its own x.
+        steps = [row_step(voice, item, onset) for voice, _, item in placed]
+        column = max(previous_column, max(x for x, _ in steps))
         regular_here = _has_regular_marker(placed, cursor, onset)
         for start_onset, start_x, duration, projects in dotted_notes:
             if not (start_onset < onset < start_onset + duration):
@@ -305,38 +228,23 @@ def _model_segment_midrow(
             base = sum(
                 _base_step(u) for u in union_onsets if start_onset < u <= onset
             )
-            tracker.note(start_x + base + _DOT_SPAN_EXTRA, direct=True, binding=True)
-        column = max(tracker.candidates)
-        columns[onset] = column
-        directly_strong[onset] = (
-            tracker.direct_max is not None
-            and abs(column - tracker.direct_max) < GEOMETRY_EPSILON
-            and (
-                tracker.non_direct_max is None
-                or column > tracker.non_direct_max + GEOMETRY_EPSILON
-            )
-        )
-        bound = tracker.bound_max
-        binding_max[onset] = bound if bound is not None else float("-inf")
-        previous_onset_global = onset
-        slots = sorted(set(slots) | {column})
+            column = max(column, start_x + base + _DOT_SPAN_EXTRA)
 
-        for row_index, event_index, item in placed:
-            x = _midrow_assign_onset(
-                row_index,
-                item,
-                onset=onset,
-                previous=cursor[row_index],
-                column=column,
-                placed=placed,
-                pending_debt=pending_debt,
-                union_onsets=union_onsets,
-                first_onset=first_onset,
-                last_onset=last_onset,
-                leading_accidental=leading_accidental,
-            )
-            assigned[(row_index, event_index)] = x
-            cursor[row_index] = (x, onset, item.event)
+        advanced: set[int] = set()
+        for (voice, index, item), (x, continuation) in zip(placed, steps, strict=True):
+            # A second event at the same onset reads its own row's updated cursor.
+            if voice in advanced:
+                x, continuation = row_step(voice, item, onset)
+            if cursor[voice] is None or onset.denominator == 1 or (
+                continuation and not any(
+                    r != voice and other.event.kind in _CHAIN_KINDS for r, _, other in placed
+                )
+            ):
+                x = column
+            assigned[voice, index] = x
+            cursor[voice] = (x, onset, item.event)
+            pending_debt[voice] = item.event.accidental is not None
+            advanced.add(voice)
         previous_column = column
 
         for _row_index, _, item in placed:
@@ -348,7 +256,7 @@ def _model_segment_midrow(
             projects = _dotted_span_projects(duration, onset, union_onsets)
             dotted_notes.append((onset, column, duration, projects))
 
-    last_column = columns[union_onsets[-1]]
+    last_column = previous_column
     leading_gaps: list[float]
     if is_first:
         # Zone 1 leads are per-row (2026-08-26 probes BASE/P1/P3/P5a/P10):
@@ -380,86 +288,6 @@ def _model_segment_midrow(
             leading_gap += _ACCIDENTAL_UNIT
         leading_gaps = [leading_gap] * len(rows)
     return last_column, leading_gaps
-
-
-def _midrow_assign_onset(
-    row_index: int,
-    item: LayoutEvent,
-    *,
-    onset: Fraction,
-    previous: tuple[float, Fraction, MusicEvent] | None,
-    column: float,
-    placed: list[tuple[int, int, LayoutEvent]],
-    pending_debt: list[bool],
-    union_onsets: list[Fraction],
-    first_onset: Fraction,
-    last_onset: Fraction,
-    leading_accidental: bool,
-) -> float:
-    """Assign one row's x at an onset (mid-row rule set).
-
-    Integer beats snap up to the shared column; sub-beat dotted
-    continuations keep their own ideal; sub-beat plain events chain from
-    the row's own previous position.  Updates the row's one-shot accidental
-    debt in place.
-    """
-    if previous is None:
-        x = column
-    elif onset.denominator == 1:
-        # Integer beats are shared columns: every row snaps up to the zone
-        # maximum (target Z4 b2/b3: rows chaining at 97.2/145.8 render on
-        # the shared 115.2/151.2).
-        x = column
-    else:
-        previous_x, previous_onset, previous_event = previous
-        duration = event_duration_fraction(previous_event)
-        if (
-            item.event.kind in _CHAIN_KINDS
-            and duration in _STEP_OUT_BY_DURATION
-            and previous_onset + duration == onset
-        ):
-            # A dotted continuation at a sub-beat onset keeps its own ideal
-            # (target Z4: 7.@b2 -> b3.5 at 151.2 while the shared column is
-            # 187.2).
-            others_mark = any(
-                other_row != row_index
-                and other_item.event.kind in _CHAIN_KINDS
-                for other_row, _, other_item in placed
-            )
-            if not others_mark:
-                x = column
-            else:
-                x = _midrow_continuation_ideal(
-                    previous_x,
-                    previous_onset,
-                    onset,
-                    duration,
-                    first_onset=first_onset,
-                    union_onsets=union_onsets,
-                    leading_accidental=leading_accidental,
-                )
-        else:
-            # Sub-beat plain events keep their own chain below the shared
-            # column (target Z4 Q3 b1.5 at 66.6 under the shared 84.6;
-            # b1.75 at 84.6).
-            step = _midrow_gap_step(
-                previous_onset,
-                onset,
-                previous_event,
-                item.event,
-                union_onsets=union_onsets,
-                last_onset=last_onset,
-                leading_accidental=leading_accidental,
-                debt_fires=False,
-            )
-            x = previous_x + step
-    if item.event.accidental is not None:
-        pending_debt[row_index] = True
-    elif previous is not None:
-        # One-shot: the row's next step has been taken, whether or not it
-        # landed on an integer beat.
-        pending_debt[row_index] = False
-    return x
 
 
 def _midrow_zone_terminal(is_block_zone: bool, dsb_tail_final: bool = False) -> float:

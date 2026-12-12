@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from ..core.elements import SvgElement, _format_reference_number
 from ..core.layout_types import LayoutConstruct, PageMetrics
-from .primitives import attrs as _attrs
+from .primitives import curve_element
 from .primitives import use_element as _use_element
 
 
@@ -58,7 +58,7 @@ def tuplet_elements(
     if geometry is None:
         return []
     return [
-        _tuplet_path(construct, geometry),
+        curve_element(construct, geometry.path_x1, geometry.path_y, geometry.path_x2),
         _use_element(
             f"lianyin_shuzi_{construct.tuplet_count}",
             x=_format_reference_number(geometry.number_x),
@@ -68,35 +68,6 @@ def tuplet_elements(
             construct_ids=construct.start.event.construct_ids,
         ),
     ]
-
-
-def _tuplet_path(construct: LayoutConstruct, geometry: TupletGeometry) -> SvgElement:
-    x1 = geometry.path_x1
-    x2 = geometry.path_x2
-    base_y = geometry.path_y
-    control_offset = 0.3 * (x2 - x1) - 0.4
-    number = _format_reference_number
-    path = (
-        f"M {number(x1)},{number(base_y)} "
-        f"C {number(x1 + control_offset)},{number(base_y - 10)},"
-        f"{number(x2 - control_offset)},{number(base_y - 10)},"
-        f"{number(x2)},{number(base_y)} "
-        f"M {number(x2)},{number(base_y)} "
-        f"C  {number(x2 - control_offset)},{number(base_y - 9)},"
-        f"{number(x1 + control_offset)},{number(base_y - 9)},"
-        f"{number(x1)},{number(base_y)}"
-    )
-    return SvgElement(
-        tag="path",
-        layer="construct",
-        source_event_index=construct.start.event.index,
-        attrs=_attrs(
-            ("d", path),
-            ("stroke-width", "0.5"),
-            ("stroke", "#1b1b1b"),
-        ),
-        construct_ids=construct.start.event.construct_ids,
-    )
 
 
 __all__ = ["TupletGeometry", "plan_tuplet_geometry", "tuplet_elements"]

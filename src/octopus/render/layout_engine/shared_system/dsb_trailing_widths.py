@@ -25,6 +25,7 @@ from .dsb_union_common import (
     _base_step,
     _ceiling_slot_after,
     _is_pair,
+    _zone_columns,
 )
 
 
@@ -100,36 +101,6 @@ def dsb_continuation_context(
     return authority_index, anchor_ordinal
 
 
-def _segment_row_events(
-    rows: list[list[LayoutEvent]],
-    segments_by_row: list[list[list[int]]],
-    ordinal: int,
-) -> list[list[tuple[int, LayoutEvent, Fraction]]] | None:
-    """Collect each row's placed events with beat onsets for one segment.
-
-    Returns None when a segment is empty or the rows disagree on the total
-    beat count (the reference only shares columns across equal measures).
-    """
-    row_events: list[list[tuple[int, LayoutEvent, Fraction]]] = []
-    totals: set[Fraction] = set()
-    for row_index in range(len(rows)):
-        events: list[tuple[int, LayoutEvent, Fraction]] = []
-        beat = Fraction(0)
-        for event_index in segments_by_row[row_index][ordinal]:
-            item = rows[row_index][event_index]
-            if item.event.kind not in _PLACED_KINDS:
-                return None
-            events.append((event_index, item, beat))
-            beat += event_duration_fraction(item.event)
-        if not events:
-            return None
-        row_events.append(events)
-        totals.add(beat)
-    if len(totals) != 1:
-        return None
-    return row_events
-
-
 def _has_regular_marker(
     placed: list[tuple[int, int, LayoutEvent]],
     cursor: list[tuple[float, Fraction, MusicEvent] | None],
@@ -191,37 +162,17 @@ def _model_segment(
     Collects the chain-kind events of the given segment ordinal from every row,
     aligns them by onset, and returns the segment's modeled (start, end) x span or
     None when the segment has no chainable content in this system."""
-    row_events = _segment_row_events(rows, segments_by_row, ordinal)
-    if row_events is None:
+    placed_by_onset = _zone_columns(rows, segments_by_row, ordinal, trailing=True)
+    if placed_by_onset is None:
         return None
-
-    union_onsets = sorted(
-        {
-            onset
-            for events in row_events
-            for _, item, onset in events
-            if item.event.kind in _CHAIN_KINDS
-        }
-    )
-    if not union_onsets:
-        return None
+    union_onsets = sorted(placed_by_onset)
     first_onset = union_onsets[0]
-
-    placed_by_onset: dict[Fraction, list[tuple[int, int, LayoutEvent]]] = {}
-    for row_index, events in enumerate(row_events):
-        for event_index, item, onset in events:
-            if onset not in union_onsets:
-                # Extension glyphs only ride on onsets that some row marks.
-                return None
-            placed_by_onset.setdefault(onset, []).append((row_index, event_index, item))
-
     columns: dict[Fraction, float] = {}
     # An onset is "directly strong" when its column value is achieved by a
     # structural candidate (first note, dot span, accidental reserve, pair,
     # or dotted step-out) rather than by plain rhythm steps. Only directly
     # strong columns bind other rows' events to their shared position.
     directly_strong: dict[Fraction, bool] = {}
-    binding_max: dict[Fraction, float] = {}
     slots: list[float] = []
     cursor: list[tuple[float, Fraction, MusicEvent] | None] = [None] * len(rows)
     # (start_onset, start_x, duration, projects) where `projects` is the
@@ -310,8 +261,6 @@ def _model_segment(
                 or column > tracker.non_direct_max + GEOMETRY_EPSILON
             )
         )
-        bound = tracker.bound_max
-        binding_max[onset] = bound if bound is not None else float("-inf")
         previous_onset_global = onset
         slots = sorted(set(slots) | {column})
 
@@ -364,7 +313,7 @@ def _model_segment(
                         accidental_debt[row_index],
                     )
                     ideal = columns[previous_onset] + step
-                    bound = binding_max.get(onset, float("-inf"))
+                    bound = tracker.bound_max if tracker.bound_max is not None else float("-inf")
                     x = max(ideal, bound)
             assigned[(row_index, event_index)] = x
             cursor[row_index] = (x, onset, item.event)

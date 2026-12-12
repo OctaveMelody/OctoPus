@@ -3,7 +3,7 @@
 The trailing (block runs to the row's final barline) and mid-row (block ends
 earlier) shapes both lay their systems on a union of beat-onset columns; this
 module holds the width units, event-kind sets, small step helpers, and the
-OnsetMaxTracker accumulator they share.
+onset collector. The trailing pass also tracks structural ties in column maxima.
 
 DSB policy index (item 50 — where to look when DSB behavior needs rework):
 
@@ -37,6 +37,7 @@ from fractions import Fraction
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
+from ..hidden.hidden_streams import event_duration_fraction
 
 _INTEGER_STEP = 27.0
 _SUBSTEP = 18.0
@@ -55,11 +56,43 @@ _PLACED_KINDS = _CHAIN_KINDS | frozenset({MusicTokenKind.EXTENSION})
 
 
 
+def _zone_columns(
+    rows: list[list[LayoutEvent]],
+    segments: list[list[list[int]]],
+    ordinal: int,
+    *,
+    trailing: bool = False,
+) -> dict[Fraction, list[tuple[int, int, LayoutEvent]]] | None:
+    """Index one zone by exact beat, preserving each row and source event index."""
+    placed: dict[Fraction, list[tuple[int, int, LayoutEvent]]] = {}
+    totals: set[Fraction] = set()
+    for voice, row in enumerate(rows):
+        indices = segments[voice][ordinal]
+        if not indices:
+            return None
+        beat = Fraction()
+        for index in indices:
+            item = row[index]
+            if item.event.kind not in _PLACED_KINDS:
+                return None
+            placed.setdefault(beat, []).append((voice, index, item))
+            beat += event_duration_fraction(item.event)
+        totals.add(beat)
+    # Only trailing blocks require equal durations and a non-extension owner
+    # for each beat. Mid-row and crossing groups may have unequal totals.
+    if trailing and (len(totals) != 1 or any(
+        not any(item.event.kind in _CHAIN_KINDS for _, _, item in column)
+        for column in placed.values()
+    )):
+        return None
+    return placed or None
+
+
 @dataclass(slots=True)
 class OnsetMaxTracker:
     """Per-onset max accumulator for the DSB union column grid.
 
-    Shared by the mid-row and trailing width passes: each onset's note
+    In the trailing width pass, each onset's note
     candidates are recorded with their direct/binding flags, and the three
     maxima plus the candidate list feed the column decision.
     """

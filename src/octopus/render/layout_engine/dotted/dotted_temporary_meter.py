@@ -11,6 +11,7 @@ from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction
 from ..keys import source_event_key
+from ..rows.row_signatures import row_lyric_profiles
 from ..signatures import (
     construct_role_signature,
     measure_durations,
@@ -113,11 +114,7 @@ def dotted_temporary_meter_reserve(
     ):
         return None
 
-    row_keys = {(item.event.span.start.line, item.event.index) for item in row}
-    row_lyrics = {key: texts for key, texts in lyric_text_by_event.items() if key in row_keys}
-    lyric_profiles = tuple(
-        row_lyrics.get((item.event.span.start.line, item.event.index), ()) for item in row
-    )
+    lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)
     if (
         not any(text for texts in lyric_profiles for text in texts)
         or any(len(texts) > 2 for texts in lyric_profiles)

@@ -49,17 +49,7 @@ def terminal_signature(row: Sequence[LayoutEvent]) -> tuple[tuple[object, ...], 
         for index, item in enumerate(row[:-1])
         if item.event.kind == MusicTokenKind.BARLINE
     ) + 1
-    return tuple(
-        (
-            item.event.kind,
-            event_duration_fraction(item.event),
-            item.event.duration_dots,
-            item.event.duration_slashes,
-            item.event.code.count("("),
-            item.event.code.count(")"),
-        )
-        for item in row[final_start:-1]
-    )
+    return tuple(event_signature(item) for item in row[final_start:-1])
 
 
 def event_signature(item: LayoutEvent) -> tuple[object, ...]:
@@ -80,12 +70,7 @@ def grid_event_signature(item: LayoutEvent) -> tuple[object, ...]:
 
     event = item.event
     return (
-        event.kind,
-        event_duration_fraction(event),
-        event.duration_dots,
-        event.duration_slashes,
-        event.code.count("("),
-        event.code.count(")"),
+        *event_signature(item),
         event.pitch,
         event.accidental,
         event.octave,

@@ -231,30 +231,6 @@ def _retarget_unresolved_endpoint_start(
     return construct
 
 
-def _attach_hairpin_modifier(
-    construct: SemanticConstruct,
-    by_index: dict[int, LayoutEvent],
-) -> None:
-    """Record a standalone ``<``/``>`` modifier on its host event.
-
-    Hairpins that open after a paren group closes — ``(3' 2')<`` or
-    ``(6, - | 6,)>`` — lex as a separate MODIFIER token rather than as part
-    of the host note's raw.  The renderer needs the direction to emit the
-    wedge (see ``svg_engine.duration_lines``).
-    """
-
-    value = construct.value or ""
-    if "<" not in value and ">" not in value:
-        return
-    host = (
-        by_index.get(construct.host_event_index)
-        if construct.host_event_index is not None
-        else None
-    )
-    if host is not None:
-        host.hairpin_opener = "<" if "<" in value else ">"
-
-
 def _collect_grace(
     layout: LayoutPage,
     construct: SemanticConstruct,
