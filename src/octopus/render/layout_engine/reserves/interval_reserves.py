@@ -22,41 +22,11 @@ class TerminalReserveTransfer:
 
 
 @dataclass(frozen=True, slots=True)
-class ContinuationReserveAllocation:
-    """Reserve allocation at a continued ending boundary and terminal."""
-
-    interval_widths: tuple[float, ...]
-    terminal_reserve: float
-    boundary_clearance: float
-    terminal_transfer: float
-
-    @property
-    def denominator_increase(self) -> float:
-        return self.boundary_clearance - self.terminal_transfer
-
-
-@dataclass(frozen=True, slots=True)
 class IntervalReserveRelease:
     """Result of capping one interval at its non-style retained width."""
 
     interval_widths: tuple[float, ...]
     released_width: float
-
-
-@dataclass(frozen=True, slots=True)
-class IntervalReserveAddition:
-    """Result of adding source-owned width to one projected interval."""
-
-    interval_widths: tuple[float, ...]
-    added_width_by_index: tuple[tuple[int, float], ...]
-
-    @property
-    def added_width(self) -> float:
-        return fsum(width for _, width in self.added_width_by_index)
-
-    @property
-    def denominator_increase(self) -> float:
-        return self.added_width
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,24 +48,6 @@ class IntervalTerminalReserveAllocation:
 
 
 @dataclass(frozen=True, slots=True)
-class IntervalToTerminalReserveTransfer:
-    """Result of moving one interval reserve into the terminal."""
-
-    interval_widths: tuple[float, ...]
-    terminal_reserve: float
-    transferred_width: float
-
-
-@dataclass(frozen=True, slots=True)
-class TerminalToIntervalReserveTransfer:
-    """Result of moving terminal ownership into one projected interval."""
-
-    interval_widths: tuple[float, ...]
-    terminal_reserve: float
-    transferred_width: float
-
-
-@dataclass(frozen=True, slots=True)
 class DottedOnsetReserveAllocation:
     """Result of releasing cross-duration onset reserves and adding terminal ownership."""
 
@@ -107,25 +59,7 @@ class DottedOnsetReserveAllocation:
 
     @property
     def denominator_change(self) -> float:
-        return (
-            self.added_interval_width
-            + self.terminal_increase
-            - self.released_interval_width
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class TerminalCadenceReserveAllocation:
-    """Result of moving a terminal share into its final occupied interval."""
-
-    interval_widths: tuple[float, ...]
-    terminal_reserve: float
-    interval_increase: float
-    terminal_release: float
-
-    @property
-    def denominator_increase(self) -> float:
-        return self.interval_increase - self.terminal_release
+        return self.added_interval_width + self.terminal_increase - self.released_interval_width
 
 
 def transfer_terminal_reserve_excess(
@@ -141,27 +75,11 @@ def transfer_terminal_reserve_excess(
         return TerminalReserveTransfer(interval_widths, terminal_reserve, 0.0)
 
     available_width = fsum((*interval_widths, terminal_reserve))
-    before = RowWidthAllocation(
-        interval_widths=interval_widths,
-        terminal_reserve=terminal_reserve,
-        fixed_gap_width=0.0,
-        available_width=available_width,
-    )
-    before.require_conserved()
-
-    adjusted_widths = (*interval_widths[:-1], interval_widths[-1] + excess)
-    after = RowWidthAllocation(
-        interval_widths=adjusted_widths,
-        terminal_reserve=terminal_reserve - excess,
-        fixed_gap_width=0.0,
-        available_width=available_width,
-    )
-    after.require_conserved()
-    return TerminalReserveTransfer(
-        interval_widths=adjusted_widths,
-        terminal_reserve=after.terminal_reserve,
-        transferred_width=excess,
-    )
+    RowWidthAllocation(interval_widths, terminal_reserve, 0.0, available_width).require_conserved()
+    adjusted = (*interval_widths[:-1], interval_widths[-1] + excess)
+    remaining = terminal_reserve - excess
+    RowWidthAllocation(adjusted, remaining, 0.0, available_width).require_conserved()
+    return TerminalReserveTransfer(adjusted, remaining, excess)
 
 
 def alternating_extension_hook_reserve(
@@ -213,7 +131,7 @@ def add_interval_reserve(
     *,
     interval_index: int,
     added_width: float,
-) -> IntervalReserveAddition:
+) -> IntervalTerminalReserveAllocation:
     """Add one structurally owned interval reserve and verify its denominator delta."""
 
     return add_interval_reserves(
@@ -226,27 +144,15 @@ def add_interval_reserves(
     interval_widths: tuple[float, ...],
     *,
     added_width_by_index: Mapping[int, float],
-) -> IntervalReserveAddition:
+) -> IntervalTerminalReserveAllocation:
     """Add structurally owned reserves and verify their total denominator delta."""
 
-    adjusted = list(interval_widths)
-    additions = tuple(sorted(added_width_by_index.items()))
-    for interval_index, added_width in additions:
-        if not 0 <= interval_index < len(interval_widths):
-            raise ValueError("interval_index must identify an interval")
-        if added_width < 0:
-            raise ValueError("added_width must be non-negative")
-        adjusted[interval_index] += added_width
-    allocation = IntervalReserveAddition(tuple(adjusted), additions)
-    if (
-        abs(
-            (fsum(adjusted) - fsum(interval_widths))
-            - allocation.denominator_increase
-        )
-        > GEOMETRY_EPSILON
-    ):
-        raise ValueError("interval reserve addition is inconsistent")
-    return allocation
+    return allocate_interval_reserves_with_terminal_release(
+        interval_widths,
+        added_width_by_index=added_width_by_index,
+        terminal_reserve=0.0,
+        terminal_release=0.0,
+    )
 
 
 def allocate_interval_reserves_with_terminal_release(
@@ -256,27 +162,27 @@ def allocate_interval_reserves_with_terminal_release(
     terminal_reserve: float,
     terminal_release: float,
 ) -> IntervalTerminalReserveAllocation:
-    """Add interval-owned widths, release terminal width, and verify the net delta."""
-
+    """Apply indexed additions and a release, checking their independent and combined totals."""
     if min(terminal_reserve, terminal_release) < 0:
         raise ValueError("terminal reserves must be non-negative")
     if terminal_release > terminal_reserve:
         raise ValueError("terminal release exceeds the terminal reserve")
-    interval_addition = add_interval_reserves(
-        interval_widths,
-        added_width_by_index=added_width_by_index,
+    adjusted = list(interval_widths)
+    additions = tuple(sorted(added_width_by_index.items()))
+    for index, width in additions:
+        if not 0 <= index < len(adjusted) or width < 0:
+            raise ValueError("addition must identify an interval and be non-negative")
+        adjusted[index] += width
+    remaining = terminal_reserve - terminal_release
+    change = IntervalTerminalReserveAllocation(
+        tuple(adjusted), remaining, additions, terminal_release
     )
-    allocation = IntervalTerminalReserveAllocation(
-        interval_widths=interval_addition.interval_widths,
-        terminal_reserve=terminal_reserve - terminal_release,
-        added_width_by_index=interval_addition.added_width_by_index,
-        terminal_release=terminal_release,
-    )
-    before = fsum((*interval_widths, terminal_reserve))
-    after = fsum((*allocation.interval_widths, allocation.terminal_reserve))
-    if abs((after - before) - allocation.denominator_increase) > GEOMETRY_EPSILON:
+    if abs(fsum(adjusted) - fsum(interval_widths) - change.added_interval_width) > GEOMETRY_EPSILON:
+        raise ValueError("interval reserve addition is inconsistent")
+    delta = fsum((*adjusted, remaining)) - fsum((*interval_widths, terminal_reserve))
+    if abs(delta - change.denominator_increase) > GEOMETRY_EPSILON:
         raise ValueError("interval/terminal reserve allocation is inconsistent")
-    return allocation
+    return change
 
 
 def transfer_interval_reserve_to_terminal(
@@ -285,27 +191,24 @@ def transfer_interval_reserve_to_terminal(
     interval_index: int,
     terminal_reserve: float,
     transfer_width: float,
-) -> IntervalToTerminalReserveTransfer:
-    """Move an owned interval reserve to the terminal without changing width."""
-
+) -> TerminalReserveTransfer:
+    """Move width to the terminal without changing the total."""
     if not 0 <= interval_index < len(interval_widths):
         raise ValueError("interval_index must identify an interval")
-    if min(terminal_reserve, transfer_width) < 0:
-        raise ValueError("reserves must be non-negative")
-    if transfer_width > interval_widths[interval_index]:
-        raise ValueError("transfer exceeds the interval reserve")
+    if (
+        min(terminal_reserve, transfer_width) < 0
+        or transfer_width > interval_widths[interval_index]
+    ):
+        raise ValueError("transfer exceeds available reserves")
     adjusted = list(interval_widths)
     adjusted[interval_index] -= transfer_width
-    allocation = IntervalToTerminalReserveTransfer(
-        interval_widths=tuple(adjusted),
-        terminal_reserve=terminal_reserve + transfer_width,
-        transferred_width=transfer_width,
-    )
-    before = fsum((*interval_widths, terminal_reserve))
-    after = fsum((*allocation.interval_widths, allocation.terminal_reserve))
-    if abs(after - before) > GEOMETRY_EPSILON:
+    remaining = terminal_reserve + transfer_width
+    if (
+        abs(fsum((*adjusted, remaining)) - fsum((*interval_widths, terminal_reserve)))
+        > GEOMETRY_EPSILON
+    ):
         raise ValueError("interval-to-terminal transfer is not conserved")
-    return allocation
+    return TerminalReserveTransfer(tuple(adjusted), remaining, transfer_width)
 
 
 def transfer_terminal_reserve_to_interval(
@@ -314,27 +217,15 @@ def transfer_terminal_reserve_to_interval(
     interval_index: int,
     terminal_reserve: float,
     transfer_width: float,
-) -> TerminalToIntervalReserveTransfer:
-    """Move terminal ownership into one interval without changing row width."""
-
-    if not 0 <= interval_index < len(interval_widths):
-        raise ValueError("interval_index must identify an interval")
-    if min(terminal_reserve, transfer_width) < 0:
-        raise ValueError("reserves must be non-negative")
-    if transfer_width > terminal_reserve:
-        raise ValueError("transfer exceeds the terminal reserve")
-    adjusted = list(interval_widths)
-    adjusted[interval_index] += transfer_width
-    allocation = TerminalToIntervalReserveTransfer(
-        interval_widths=tuple(adjusted),
-        terminal_reserve=terminal_reserve - transfer_width,
-        transferred_width=transfer_width,
+) -> TerminalReserveTransfer:
+    """Transfer the same width out of the terminal and into the owned interval."""
+    result = allocate_interval_reserves_with_terminal_release(
+        interval_widths,
+        added_width_by_index={interval_index: transfer_width},
+        terminal_reserve=terminal_reserve,
+        terminal_release=transfer_width,
     )
-    before = fsum((*interval_widths, terminal_reserve))
-    after = fsum((*allocation.interval_widths, allocation.terminal_reserve))
-    if abs(after - before) > GEOMETRY_EPSILON:
-        raise ValueError("terminal-to-interval transfer is not conserved")
-    return allocation
+    return TerminalReserveTransfer(result.interval_widths, result.terminal_reserve, transfer_width)
 
 
 def allocate_dotted_onset_reserves(
@@ -406,7 +297,8 @@ def apply_measured_reserves(
     change = allocate_dotted_onset_reserves(
         widths,
         retained_width_by_index={
-            index: item.retained_width if isinstance(item, SourceIntervalRetention)
+            index: item.retained_width
+            if isinstance(item, SourceIntervalRetention)
             else item.adjusted_width
             for index, item in zip(indices[:split], retentions, strict=True)
         },
@@ -433,28 +325,13 @@ def allocate_terminal_cadence_reserve(
     terminal_reserve: float,
     interval_increase: float,
     terminal_release: float,
-) -> TerminalCadenceReserveAllocation:
-    """Move terminal cadence ownership and verify its denominator increase."""
-
-    if not 0 <= interval_index < len(interval_widths):
-        raise ValueError("interval_index must identify an interval")
-    if min(terminal_reserve, interval_increase, terminal_release) < 0:
-        raise ValueError("cadence reserves must be non-negative")
-    if terminal_release > terminal_reserve:
-        raise ValueError("terminal release exceeds the terminal reserve")
-    adjusted = list(interval_widths)
-    adjusted[interval_index] += interval_increase
-    allocation = TerminalCadenceReserveAllocation(
-        interval_widths=tuple(adjusted),
-        terminal_reserve=terminal_reserve - terminal_release,
-        interval_increase=interval_increase,
+) -> IntervalTerminalReserveAllocation:
+    return allocate_interval_reserves_with_terminal_release(
+        interval_widths,
+        added_width_by_index={interval_index: interval_increase},
+        terminal_reserve=terminal_reserve,
         terminal_release=terminal_release,
     )
-    before = fsum((*interval_widths, terminal_reserve))
-    after = fsum((*allocation.interval_widths, allocation.terminal_reserve))
-    if abs((after - before) - allocation.denominator_increase) > GEOMETRY_EPSILON:
-        raise ValueError("terminal cadence allocation is inconsistent")
-    return allocation
 
 
 def allocate_continuation_boundary_reserve(
@@ -464,42 +341,23 @@ def allocate_continuation_boundary_reserve(
     terminal_reserve: float,
     boundary_clearance: float = 14.4,
     terminal_transfer: float = 9.0,
-) -> ContinuationReserveAllocation:
-    """Place continued-ending clearance and transfer its terminal-owned share."""
-
-    if not 0 <= boundary_index < len(interval_widths):
-        raise ValueError("boundary_index must identify an interval")
-    if min(terminal_reserve, boundary_clearance, terminal_transfer) < 0:
-        raise ValueError("reserves must be non-negative")
-    if terminal_transfer > terminal_reserve or terminal_transfer > boundary_clearance:
-        raise ValueError("terminal transfer exceeds an available reserve")
-
-    adjusted = list(interval_widths)
-    adjusted[boundary_index] += boundary_clearance
-    allocation = ContinuationReserveAllocation(
-        interval_widths=tuple(adjusted),
-        terminal_reserve=terminal_reserve - terminal_transfer,
-        boundary_clearance=boundary_clearance,
-        terminal_transfer=terminal_transfer,
+) -> IntervalTerminalReserveAllocation:
+    if terminal_transfer > boundary_clearance:
+        raise ValueError("terminal transfer exceeds boundary clearance")
+    return allocate_interval_reserves_with_terminal_release(
+        interval_widths,
+        added_width_by_index={boundary_index: boundary_clearance},
+        terminal_reserve=terminal_reserve,
+        terminal_release=terminal_transfer,
     )
-    before = fsum((*interval_widths, terminal_reserve))
-    after = fsum((*allocation.interval_widths, allocation.terminal_reserve))
-    if abs((after - before) - allocation.denominator_increase) > GEOMETRY_EPSILON:
-        raise ValueError("continuation reserve allocation is not conserved")
-    return allocation
 
 
 __all__ = [
     "apply_measured_reserves",
-    "ContinuationReserveAllocation",
     "DottedOnsetReserveAllocation",
-    "IntervalReserveAddition",
     "IntervalReserveRelease",
     "IntervalTerminalReserveAllocation",
-    "IntervalToTerminalReserveTransfer",
-    "TerminalCadenceReserveAllocation",
     "TerminalReserveTransfer",
-    "TerminalToIntervalReserveTransfer",
     "add_interval_reserve",
     "add_interval_reserves",
     "allocate_interval_reserves_with_terminal_release",

@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from fractions import Fraction
+from itertools import pairwise
 from math import fsum
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent, PageMetrics
 from ..hidden.hidden_streams import event_duration_fraction
 from ..intrinsic.builder import build_legacy_intrinsic_profile
-from ..shared_measure.slicing import measure_barline_indices, row_barline_indices
+from ..shared_measure.slicing import measure_barline_indices, measure_spans, row_barline_indices
 from ..visibility import is_synthetic_hidden_rest_placeholder
+from .row_signatures import row_event_onsets
 
 
 def project_sparse_leading_rows_from_continuation(
@@ -28,15 +31,8 @@ def project_sparse_leading_rows_from_continuation(
         left=left,
         lyric_text_by_event=lyric_text_by_voice.get(authority_row[0].voice, {}),
     )
-    authority_bars = row_barline_indices(authority_row)
-    denominator = fsum(
-        (
-            *authority_profile.interval_widths,
-            authority_profile.terminal_width,
-            authority_profile.final_bar_width,
-            authority_profile.denominator_adjustment,
-        )
-    )
+    authority_bars = measure_spans(row_barline_indices(authority_row))
+    denominator = authority_profile.denominator
     if denominator <= 0:
         return
     right = float(metrics.width - metrics.margin_right + 3)
@@ -50,19 +46,15 @@ def project_sparse_leading_rows_from_continuation(
             left=left,
             lyric_text_by_event=lyric_text_by_voice.get(row[0].voice, {}),
         )
-        row_bars = row_barline_indices(row)
+        row_bars = measure_spans(row_barline_indices(row))
         if len(row_bars) != len(authority_bars):
             continue
         projected: list[float] = []
-        authority_start = 0
-        row_start = 0
-        for authority_end, row_end in zip(authority_bars, row_bars, strict=True):
-            target_widths = list(
-                authority_profile.interval_widths[authority_start:authority_end]
-            )
-            current_widths = list(row_profile.interval_widths[row_start:row_end])
-            target_items = authority_row[authority_start:authority_end]
-            current_items = row[row_start:row_end]
+        for source, part in zip(authority_bars, row_bars, strict=True):
+            target_widths = list(authority_profile.interval_widths[source])
+            current_widths = list(row_profile.interval_widths[part])
+            target_items = authority_row[source]
+            current_items = row[part]
             starts_with_bar = (
                 bool(target_items)
                 and bool(current_items)
@@ -74,10 +66,7 @@ def project_sparse_leading_rows_from_continuation(
             target_content = target_items[len(prefix) :]
             current_content_widths = current_widths[len(prefix) :]
             current_content = current_items[len(prefix) :]
-            if (
-                current_content
-                and is_synthetic_hidden_rest_placeholder(current_content[-1].event)
-            ):
+            if current_content and is_synthetic_hidden_rest_placeholder(current_content[-1].event):
                 replacement = _partition_hidden_tail_authority_widths(
                     target_content_widths,
                     target_content,
@@ -91,8 +80,6 @@ def project_sparse_leading_rows_from_continuation(
             if replacement is None:
                 break
             projected.extend((*prefix, *replacement))
-            authority_start = authority_end
-            row_start = row_end
         else:
             if len(projected) != len(row_profile.interval_widths):
                 continue
@@ -125,15 +112,7 @@ def _partition_hidden_tail_authority_widths(
         if duration <= 0:
             return None
         desired_end = target_boundaries[cursor] + duration
-        end = max(
-            (
-                index
-                for index, boundary in enumerate(target_boundaries)
-                if cursor < index < len(target_boundaries)
-                and boundary <= desired_end
-            ),
-            default=cursor,
-        )
+        end = bisect_right(target_boundaries, desired_end) - 1
         if end == cursor:
             return None
         groups.append(fsum(target_widths[cursor:end]))
@@ -172,18 +151,15 @@ def project_sparse_hidden_measure_widths(
 ) -> list[tuple[float, ...]]:
     if len({len(row) for row in rows}) == 1:
         return widths
-    bar_indices = measure_barline_indices(rows)
-    if not bar_indices or len({len(indices) for indices in bar_indices}) != 1:
+    spans = [measure_spans(bars) for bars in measure_barline_indices(rows)]
+    if not spans or len({len(row) for row in spans}) != 1:
         return widths
 
     projected = [list(items) for items in widths]
-    measure_starts = [0] * len(rows)
-    for bar_ordinal in range(len(bar_indices[0])):
-        slices: list[tuple[int, int, int, list[LayoutEvent]]] = []
-        for voice_index, row in enumerate(rows):
-            start = measure_starts[voice_index]
-            end = bar_indices[voice_index][bar_ordinal]
-            measure_starts[voice_index] = end
+    for measure in zip(*spans, strict=True):
+        slices = []
+        for row, part in zip(rows, measure, strict=True):
+            start, end = part.start, part.stop
             content_start = start + int(row[start].event.kind == MusicTokenKind.BARLINE)
             slices.append((start, end, content_start, row[content_start:end]))
 
@@ -210,39 +186,24 @@ def project_sparse_hidden_measure_widths(
             authority_start, authority_end, authority_content_start, authority = slices[
                 authority_index
             ]
-            authority_widths = projected[authority_index][
-                authority_content_start:authority_end
-            ]
-            authority_onsets: list[Fraction] = []
-            elapsed = Fraction()
-            for item in authority:
-                authority_onsets.append(elapsed)
-                elapsed += event_duration_fraction(item.event)
-
+            authority_widths = projected[authority_index][authority_content_start:authority_end]
+            authority_onsets = row_event_onsets(authority)
             mapped_indices: list[int] = []
-            elapsed = Fraction()
-            for item in content:
+            for item, beat in zip(content, row_event_onsets(content), strict=True):
+                index = bisect_right(authority_onsets, beat) - 1
                 if item is content[-1] and current_has_hidden_tail:
-                    mapped_index = len(authority) - 2
-                else:
-                    mapped_index = max(
-                        index
-                        for index, onset in enumerate(authority_onsets)
-                        if onset <= elapsed
-                    )
-                if mapped_indices and mapped_index <= mapped_indices[-1]:
-                    mapped_index = mapped_indices[-1] + 1
-                if mapped_index >= len(authority):
+                    index = len(authority) - 2
+                if mapped_indices:
+                    index = max(index, mapped_indices[-1] + 1)
+                if index >= len(authority):
                     break
-                mapped_indices.append(mapped_index)
-                elapsed += event_duration_fraction(item.event)
+                mapped_indices.append(index)
             if len(mapped_indices) != len(content):
                 continue
 
             boundaries = [*mapped_indices, len(authority)]
             replacement = [
-                sum(authority_widths[left:right])
-                for left, right in zip(boundaries[:-1], boundaries[1:], strict=True)
+                sum(authority_widths[left:right]) for left, right in pairwise(boundaries)
             ]
             if start != content_start:
                 replacement.insert(0, projected[authority_index][authority_start])
@@ -250,8 +211,8 @@ def project_sparse_hidden_measure_widths(
                 projected[voice_index][start:end] = replacement
     return [tuple(items) for items in projected]
 
+
 __all__ = [
     "project_sparse_hidden_measure_widths",
     "project_sparse_leading_rows_from_continuation",
 ]
-

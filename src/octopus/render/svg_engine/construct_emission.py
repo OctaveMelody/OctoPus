@@ -1,10 +1,4 @@
-"""Typed provenance for ordered construct emission.
-
-The legacy renderer still has measured replay tables for a few late construct
-families.  This module describes the ordinary semantic emission stream without
-consulting those tables, so the two streams can be compared before replay is
-generalized.
-"""
+"""Order semantic constructs before voice replay."""
 
 from __future__ import annotations
 
@@ -13,9 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
-from ..core.elements import SvgElement
 from ..core.layout_types import LayoutConstruct, LayoutPage
-from .serialize import render_svg_element
 from .slur_style import slur_uses_path
 
 
@@ -40,25 +32,6 @@ class ConstructEmission:
 
 
 @dataclass(frozen=True, slots=True)
-class ConstructOccurrence:
-    """One occurrence of a construct in an ordered SVG emission stream.
-
-    A semantic construct may occur more than once in the legacy stream.  The
-    occurrence index preserves that distinction without making the identity
-    itself depend on a source filename or page-specific compatibility key.
-    """
-
-    construct_id: str
-    occurrence_index: int
-    emission_kind: ConstructEmissionKind
-    serialized_elements: tuple[str, ...]
-
-    @property
-    def identity(self) -> tuple[str, int]:
-        return self.construct_id, self.occurrence_index
-
-
-@dataclass(frozen=True, slots=True)
 class ConstructEmissionPlan:
     """Immutable ordinary construct stream in source/layout order."""
 
@@ -67,92 +40,6 @@ class ConstructEmissionPlan:
     @property
     def construct_ids(self) -> tuple[str, ...]:
         return tuple(item.construct_id for item in self.late)
-
-
-@dataclass(frozen=True, slots=True)
-class ConstructTopology:
-    """Source-independent visual topology for one layout construct."""
-
-    construct_id: str
-    kind: str
-    source_kind: str | None
-    start_address: tuple[int, int, int, int]
-    end_address: tuple[int, int, int, int]
-    start_event_index: int
-    end_event_index: int
-
-    @property
-    def crosses_visual_rows(self) -> bool:
-        """Whether the construct endpoints occupy different voice/row slots."""
-
-        return self.start_address[:3] != self.end_address[:3]
-
-    @property
-    def spans_event_stream(self) -> bool:
-        """Whether the construct covers more than one normalized event."""
-
-        return self.start_event_index != self.end_event_index
-
-
-@dataclass(frozen=True, slots=True)
-class ConstructEmissionComparison:
-    """Comparison between semantic and legacy construct occurrence streams."""
-
-    planned_occurrences: tuple[ConstructOccurrence, ...]
-    replayed_occurrences: tuple[ConstructOccurrence, ...]
-
-    @property
-    def planned_ids(self) -> tuple[str, ...]:
-        """Return construct identities in planned order."""
-
-        return tuple(item.construct_id for item in self.planned_occurrences)
-
-    @property
-    def replayed_ids(self) -> tuple[str, ...]:
-        """Return construct identities in replayed order."""
-
-        return tuple(item.construct_id for item in self.replayed_occurrences)
-
-    @property
-    def missing_ids(self) -> tuple[str, ...]:
-        replayed = {item.identity for item in self.replayed_occurrences}
-        return tuple(
-            item.construct_id for item in self.planned_occurrences if item.identity not in replayed
-        )
-
-    @property
-    def is_covered(self) -> bool:
-        return not self.missing_ids
-
-    @property
-    def is_exact(self) -> bool:
-        """Whether identity, occurrence order, and serialized elements match."""
-
-        return self.planned_occurrences == self.replayed_occurrences
-
-    @property
-    def first_difference_index(self) -> int | None:
-        """Return the first differing occurrence, or ``None`` for an exact match."""
-
-        for index, (planned, replayed) in enumerate(
-            zip(self.planned_occurrences, self.replayed_occurrences, strict=False)
-        ):
-            if planned != replayed:
-                return index
-        if len(self.planned_occurrences) != len(self.replayed_occurrences):
-            return min(len(self.planned_occurrences), len(self.replayed_occurrences))
-        return None
-
-    @property
-    def duplicate_ids(self) -> tuple[str, ...]:
-        """Return replay identities occurring more than once, in first-seen order."""
-
-        counts: dict[str, int] = {}
-        for identifier in self.replayed_ids:
-            counts[identifier] = counts.get(identifier, 0) + 1
-        return tuple(
-            identifier for identifier in dict.fromkeys(self.replayed_ids) if counts[identifier] > 1
-        )
 
 
 def construct_identity(construct: LayoutConstruct) -> str:
@@ -172,22 +59,6 @@ def construct_identity(construct: LayoutConstruct) -> str:
             str(logical_end.event.index),
             str(logical_start.event.span.start.line),
         )
-    )
-
-
-def construct_topology(construct: LayoutConstruct) -> ConstructTopology:
-    """Extract layout topology without source-file or page-table identity."""
-
-    start = construct.start
-    end = construct.end
-    return ConstructTopology(
-        construct_id=construct_identity(construct),
-        kind=construct.kind,
-        source_kind=construct.source_kind,
-        start_address=(start.page_index, start.voice, start.line, start.slot),
-        end_address=(end.page_index, end.voice, end.line, end.slot),
-        start_event_index=start.event.index,
-        end_event_index=end.event.index,
     )
 
 
@@ -262,97 +133,6 @@ def _order_shared_end_ties(
     return tuple(ordered)
 
 
-def topology_late_construct_emission_plan(layout: LayoutPage) -> ConstructEmissionPlan:
-    """Build a stable candidate order from endpoint topology only.
-
-    This is deliberately a shadow plan.  It has one occurrence per semantic
-    construct and therefore cannot represent a legacy duplicate pass until a
-    separate rule establishes ownership for that pass.
-    """
-
-    plan = late_construct_emission_plan(layout)
-    emissions = sorted(plan.late, key=_topology_emission_sort_key)
-    return ConstructEmissionPlan(tuple(emissions))
-
-
-def _topology_emission_sort_key(
-    emission: ConstructEmission,
-) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int], str, str, int]:
-    topology = construct_topology(emission.construct)
-    return (
-        topology.start_address,
-        topology.end_address,
-        topology.kind,
-        topology.source_kind or "",
-        emission.ordinal,
-    )
-
-
-def compare_legacy_replay_coverage(
-    plan: ConstructEmissionPlan,
-    replayed_constructs: Sequence[LayoutConstruct],
-) -> ConstructEmissionComparison:
-    """Check that legacy replay still covers every semantic construct."""
-
-    return compare_legacy_replay_order(plan, replayed_constructs)
-
-
-def compare_legacy_replay_order(
-    plan: ConstructEmissionPlan,
-    replayed_constructs: Sequence[LayoutConstruct],
-) -> ConstructEmissionComparison:
-    """Compare construct occurrence order without requiring rendered elements."""
-
-    return compare_legacy_replay_stream(plan, (), replayed_constructs)
-
-
-def compare_legacy_replay_stream(
-    plan: ConstructEmissionPlan,
-    rendered: Sequence[tuple[LayoutConstruct, Sequence[SvgElement]]],
-    replayed_constructs: Sequence[LayoutConstruct],
-    replayed_rendered: Sequence[tuple[LayoutConstruct, Sequence[SvgElement]]] | None = None,
-) -> ConstructEmissionComparison:
-    """Compare construct order and exact serialized element sequences.
-
-    ``rendered`` is keyed by object identity because the retained replay tables
-    intentionally replay the same layout construct more than once.  The
-    serialized payload excludes internal provenance fields while preserving
-    tag, attribute order, attribute values, text, and SVG serializer syntax.
-    """
-
-    planned = {id(construct): tuple(elements) for construct, elements in rendered}
-    replayed = planned if replayed_rendered is None else {
-        id(construct): tuple(elements) for construct, elements in replayed_rendered
-    }
-    return ConstructEmissionComparison(
-        _occurrences(plan.late, planned),
-        _occurrences(replayed_constructs, replayed),
-    )
-
-
-def _occurrences(
-    stream: Sequence[ConstructEmission | LayoutConstruct],
-    rendered: dict[int, tuple[SvgElement, ...]],
-) -> tuple[ConstructOccurrence, ...]:
-    counts: Counter[str] = Counter()
-    occurrences: list[ConstructOccurrence] = []
-    for item in stream:
-        if isinstance(item, ConstructEmission):
-            construct, kind = item.construct, item.emission_kind
-        else:
-            construct, kind = item, _emission_kind(item)
-        identifier = construct_identity(construct)
-        elements = rendered.get(id(construct), ())
-        occurrences.append(ConstructOccurrence(
-            construct_id=identifier,
-            occurrence_index=counts[identifier],
-            emission_kind=kind,
-            serialized_elements=tuple(render_svg_element(element) for element in elements),
-        ))
-        counts[identifier] += 1
-    return tuple(occurrences)
-
-
 def _emission_kind(construct: LayoutConstruct) -> ConstructEmissionKind:
     if construct.kind in {"slur", "tie"}:
         return (
@@ -369,16 +149,8 @@ def _emission_kind(construct: LayoutConstruct) -> ConstructEmissionKind:
 
 __all__ = [
     "ConstructEmission",
-    "ConstructEmissionComparison",
     "ConstructEmissionKind",
     "ConstructEmissionPlan",
-    "ConstructOccurrence",
-    "ConstructTopology",
     "construct_identity",
-    "construct_topology",
-    "compare_legacy_replay_coverage",
-    "compare_legacy_replay_order",
-    "compare_legacy_replay_stream",
     "late_construct_emission_plan",
-    "topology_late_construct_emission_plan",
 ]

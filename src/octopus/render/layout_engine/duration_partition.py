@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections.abc import Sequence
 from fractions import Fraction
+from itertools import pairwise
 
-from ...parser.ast import MusicTokenKind
+from ...parser.ast import MusicTokenKind as Kind
 from ..core.layout_types import LayoutEvent
 from .grid.grids import measure_grid_from_durations
 from .hidden.hidden_streams import event_duration_fraction
@@ -23,163 +25,68 @@ def partition_shared_measure_widths_by_duration(
     prefer_leading_deficit: bool = False,
     allow_shorter_current: bool = False,
 ) -> list[float] | None:
-    """Partition a shared measure's widths across rows by duration profile.
-
-    Matches target and current row items (optionally allowing rests, partial
-    boundaries, leading deficits, or shorter current rows per the flags) and splits
-    the target widths proportionally; returns None when no valid partition exists."""
-    target_width_values = list(target_widths)
-    current_width_values = list(current_widths)
-    target_item_values = list(target_items)
-    current_item_values = list(current_items)
-    target_starts_with_bar = bool(target_item_values) and (
-        target_item_values[0].event.kind == MusicTokenKind.BARLINE
-    )
-    current_starts_with_bar = bool(current_item_values) and (
-        current_item_values[0].event.kind == MusicTokenKind.BARLINE
-    )
-    if target_starts_with_bar != current_starts_with_bar:
+    """Map exact beat boundaries once, including omitted terminal intervals."""
+    bar = bool(target_items and target_items[0].event.kind == Kind.BARLINE)
+    if bar != bool(current_items and current_items[0].event.kind == Kind.BARLINE):
         return None
-
-    prefix_widths: list[float] = []
-    if target_starts_with_bar:
-        prefix_widths.append(target_width_values[0])
-        target_width_values = target_width_values[1:]
-        current_width_values = current_width_values[1:]
-        target_item_values = target_item_values[1:]
-        current_item_values = current_item_values[1:]
-
-    supports_paired_extension_mapping = (
-        len(target_item_values) == 6
-        and len(current_item_values) == 4
-        and all(item.event.kind == MusicTokenKind.NOTE for item in target_item_values)
-        and tuple(item.event.kind for item in current_item_values)
-        == (
-            MusicTokenKind.NOTE,
-            MusicTokenKind.EXTENSION,
-            MusicTokenKind.NOTE,
-            MusicTokenKind.EXTENSION,
-        )
-    )
-    supports_four_beat_refinement = (
-        len(target_item_values) == 6
-        and len(current_item_values) == 4
-        and all(event_duration_fraction(item.event) == 1 for item in current_item_values)
-        and sum(
-            (event_duration_fraction(item.event) for item in target_item_values),
-            Fraction(),
-        )
-        == 4
-        and all(
-            item.event.kind in {MusicTokenKind.NOTE, MusicTokenKind.EXTENSION}
-            for item in target_item_values
-        )
-    )
-    if (
-        len(target_item_values) < len(current_item_values) + 3
-        and not supports_paired_extension_mapping
-        and not supports_four_beat_refinement
-        and not allow_partial_boundaries
-    ):
+    prefix = list(target_widths[: int(bar)])
+    target, current = target_items[int(bar) :], current_items[int(bar) :]
+    widths, original = target_widths[int(bar) :], current_widths[int(bar) :]
+    base = {Kind.NOTE, Kind.EXTENSION}
+    allowed = base | {Kind.REST, Kind.HIDDEN_REST} if allow_current_rests else base
+    if any(item.event.kind not in allowed for item in (*target, *current)):
         return None
-    allowed_kinds = {MusicTokenKind.NOTE, MusicTokenKind.EXTENSION}
-    if allow_current_rests:
-        allowed_kinds.update({MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST})
-    if any(item.event.kind not in allowed_kinds for item in target_item_values) or any(
-        item.event.kind not in allowed_kinds for item in current_item_values
-    ):
-        return None
-    terminal_interval_omitted = (
-        len(target_width_values) == len(target_item_values) - 1
-        and len(current_width_values) == len(current_item_values) - 1
-    )
-    if not terminal_interval_omitted and (
-        len(target_width_values) != len(target_item_values)
-        or len(current_width_values) != len(current_item_values)
-    ):
-        return None
-
-    def duration_value(item: LayoutEvent) -> Fraction | None:
-        if item.event.kind == MusicTokenKind.EXTENSION:
-            return Fraction(1)
-        duration = item.event.duration
-        if duration is not None:
-            return Fraction(duration.numerator, duration.denominator)
-        return None
-
-    target_grid = measure_grid_from_durations(
-        0,
-        (duration_value(item) for item in target_item_values),
-    )
-    current_grid = measure_grid_from_durations(
-        0,
-        (duration_value(item) for item in current_item_values),
-    )
-    if target_grid is None or current_grid is None:
-        return None
-    target_boundaries = list(target_grid.boundaries)
-    current_boundaries = list(current_grid.boundaries)
-    if target_boundaries[-1] != current_boundaries[-1]:
-        if not (allow_shorter_current and current_boundaries[-1] < target_boundaries[-1]):
+    if not allow_partial_boundaries and len(target) < len(current) + 3:
+        if (len(target), len(current)) != (6, 4):
             return None
-        mapped_boundaries: list[int] = []
-        for current_boundary in current_boundaries:
-            minimum_index = mapped_boundaries[-1] + 1 if mapped_boundaries else 0
-            mapped_boundaries.append(
-                next(
-                    (
-                        index
-                        for index, boundary in enumerate(target_boundaries)
-                        if index >= minimum_index and boundary >= current_boundary
-                    ),
-                    len(target_boundaries) - 1,
-                )
-            )
-        mapped_boundaries[-1] = len(target_boundaries) - 1
-        mapped_pairs = zip(mapped_boundaries, mapped_boundaries[1:], strict=False)
-        if terminal_interval_omitted:
-            mapped_pairs = zip(
-                mapped_boundaries[: len(current_width_values)],
-                mapped_boundaries[1 : len(current_width_values) + 1],
-                strict=True,
-            )
-        mapped_replacement = [
-            sum(target_width_values[start:end], 0.0)
-            for start, end in mapped_pairs
-        ]
-        return [*prefix_widths, *mapped_replacement] if all(mapped_replacement) else None
+        paired = (
+            all(e.event.kind == Kind.NOTE for e in target)
+            and tuple(e.event.kind for e in current) == (Kind.NOTE, Kind.EXTENSION) * 2
+        )
+        if not paired and not (
+            all(e.event.kind in base for e in target)
+            and all(event_duration_fraction(e.event) == 1 for e in current)
+            and sum(event_duration_fraction(e.event) for e in target) == 4
+        ):
+            return None
+    omitted = len(target) - len(widths)
+    if omitted not in (0, 1) or len(current) - len(original) != omitted:
+        return None
 
-    target_index_by_boundary = {
-        boundary: index for index, boundary in enumerate(target_boundaries)
-    }
-    try:
-        mapped_boundaries = [
-            target_index_by_boundary[boundary] for boundary in current_boundaries
-        ]
-    except KeyError:
-        if not allow_partial_boundaries:
+    def boundaries(items: Sequence[LayoutEvent]) -> tuple[Fraction, ...] | None:
+        def duration(item: LayoutEvent) -> Fraction | None:
+            if item.event.kind == Kind.EXTENSION:
+                return Fraction(1)
+            return event_duration_fraction(item.event) if item.event.duration is not None else None
+
+        grid = measure_grid_from_durations(0, map(duration, items))
+        return grid.boundaries if grid else None
+
+    source, dest = boundaries(target), boundaries(current)
+    if source is None or dest is None:
+        return None
+    if dest[-1] != source[-1]:
+        if not allow_shorter_current or dest[-1] > source[-1]:
             return None
-        replacement = partition_shared_measure_widths_by_partial_boundaries(
-            target_width_values,
-            current_width_values,
-            target_boundaries,
-            current_boundaries,
-            prefer_leading_deficit=prefer_leading_deficit,
+        mapped = [0]
+        for onset in dest[1:]:
+            index = bisect_left(source, onset, mapped[-1] + 1)
+            mapped.append(min(index, len(source) - 1))
+        mapped[-1] = len(source) - 1
+    elif set(dest) <= set(source):
+        indices = {beat: i for i, beat in enumerate(source)}
+        mapped = [indices[beat] for beat in dest]
+    elif allow_partial_boundaries:
+        result = partition_shared_measure_widths_by_partial_boundaries(
+            widths, original, source, dest, prefer_leading_deficit=prefer_leading_deficit
         )
-        if replacement is None:
-            return None
-        return [*prefix_widths, *replacement]
-    mapped_pairs = zip(mapped_boundaries, mapped_boundaries[1:], strict=False)
-    if terminal_interval_omitted:
-        mapped_pairs = zip(
-            mapped_boundaries[: len(current_width_values)],
-            mapped_boundaries[1 : len(current_width_values) + 1],
-            strict=True,
-        )
-    return [
-        *prefix_widths,
-        *(sum(target_width_values[start:end]) for start, end in mapped_pairs),
-    ]
+        return None if result is None else prefix + result
+    else:
+        return None
+    totals = [sum(widths[i:j]) for i, j in pairwise(mapped[: len(original) + 1])]
+    if dest[-1] != source[-1] and not all(totals):
+        return None
+    return prefix + totals
 
 
 __all__ = ["partition_shared_measure_widths_by_duration"]

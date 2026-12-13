@@ -9,7 +9,7 @@ from ..duration_partition import (
     partition_shared_measure_widths_by_duration,
 )
 from ..profiles import LegacyIntrinsicProfile
-from ..shared_measure.slicing import measure_barline_indices
+from ..shared_measure.slicing import measure_barline_indices, measure_spans
 from ..signatures import measure_duration_boundaries
 
 
@@ -19,7 +19,7 @@ def project_refined_shared_measure_widths(
     reconciled_widths: Sequence[Sequence[float]],
 ) -> list[tuple[float, ...]]:
     """Use a coarser compatible row to project widths onto a strict refinement."""
-    bar_indices = measure_barline_indices(rows)
+    spans = [measure_spans(bars) for bars in measure_barline_indices(rows)]
     projected_widths = [tuple(widths) for widths in reconciled_widths]
     for current_index, current_row in enumerate(rows):
         candidates: list[tuple[int, tuple[float, ...]]] = []
@@ -28,20 +28,14 @@ def project_refined_shared_measure_widths(
                 authority_index == current_index
                 or len(profiles[authority_index].interval_widths)
                 >= len(profiles[current_index].interval_widths)
-                or len(bar_indices[authority_index]) != len(bar_indices[current_index])
+                or len(spans[authority_index]) != len(spans[current_index])
             ):
                 continue
-            authority_start = 0
-            current_start = 0
             projected: list[float] = []
             uses_strict_refinement = False
-            for authority_end, current_end in zip(
-                bar_indices[authority_index],
-                bar_indices[current_index],
-                strict=True,
-            ):
-                authority_items = authority_row[authority_start:authority_end]
-                current_items = current_row[current_start:current_end]
+            for source, part in zip(spans[authority_index], spans[current_index], strict=True):
+                authority_items = authority_row[source]
+                current_items = current_row[part]
                 authority_boundaries = measure_duration_boundaries(authority_items)
                 current_boundaries = measure_duration_boundaries(current_items)
                 if (
@@ -53,16 +47,8 @@ def project_refined_shared_measure_widths(
                     break
                 uses_strict_refinement |= set(authority_boundaries) < set(current_boundaries)
                 replacement = partition_shared_measure_widths_by_duration(
-                    list(
-                        reconciled_widths[authority_index][
-                            authority_start:authority_end
-                        ]
-                    ),
-                    list(
-                        profiles[current_index].interval_widths[
-                            current_start:current_end
-                        ]
-                    ),
+                    list(reconciled_widths[authority_index][source]),
+                    list(profiles[current_index].interval_widths[part]),
                     authority_items,
                     current_items,
                     allow_current_rests=True,
@@ -71,8 +57,6 @@ def project_refined_shared_measure_widths(
                 if replacement is None:
                     break
                 projected.extend(replacement)
-                authority_start = authority_end
-                current_start = current_end
             else:
                 if uses_strict_refinement:
                     candidates.append((len(authority_row), tuple(projected)))
