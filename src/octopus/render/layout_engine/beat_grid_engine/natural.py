@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from itertools import pairwise, zip_longest
 
 from octopus.normalization.types import MusicEvent
 from octopus.render.layout_engine.beat_grid_engine.analysis import analyze_line_with_lyric_text
@@ -19,7 +20,6 @@ from octopus.render.layout_engine.beat_grid_engine.types import (
     UNDERLINED_NOTE_STEP,
     BeatGridLayout,
     Line,
-    Measure,
 )
 
 
@@ -30,113 +30,48 @@ def natural_layout(lines: Sequence[Line]) -> BeatGridLayout:
     the barline x offsets, the per-line note x offsets, and the final barline x
     offset, all measured from the group start (offset 0).
     """
-    line_measures: list[Line] = [list(line) for line in lines]
-    measure_count = max((len(m) for m in line_measures), default=0)
-    measure_start = 0.0
-    end_offset = 0.0
-    bar_x_offsets: list[float] = []
-    note_x_offsets: list[list[float]] = [[] for _ in line_measures]
-    for measure_index in range(measure_count):
-        line_beats: list[Measure] = [
-            lm[measure_index] if measure_index < len(lm) else [] for lm in line_measures
-        ]
-        beat_count = max((len(b) for b in line_beats), default=0)
-        beat_starts: list[float] = []
-        next_start = 0.0
-        last_column = 0.0
-        beat_columns: list[list[float]] = []
-        for beat_index in range(beat_count):
-            beat_starts.append(next_start)
-            columns_items = [
-                lb[beat_index] if beat_index < len(lb) else [] for lb in line_beats
+    bars: list[float] = []
+    notes: list[list[float]] = [[] for _ in lines]
+    origin = 0.0
+    for measure in zip_longest(*lines, fillvalue=[]):
+        start = bar = 0.0
+        for rows in zip_longest(*measure, fillvalue=[]):
+            active = [items for items in rows if items]
+            count = max(map(len, active), default=0)
+            columns = [
+                max((leading_width(items[0][0], True, None) for items in active), default=0.0)
             ]
-            item_count = max((len(c) for c in columns_items), default=0)
-            columns: list[float] = []
-            if item_count > 0:
-                columns = [
-                    max(
-                        (leading_width(c[0][0], True, None) for c in columns_items if c),
-                        default=0.0,
-                    )
-                ]
-                for item_index in range(1, item_count):
-                    step = max(
-                        (
-                            within_beat_spacing(
-                                c[item_index - 1][0],
-                                c[item_index][0],
-                                c[item_index - 1][1],
-                            )
-                            for c in columns_items
-                            if item_index < len(c)
-                        ),
-                        default=0.0,
-                    )
-                    columns.append(columns[item_index - 1] + step)
-            last_column = columns[-1] if columns else 0.0
-            beat_columns.append(columns)
-            terminal = max(
-                (beat_terminal([item[0] for item in c]) for c in columns_items),
-                default=0.0,
-            )
-            candidates = []
-            for c in columns_items:
-                if not c:
-                    continue
-                column_index = min(len(c) - 1, len(columns) - 1)
-                candidates.append(
-                    columns[column_index]
-                    + PLAIN_NOTE_STEP
-                    + beat_terminal([item[0] for item in c])
-                    + c[-1][1]
+            for i in range(1, count):
+                step = max(
+                    within_beat_spacing(items[i - 1][0], items[i][0], items[i - 1][1])
+                    for items in active
+                    if i < len(items)
                 )
-            base = last_column + PLAIN_NOTE_STEP + terminal
-            next_start += max(base, *candidates) if candidates else base
-        for beat_index in range(beat_count):
-            for line_index, lb in enumerate(line_beats):
-                if beat_index < len(lb):
-                    for item_index in range(len(lb[beat_index])):
-                        column = (
-                            beat_columns[beat_index][item_index]
-                            if item_index < len(beat_columns[beat_index])
-                            else last_column
-                        )
-                        note_x_offsets[line_index].append(
-                            measure_start + beat_starts[beat_index] + column
-                        )
-        if beat_count == 0:
-            bar_relative = 0.0
-        else:
-            bar_trailing = max(
-                (
-                    beat_barline_trailing(lb[beat_count - 1])
-                    for lb in line_beats
-                    if beat_count - 1 < len(lb)
-                ),
-                default=0.0,
+                columns.append(columns[-1] + step)
+            for offsets, items in zip(notes, rows, strict=True):
+                offsets.extend(origin + start + column for column in columns[: len(items)])
+            terminals = [beat_terminal([event for event, _ in items]) for items in active]
+            base = columns[-1] + PLAIN_NOTE_STEP + max(terminals, default=0.0)
+            # The longest lyric can belong to a shorter row.
+            widths = [
+                columns[len(items) - 1] + PLAIN_NOTE_STEP + tail + items[-1][1]
+                for items, tail in zip(active, terminals, strict=True)
+            ]
+            bar = (
+                start
+                + columns[-1]
+                + BARLINE_GAP
+                + max(map(beat_barline_trailing, active), default=0.0)
             )
-            bar_relative = beat_starts[-1] + last_column + BARLINE_GAP + bar_trailing
-        bar_x = measure_start + bar_relative
-        bar_x_offsets.append(bar_x)
-        end_offset = bar_x
-        measure_start = bar_x + BARLINE_GAP
-    return BeatGridLayout(
-        bar_x_offsets=tuple(bar_x_offsets),
-        note_x_offsets=tuple(tuple(items) for items in note_x_offsets),
-        end_offset=end_offset,
-    )
+            start += max([base, *widths])
+        bars.append(origin + bar)
+        origin = bars[-1] + BARLINE_GAP
+    return BeatGridLayout(tuple(bars), tuple(map(tuple, notes)), bars[-1] if bars else 0.0)
 
 
 def natural_measure_widths(layout: BeatGridLayout) -> tuple[float, ...]:
-    """Return natural interval widths between successive beat-grid barlines."""
-    if not layout.bar_x_offsets:
-        return ()
-    previous = 0.0
-    widths: list[float] = []
-    for bar_x in layout.bar_x_offsets:
-        widths.append(bar_x - previous)
-        previous = bar_x
-    return tuple(widths)
+    """Return the distance between consecutive barlines."""
+    return tuple(end - start for start, end in pairwise((0.0, *layout.bar_x_offsets)))
 
 
 def natural_measure_widths_for_lines(

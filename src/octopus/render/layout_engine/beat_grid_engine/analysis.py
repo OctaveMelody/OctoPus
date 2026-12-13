@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections import Counter
+from collections.abc import Sequence
 from fractions import Fraction
+from itertools import chain, islice
 
 from octopus.normalization.types import MusicEvent
 from octopus.parser.ast import MusicTokenKind
@@ -31,9 +33,7 @@ from octopus.render.layout_engine.beat_grid_engine.types import (
 )
 
 
-def analyze_line(
-    events: Sequence[MusicEvent], overflows: Sequence[float]
-) -> Line:
+def analyze_line(events: Sequence[MusicEvent], overflows: Sequence[float]) -> Line:
     """Return a line's measures for an event stream.
 
     ``overflows`` holds one overflow per lyric syllable (in order); the
@@ -41,80 +41,39 @@ def analyze_line(
     """
     measures: Line = []
     beats: Measure = []
-    beat = -1
-    measure_time = 0.0
-    previous_natural: int | None = None
-    note_index = 0
-    next_boundary: str | None = None
+    lyrics = iter(overflows)
+    elapsed = 0.0
+    previous = None
+    boundary = ""
     for event in events:
         if event.kind == MusicTokenKind.BARLINE:
             if beats:
                 measures.append(beats)
-            beats, beat, measure_time, previous_natural = [], -1, 0.0, None
-            next_boundary = None
-            continue
-        if event.kind not in TIMED_KINDS:
-            continue
-        overflow = (
-            overflows[note_index]
-            if event.kind in SYLLABLE_KINDS and note_index < len(overflows)
-            else 0.0
-        )
-        if event.kind in SYLLABLE_KINDS:
-            note_index += 1
-        natural = int(measure_time + 1e-9)
-        if next_boundary == "split":
-            begins = True
-        elif next_boundary == "join":
-            begins = beat < 0
-        else:
-            begins = beat < 0 or (previous_natural is not None and natural != previous_natural)
-        if begins:
-            beat += 1
-        current = max(0, beat)
-        while len(beats) <= current:
-            beats.append([])
-        beats[current].append((event, overflow))
-        previous_natural = natural
-        measure_time += duration_beats(event)
-        raw = event.raw or ""
-        if raw.endswith("~"):
-            next_boundary = "join"
-        elif raw.endswith("^"):
-            next_boundary = "split"
-        else:
-            next_boundary = None
+            beats, elapsed, boundary = [], 0.0, ""
+        elif event.kind in TIMED_KINDS:
+            natural = int(elapsed + 1e-9)
+            if not beats or boundary == "^" or (boundary != "~" and natural != previous):
+                beats.append([])
+            overflow = next(lyrics, 0.0) if event.kind in SYLLABLE_KINDS else 0.0
+            beats[-1].append((event, overflow))
+            previous = natural
+            elapsed += duration_beats(event)
+            boundary = (event.raw or "")[-1:]
     if beats:
         measures.append(beats)
     return measures
 
 
 def analyze_line_with_lyric_text(
-    events: Sequence[MusicEvent],
-    lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
+    events: Sequence[MusicEvent], lyric_text_by_event: LyricTextByEvent
 ) -> Line:
-    """Analyze a line using the already-associated normalized lyric events.
+    """Use the widest associated verse, respecting skips and annotations."""
 
-    The renderer associates lyric tokens with music events before shared-grid
-    layout.  Keeping this adapter keyed by ``(source line, event index)`` is
-    important: rescanning a raw lyric line loses skips, annotations, and verse
-    alignment.  Multiple verses use the widest associated syllable on an
-    event, matching the union rule used by the renderer's intrinsic profile.
-    """
-    overflows = [
-        max(
-            (
-                lyric_overflow(text)
-                for text in lyric_text_by_event.get(
-                    (event.span.start.line, event.index), ()
-                )
-            ),
-            default=0.0,
-        )
-        for event in events
-        if event.kind in SYLLABLE_KINDS
-    ]
-    return analyze_line(events, overflows)
+    def width(event: MusicEvent) -> float:
+        texts = lyric_text_by_event.get((event.span.start.line, event.index), ())
+        return max(map(lyric_overflow, texts), default=0.0)
+
+    return analyze_line(events, [width(e) for e in events if e.kind in SYLLABLE_KINDS])
 
 
 def _analyze_line_exact(
@@ -123,89 +82,39 @@ def _analyze_line_exact(
     """Analyze one row while retaining exact musical onsets."""
     measures: _ExactLine = []
     beats: _ExactMeasure = []
-    beat = -1
-    measure_time = Fraction(0, 1)
-    absolute_time = Fraction(0, 1)
-    previous_natural: int | None = None
-    next_boundary: str | None = None
+    elapsed = absolute = Fraction()
+    previous = None
+    boundary = ""
     for event in events:
         if event.kind == MusicTokenKind.BARLINE:
-            if beats:
+            # Preserve a leading empty measure for the opening barline.
+            if beats or not measures:
                 measures.append(beats)
-            elif not measures:
-                # A barline that opens the row renders at the system's left edge;
-                # model it as an empty measure.  Whether the following notes start
-                # one BARLINE_GAP later (plain ``|``, NITD p3/p4) or directly on top
-                # of the barline (``|/``, zero-width — oracle-verified 2026-08-23
-                # across As-Wished, Azalea, Edelweiss x4, Evening-Bell-Zhuo-Yiting,
-                # Flowers-Fall-Again-Choir, Horizon, I-Like, I-Want-You, Love-You x2,
-                # Moon-Full-On-West-Tower x2, Oh-Sea x2, Watching-Sunset) is resolved
-                # in project_shared_grid via the zero_gap_leading flag.
-                measures.append([])
-            beats, beat, measure_time, previous_natural = [], -1, Fraction(0, 1), None
-            next_boundary = None
+            beats, elapsed, boundary = [], Fraction(), ""
             continue
         if event.kind not in TIMED_KINDS:
             continue
         duration = duration_fraction(event)
-        natural = measure_time.numerator // measure_time.denominator
-        # Oracle-verified 2026-08-23 (JingleBells-Choir p1, Farewell-Choir p2):
-        # a note that starts mid-beat and extends past its starting beat's
-        # boundary anchors to the next beat. A dotted quarter at t=1.5 therefore
-        # shares the t=2 column of the other rows, while a plain eighth ending
-        # exactly on the boundary (t=1.5..2) stays in its starting beat.
-        # Rests, hidden rests, and sustain dashes keep the floor-based beat
-        # regardless (AuldLangSyne-Choir p1 grid 0).
+        natural = elapsed // 1
+        # A pitched note crossing out of a partial beat anchors to the next one.
         if (
             event.kind == MusicTokenKind.NOTE
-            and measure_time.denominator != 1
-            and duration > 0
-            and measure_time + duration > natural + 1
+            and elapsed.denominator != 1
+            and elapsed + duration > natural + 1
         ):
             natural += 1
-        if next_boundary == "split":
-            begins = True
-        elif next_boundary == "join":
-            begins = beat < 0
-        else:
-            begins = beat < 0 or (
-                previous_natural is not None and natural != previous_natural
-            )
-        # A tie-joined event sits in its host's beat even when its own onset
-        # already lies in a later beat; it must not move the beat cursor, or a
-        # following rest at that later floor would be swallowed into the host
-        # beat (oracle-verified 2026-08-23, Looking-Back p2 L47 m0:
-        # `(5/~ 6/)~ 5/ 5,/~` keeps `5,/~` in its own beat).
-        joined = not begins and next_boundary == "join"
-        if begins:
-            beat += 1
-        current = max(0, beat)
-        while len(beats) <= current:
+        if not beats or boundary == "^" or (boundary != "~" and natural != previous):
             beats.append([])
-        # The rendered code carries the tie even when it trails the note as
-        # its own modifier token (span-closing ``(3. 3)~`` or post-grace
-        # ``6[5]~``); oracle-verified 2026-08-23 (probes P1/P2, Looking-Back
-        # p1 rows 14-17): the reference treats such hosts as tied — underlined
-        # within-beat base and a joined following event.
+        # Exact ties retain their host beat even across later natural boundaries.
+        if boundary != "~":
+            previous = natural
         tied = (event.code or "").endswith("~")
-        beats[current].append(
-            _ExactGridItem(
-                event=event,
-                overflow=_associated_overflow(event, lyric_text_by_event),
-                onset=absolute_time,
-                tied=tied,
-            )
+        beats[-1].append(
+            _ExactGridItem(event, _associated_overflow(event, lyric_text_by_event), absolute, tied)
         )
-        if not joined:
-            previous_natural = natural
-        measure_time += duration
-        absolute_time += duration
-        if tied:
-            next_boundary = "join"
-        elif (event.raw or "").endswith("^"):
-            next_boundary = "split"
-        else:
-            next_boundary = None
+        elapsed += duration
+        absolute += duration
+        boundary = "~" if tied else "^" if (event.raw or "").endswith("^") else ""
     if beats:
         measures.append(beats)
     return measures
@@ -232,9 +141,7 @@ def singleton_exact_beat_columns(
         return None
 
     measures = _analyze_line_exact(events, {})
-    if len(measures) != 1 or not measures[0] or any(
-        len(beat) != 1 for beat in measures[0]
-    ):
+    if len(measures) != 1 or not measures[0] or any(len(beat) != 1 for beat in measures[0]):
         return None
     owners = tuple(beat[0].event for beat in measures[0])
     if len(owners) != len(timed) or {id(event) for event in owners} != {
@@ -258,42 +165,21 @@ def four_voice_majority_beat_shape(
     """
     if len(rows) != 4 or any(not row for row in rows):
         return None
-    exact_lines = [_analyze_line_exact(row, {}) for row in rows]
-    shapes = tuple(
-        tuple(
-            tuple(len(beat) for beat in measure)
-            for measure in line
-        )
-        for line in exact_lines
+    shapes = Counter(
+        tuple(tuple(map(len, measure)) for measure in _analyze_line_exact(row, {})) for row in rows
     )
-    shape_counts = {shape: shapes.count(shape) for shape in set(shapes)}
-    majority_shape, majority_count = max(
-        shape_counts.items(), key=lambda item: item[1]
-    )
-    if majority_count != 3 or len(shape_counts) != 2:
+    if len(shapes) != 2:
         return None
-    outlier_shape = next(shape for shape in shapes if shape != majority_shape)
-    if len(outlier_shape) != len(majority_shape):
+    (majority, count), (outlier, _) = shapes.most_common()
+    if count != 3 or len(majority) != len(outlier):
         return None
-    beat_count_differences = [
-        (len(majority_measure), len(outlier_measure))
-        for majority_measure, outlier_measure in zip(
-            majority_shape, outlier_shape, strict=True
-        )
-        if len(majority_measure) != len(outlier_measure)
-    ]
-    if (
-        len(beat_count_differences) != 1
-        or beat_count_differences[0][1] != beat_count_differences[0][0] + 1
-    ):
-        return None
-    event_counts = tuple(
-        tuple(sum(len(beat) for beat in measure) for measure in line)
-        for line in exact_lines
-    )
-    if len(set(event_counts)) != 1:
-        return None
-    return majority_shape
+    differences = []
+    for main, other in zip(majority, outlier, strict=True):
+        if sum(main) != sum(other):
+            return None
+        if len(main) != len(other):
+            differences.append(len(other) - len(main))
+    return majority if differences == [1] else None
 
 
 def _repartition_exact_lines(
@@ -306,14 +192,9 @@ def _repartition_exact_lines(
             return list(exact_lines)
         new_line: _ExactLine = []
         for measure, target_beats in zip(line, target_shape, strict=True):
-            items = [item for beat in measure for item in beat]
-            if len(items) != sum(target_beats):
+            if sum(map(len, measure)) != sum(target_beats):
                 return list(exact_lines)
-            cursor = 0
-            new_measure: _ExactMeasure = []
-            for item_count in target_beats:
-                new_measure.append(items[cursor : cursor + item_count])
-                cursor += item_count
-            new_line.append(new_measure)
+            items = chain.from_iterable(measure)
+            new_line.append([list(islice(items, n)) for n in target_beats])
         repartitioned.append(new_line)
     return repartitioned

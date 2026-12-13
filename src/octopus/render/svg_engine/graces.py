@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import html
+import re
+from itertools import groupby
 
 from octopus.normalization.types import MusicEvent, ScoreModel
 from octopus.render.core.elements import SvgElement, _format_reference_number
@@ -16,30 +18,10 @@ from .types import GraceGlyphNote, GraceRenderItem, GraceRenderPlan
 def parse_catalog_grace_notes(raw: str) -> tuple[GraceGlyphNote, ...]:
     """Parse the compact catalog grace spelling into glyph-note metadata."""
 
-    content = raw.removeprefix("[").removesuffix("]")
-    content = content.removeprefix("h")
-    notes: list[GraceGlyphNote] = []
-    index = 0
-    while index < len(content):
-        char = content[index]
-        if char not in "1234567":
-            index += 1
-            continue
-        pitch = int(char)
-        index += 1
-        octave = 0
-        duration_slashes = 0
-        while index < len(content) and content[index] in "',/":
-            marker = content[index]
-            if marker == "'":
-                octave += 1
-            elif marker == ",":
-                octave -= 1
-            else:
-                duration_slashes += 1
-            index += 1
-        notes.append(GraceGlyphNote(pitch, octave, duration_slashes))
-    return tuple(notes)
+    return tuple(
+        GraceGlyphNote(int(pitch), marks.count("'") - marks.count(","), marks.count("/"))
+        for pitch, marks in re.findall(r"([1-7])([',/]*)", raw)
+    )
 
 
 def generated_grace_glyph(
@@ -92,18 +74,12 @@ def generated_grace_beam_lines(
     children: tuple[GraceGlyphNote, ...],
     beam_index: int,
 ) -> list[str]:
-    lines: list[str] = []
-    start: int | None = None
-    for index, child in enumerate(children):
-        if beam_index <= child.duration_slashes + 1:
-            if start is None:
-                start = index
-            continue
-        if start is not None:
-            lines.append(generated_grace_beam_line(start, index - 1, beam_index))
-            start = None
-    if start is not None:
-        lines.append(generated_grace_beam_line(start, len(children) - 1, beam_index))
+    runs = groupby(range(len(children)), lambda i: children[i].duration_slashes + 1 >= beam_index)
+    lines = []
+    for draw, indices in runs:
+        if draw:
+            start = next(indices)
+            lines.append(generated_grace_beam_line(start, max(indices, default=start), beam_index))
     return lines
 
 
@@ -138,67 +114,30 @@ def format_grace_number(value: float) -> str:
     return f"{value:.1f}"
 
 
+def _grace_catalog() -> dict[str, str]:
+    """Keep catalog order and the distinct octave spellings for pitch one."""
+    groups = ["1/", "1", "h1", "h1/", "1,/", "1,", "h1,,", "h1,,/", "1'/", "1''", "h1'", "h1''/"]
+    for n in range(2, 8):
+        for upper in ("", ",", "'"):
+            for prefix in ("", "h"):
+                groups.extend((f"{prefix}{n}{upper}", f"{prefix}{n}{upper * 2}/"))
+    clusters = ("23", "23/4", "3/4/", "45/", "5/6", "1/2/3/", "5/67/")
+    groups.extend(prefix + cluster for prefix in ("", "h") for cluster in clusters)
+    order = (*range(12), *range(84, 98), *range(12, 84))
+    return {
+        f"[{value}]": f"{'h' if value.startswith('h') else 'q'}y{i}_0"
+        for i in order
+        for value in (groups[i],)
+    }
 
 
-_SIMPLE_GRACE_GLYPHS: dict[str, str] = {
-    "[1/]": "qy0_0",
-    "[1]": "qy1_0",
-    "[h1]": "hy2_0",
-    "[h1/]": "hy3_0",
-    "[1,/]": "qy4_0",
-    "[1,]": "qy5_0",
-    "[h1,,]": "hy6_0",
-    "[h1,,/]": "hy7_0",
-    "[1'/]": "qy8_0",
-    "[1'']": "qy9_0",
-    "[h1']": "hy10_0",
-    "[h1''/]": "hy11_0",
-    "[23]": "qy84_0",
-    "[23/4]": "qy85_0",
-    "[3/4/]": "qy86_0",
-    "[45/]": "qy87_0",
-    "[5/6]": "qy88_0",
-    "[1/2/3/]": "qy89_0",
-    "[5/67/]": "qy90_0",
-    "[h23]": "hy91_0",
-    "[h23/4]": "hy92_0",
-    "[h3/4/]": "hy93_0",
-    "[h45/]": "hy94_0",
-    "[h5/6]": "hy95_0",
-    "[h1/2/3/]": "hy96_0",
-    "[h5/67/]": "hy97_0",
-}
-for _pitch in range(2, 8):
-    _base = (_pitch - 1) * 12
-    _SIMPLE_GRACE_GLYPHS.update(
-        {
-            f"[{_pitch}]": f"qy{_base}_0",
-            f"[{_pitch}/]": f"qy{_base + 1}_0",
-            f"[h{_pitch}]": f"hy{_base + 2}_0",
-            f"[h{_pitch}/]": f"hy{_base + 3}_0",
-            f"[{_pitch},]": f"qy{_base + 4}_0",
-            f"[{_pitch},,/]": f"qy{_base + 5}_0",
-            f"[h{_pitch},]": f"hy{_base + 6}_0",
-            f"[h{_pitch},,/]": f"hy{_base + 7}_0",
-            f"[{_pitch}']": f"qy{_base + 8}_0",
-            f"[{_pitch}''/]": f"qy{_base + 9}_0",
-            f"[h{_pitch}']": f"hy{_base + 10}_0",
-            f"[h{_pitch}''/]": f"hy{_base + 11}_0",
-        }
-    )
-del _pitch, _base
-
-
+_SIMPLE_GRACE_GLYPHS = _grace_catalog()
 _generated_grace_glyph_impl = generated_grace_glyph
 _parse_catalog_grace_notes_impl = parse_catalog_grace_notes
 
 
 def _grace_elements(plan: GraceRenderPlan) -> list[SvgElement]:
-    return [
-        element
-        for elements in _grace_elements_by_host(plan).values()
-        for element in elements
-    ]
+    return [element for elements in _grace_elements_by_host(plan).values() for element in elements]
 
 
 def _grace_elements_by_host(
@@ -283,10 +222,7 @@ def _uses_catalog_grace_glyphs(layout: LayoutPage) -> bool:
         }
     }
     raw_values = tuple(grace.raw for grace in layout.graces)
-    hosts = tuple(
-        (grace.host.voice, grace.host.line, grace.host.slot)
-        for grace in layout.graces
-    )
+    hosts = tuple((grace.host.voice, grace.host.line, grace.host.slot) for grace in layout.graces)
     if (
         not raw_values
         or set(hosts) != musical_host_keys
@@ -295,17 +231,12 @@ def _uses_catalog_grace_glyphs(layout: LayoutPage) -> bool:
     ):
         return False
 
-    coverage = {
-        (raw.startswith("[h"), len(parse_catalog_grace_notes(raw)))
-        for raw in raw_values
-    }
+    coverage = {(raw.startswith("[h"), len(parse_catalog_grace_notes(raw))) for raw in raw_values}
     max_arity = max((arity for _, arity in coverage), default=0)
     if max_arity < 2:
         return False
     required_coverage = {
-        (is_half, arity)
-        for arity in range(1, max_arity + 1)
-        for is_half in (False, True)
+        (is_half, arity) for arity in range(1, max_arity + 1) for is_half in (False, True)
     }
     return coverage == required_coverage
 
