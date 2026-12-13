@@ -1,17 +1,9 @@
-"""Lyric placement leaf helpers (split from ``lyrics.py``, item: R5.5 prep).
-
-Pure token-walk support for :func:`lyrics._layout_lyric_line`: skip/attach
-predicates, punctuation geometry, and the LayoutLyric constructors it uses.
-This module is deliberately a leaf — it imports nothing from ``lyrics`` so
-the orchestration (association, legacy text/gap measurement, the placement
-walk itself) can grow there without circularity. The split is a pure move:
-no behavior change; corpus parity gates cover it.
-"""
+"""Position verse tokens and resolve hidden lyric slots."""
 
 from __future__ import annotations
 
-from ....model.model_normalize import MusicEvent
-from ....parser.ast import LyricTokenKind, MusicTokenKind
+from ....model.model_normalize import LyricEvent, MusicEvent
+from ....parser.ast import LyricTokenKind
 from ....parser.source import SourceSpan
 from ...core.layout_types import LayoutEvent, LayoutLyric, LayoutPage, PageMetrics
 from ..visibility import (
@@ -25,48 +17,57 @@ from ..visibility import (
 )
 
 
-def _append_empty_lyric_placeholders(
-    layout: LayoutPage,
-    events: list[LayoutEvent],
+def _host_lyric(
+    host: LayoutEvent,
+    text: str,
     verse: int,
     y: float,
+    metrics: PageMetrics,
+    spans: tuple[SourceSpan, ...] = (),
+    *,
+    annotation: bool = False,
+    continuation: bool = False,
+) -> LayoutLyric:
+    address = host.address.notepos
+    return LayoutLyric(
+        text=text,
+        x=host.x if annotation else host.x - metrics.lyric_size / 2,
+        y=y,
+        cipos=None if annotation else address,
+        verse=verse,
+        annotation=annotation,
+        voice=host.voice,
+        line=host.line,
+        slot=host.slot,
+        anchor_cipos=address if annotation else None,
+        source_spans=spans,
+        profile_continuation=continuation,
+    )
+
+
+def _verse_y(metrics: PageMetrics, verse: int, y: float) -> float:
+    return y + metrics.lyric_offset_y + (verse - 1) * metrics.lyric_line_spacing
+
+
+def _append_empty_lyric_placeholders(
+    layout: LayoutPage, events: list[LayoutEvent], verse: int, y: float
 ) -> None:
-    for current_event in events:
-        if not _event_accepts_empty_lyric_placeholder(current_event):
-            continue
-        layout.lyrics.append(
-            LayoutLyric(
-                text="",
-                x=_lyric_anchor_x(current_event, layout.metrics),
-                y=y
-                + layout.metrics.lyric_offset_y
-                + (verse - 1) * layout.metrics.lyric_line_spacing,
-                cipos=current_event.address.notepos,
-                verse=verse,
-                voice=current_event.voice,
-                line=current_event.line,
-                slot=current_event.slot,
-            )
-        )
+    baseline = _verse_y(layout.metrics, verse, y)
+    layout.lyrics.extend(
+        _host_lyric(item, "", verse, baseline, layout.metrics)
+        for item in events
+        if not _is_implicit_hidden_placeholder(item.event)
+    )
 
-def _event_accepts_empty_lyric_placeholder(event: LayoutEvent) -> bool:
-    return not _is_implicit_hidden_placeholder(event.event)
-
-def _skip_bare_hidden_rests(events: list[LayoutEvent], event_index: int) -> int:
-    while event_index < len(events) and _is_bare_hidden_rest(events[event_index].event):
-        event_index += 1
-    return event_index
 
 def _skip_implicit_hidden_placeholders(
     events: list[LayoutEvent],
     event_index: int,
 ) -> int:
-    while (
-        event_index < len(events)
-        and _is_implicit_hidden_placeholder(events[event_index].event)
-    ):
+    while event_index < len(events) and _is_implicit_hidden_placeholder(events[event_index].event):
         event_index += 1
     return event_index
+
 
 def _is_implicit_hidden_placeholder(event: MusicEvent) -> bool:
     return (
@@ -74,24 +75,6 @@ def _is_implicit_hidden_placeholder(event: MusicEvent) -> bool:
         or _is_dsb_placeholder_event(event)
         or _is_synthetic_hidden_rest_placeholder(event)
     )
-
-def _is_bare_hidden_rest(event: MusicEvent) -> bool:
-    return event.kind == MusicTokenKind.HIDDEN_REST and event.raw == "8"
-
-def _punctuation_attaches_to_lyric(
-    raw: str,
-    lyric: LayoutLyric | None,
-    previous_alignment_kind: LyricTokenKind | None,
-) -> bool:
-    if previous_alignment_kind == LyricTokenKind.EXTEND:
-        return lyric is not None
-    if raw in {")", "）"}:
-        return False
-    if raw == "'":
-        return lyric is not None
-    # Every other punctuation mark renders as its own element after the
-    # syllable unless a ``~`` (EXTEND) joined it to the preceding text.
-    return False
 
 
 def _floating_punctuation_x(text: str, punct: str, metrics: PageMetrics) -> float:
@@ -119,11 +102,12 @@ def _text_gets_leading_space(
         and previous_alignment_kind in {LyricTokenKind.TEXT, LyricTokenKind.PUNCTUATION}
     )
 
+
 def _text_attaches_to_previous_ascii_lyric(
     raw: str,
     lyric: LayoutLyric | None,
     previous_alignment_kind: LyricTokenKind | None,
-    tokens: tuple[object, ...],
+    tokens: tuple[LyricEvent, ...],
     token_index: int,
 ) -> bool:
     return bool(
@@ -134,44 +118,15 @@ def _text_attaches_to_previous_ascii_lyric(
         and _next_tokens_start_contraction(tokens, token_index)
     )
 
-def _next_tokens_start_contraction(tokens: tuple[object, ...], token_index: int) -> bool:
-    if token_index + 2 >= len(tokens):
-        return False
+
+def _next_tokens_start_contraction(tokens: tuple[LyricEvent, ...], token_index: int) -> bool:
     return (
-        getattr(tokens[token_index + 1], "kind", None) == LyricTokenKind.EXTEND
-        and getattr(tokens[token_index + 2], "kind", None) == LyricTokenKind.PUNCTUATION
-        and getattr(tokens[token_index + 2], "raw", None) == "'"
+        token_index + 2 < len(tokens)
+        and _next_token_is_extend(tokens, token_index)
+        and tokens[token_index + 2].kind == LyricTokenKind.PUNCTUATION
+        and tokens[token_index + 2].raw == "'"
     )
 
-def _next_token_is_extend(tokens: tuple[object, ...], token_index: int) -> bool:
-    next_index = token_index + 1
-    if next_index >= len(tokens):
-        return False
-    token = tokens[next_index]
-    return getattr(token, "kind", None) == LyricTokenKind.EXTEND
 
-def _aligned_punctuation_lyric(
-    layout: LayoutPage,
-    text: str,
-    current_event: LayoutEvent,
-    verse: int,
-    y: float,
-    source_span: SourceSpan | None = None,
-) -> LayoutLyric:
-    return LayoutLyric(
-        text=text,
-        x=_lyric_anchor_x(current_event, layout.metrics),
-        y=y
-        + layout.metrics.lyric_offset_y
-        + (verse - 1) * layout.metrics.lyric_line_spacing,
-        cipos=current_event.address.notepos,
-        verse=verse,
-        voice=current_event.voice,
-        line=current_event.line,
-        slot=current_event.slot,
-        source_spans=(source_span,) if source_span is not None else (),
-    )
-
-def _lyric_anchor_x(event: LayoutEvent, metrics: PageMetrics) -> float:
-    """Center a middle-anchored lyric using the configured lyric size."""
-    return event.x - metrics.lyric_size / 2
+def _next_token_is_extend(tokens: tuple[LyricEvent, ...], token_index: int) -> bool:
+    return token_index + 1 < len(tokens) and tokens[token_index + 1].kind == LyricTokenKind.EXTEND

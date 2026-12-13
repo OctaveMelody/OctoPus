@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from fractions import Fraction
+from itertools import zip_longest
 
 from octopus.parser.ast import MusicTokenKind
 from octopus.render.core.layout_types import LayoutEvent
@@ -14,12 +15,17 @@ from octopus.render.layout_engine.rows.row_signatures import (
 )
 from octopus.render.layout_engine.visibility import is_synthetic_hidden_rest_placeholder
 
+from ..shared_measure.slicing import row_barline_indices
 from .beat_grid import TIMED_KINDS, four_voice_majority_beat_shape
 from .grid_policies import split_measures
 
+Rows = Sequence[Sequence[LayoutEvent]]
+VoiceLyrics = Mapping[int, Mapping[tuple[int, int], Sequence[str]]]
+_PITCHED = {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
+
 
 def uses_primary_modified_ending_grid(
-    rows: Sequence[Sequence[LayoutEvent]],
+    rows: Rows,
     visible_lyric_profile_indices: Sequence[int],
 ) -> bool:
     return (
@@ -27,44 +33,32 @@ def uses_primary_modified_ending_grid(
         and list(visible_lyric_profile_indices) == [0, 1]
         and shared_measure_durations_match(rows)
         and rows[0][-2].event.kind == MusicTokenKind.EXTENSION
-        and rows[1][-2].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
+        and rows[1][-2].event.kind in _PITCHED
         and any(":modifier:" in role for role in rows[1][-2].event.construct_roles)
     )
 
 
-def uses_four_beat_refinement_grid(rows: Sequence[Sequence[LayoutEvent]]) -> bool:
-    measures_by_row = [split_measures(row) for row in rows]
-    for target_measures in measures_by_row:
-        for current_measures in measures_by_row:
-            for target, current in zip(target_measures, current_measures, strict=False):
-                target_events = [
-                    item for item in target if item.event.kind != MusicTokenKind.BARLINE
-                ]
-                current_events = [
-                    item for item in current if item.event.kind != MusicTokenKind.BARLINE
-                ]
-                if (
-                    len(target_events) == 6
-                    and len(current_events) == 4
-                    and all(event_duration_fraction(item.event) == 1 for item in current_events)
-                    and sum(
-                        (event_duration_fraction(item.event) for item in target_events),
-                        start=0,
-                    )
-                    == 4
-                    and all(
-                        item.event.kind in {MusicTokenKind.NOTE, MusicTokenKind.EXTENSION}
-                        for item in target_events
-                    )
-                ):
-                    return True
+def uses_four_beat_refinement_grid(rows: Rows) -> bool:
+    """Look for six- and four-event versions of the same four beats."""
+    for measures in zip_longest(*(split_measures(row) for row in rows), fillvalue=[]):
+        fine = coarse = False
+        for measure in measures:
+            events = [i.event for i in measure if i.event.kind != MusicTokenKind.BARLINE]
+            if len(events) == 4:
+                coarse |= all(event_duration_fraction(e) == 1 for e in events)
+            if len(events) == 6 and all(
+                e.kind in {MusicTokenKind.NOTE, MusicTokenKind.EXTENSION} for e in events
+            ):
+                fine |= sum(map(event_duration_fraction, events)) == 4
+        if fine and coarse:
+            return True
     return False
 
 
 def uses_dominant_primary_lyric_grid(
-    rows: Sequence[Sequence[LayoutEvent]],
+    rows: Rows,
     visible_lyric_profile_indices: Sequence[int],
-    lyric_text_by_voice: Mapping[int, Mapping[tuple[int, int], Sequence[str]]],
+    lyric_text_by_voice: VoiceLyrics,
 ) -> bool:
     if len(rows) != 2 or not shared_measure_durations_match(rows):
         return False
@@ -102,7 +96,7 @@ def uses_dominant_primary_lyric_grid(
 
 
 def uses_primary_parallel_voice_denominator_grid(
-    rows: Sequence[Sequence[LayoutEvent]],
+    rows: Rows,
     visible_lyric_profile_indices: Sequence[int],
 ) -> bool:
     return (
@@ -115,7 +109,7 @@ def uses_primary_parallel_voice_denominator_grid(
 
 
 def uses_primary_spanning_hook_grid(
-    rows: Sequence[Sequence[LayoutEvent]],
+    rows: Rows,
     visible_lyric_profile_indices: Sequence[int],
 ) -> bool:
     if (
@@ -124,19 +118,12 @@ def uses_primary_spanning_hook_grid(
         or not shared_measure_durations_match(rows)
     ):
         return False
-    final_measure_starts = [
-        max(
-            (
-                index
-                for index, item in enumerate(row[:-1])
-                if item.event.kind == MusicTokenKind.BARLINE
-            ),
-            default=-1,
-        )
-        for row in rows
-    ]
-    primary = rows[0][final_measure_starts[0] + 1 : -1]
-    secondary = rows[1][final_measure_starts[1] + 1 : -1]
+
+    def tail(row: Sequence[LayoutEvent]) -> Sequence[LayoutEvent]:
+        bars = row_barline_indices(row[:-1])
+        return row[bars[-1] + 1 if bars else 0 : -1]
+
+    primary, secondary = map(tail, rows)
     return (
         bool(primary)
         and "ykh" in primary[-1].event.decorations
@@ -150,7 +137,7 @@ def uses_primary_spanning_hook_grid(
 
 
 def uses_widest_compound_lyric_denominator(
-    rows: Sequence[Sequence[LayoutEvent]],
+    rows: Rows,
     profile_denominators: Sequence[float],
     *,
     uses_primary_lyric_parallel_grid: bool,
@@ -174,7 +161,7 @@ def uses_widest_compound_lyric_denominator(
 
 
 def uses_compound_tied_grace_beat_expiry(
-    rows: Sequence[Sequence[LayoutEvent]],
+    rows: Rows,
     *,
     uses_primary_lyric_parallel_grid: bool,
     uses_compound_aligned_two_voice_lyric_grid: bool,
@@ -196,11 +183,11 @@ def uses_compound_tied_grace_beat_expiry(
 
 
 def uses_compound_dual_verse_lyric_profile_grid(
-    rows: Sequence[Sequence[LayoutEvent]],
+    rows: Rows,
     visible_lyric_rows: Sequence[bool],
     *,
     uses_primary_dual_verse_compound_grid: bool,
-    grid_lyric_text_by_voice: Mapping[int, Mapping[tuple[int, int], Sequence[str]]],
+    grid_lyric_text_by_voice: VoiceLyrics,
 ) -> bool:
     """Return whether the complete system lyric map owns intrinsic widths.
 
@@ -226,7 +213,7 @@ def uses_compound_dual_verse_lyric_profile_grid(
 
 
 def uses_compound_dual_verse_terminal_reserve_grid(
-    rows: Sequence[Sequence[LayoutEvent]],
+    rows: Rows,
     *,
     uses_compound_dual_verse_lyric_profile_grid: bool,
 ) -> bool:
@@ -236,7 +223,7 @@ def uses_compound_dual_verse_terminal_reserve_grid(
         and len(rows) == 2
         and all(row[-1].event.code == "|y" for row in rows)
         and all(
-            row[-2].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
+            row[-2].event.kind in _PITCHED
             and ")" in row[-2].event.code
             and "ykh" not in row[-2].event.decorations
             for row in rows
@@ -245,9 +232,13 @@ def uses_compound_dual_verse_terminal_reserve_grid(
     )
 
 
+def _singing_rows(rows: Rows, lyrics: VoiceLyrics) -> tuple[bool, ...]:
+    return tuple(any(map(any, lyrics.get(row[0].voice, {}).values())) for row in rows)
+
+
 def uses_three_voice_interleaved_lyric_grid(
-    rows: Sequence[Sequence[LayoutEvent]],
-    lyric_text_by_voice: Mapping[int, Mapping[tuple[int, int], Sequence[str]]],
+    rows: Rows,
+    lyric_text_by_voice: VoiceLyrics,
 ) -> bool:
     """Return whether a three-row group has the measured interleaved lyric shape.
 
@@ -260,43 +251,26 @@ def uses_three_voice_interleaved_lyric_grid(
         return False
     if not shared_measure_durations_match(rows):
         return False
-    visible_lyric_rows = tuple(
-        any(
-            bool(text)
-            for texts in lyric_text_by_voice.get(row[0].voice, {}).values()
-            for text in texts
-        )
-        for row in rows
-    )
+    visible_lyric_rows = _singing_rows(rows, lyric_text_by_voice)
     return visible_lyric_rows == (True, False, True)
 
 
 def uses_three_voice_dotted_primary_lyric_grid(
-    rows: Sequence[Sequence[LayoutEvent]],
-    lyric_text_by_voice: Mapping[int, Mapping[tuple[int, int], Sequence[str]]],
+    rows: Rows,
+    lyric_text_by_voice: VoiceLyrics,
 ) -> bool:
     """Return whether a dotted primary row owns the measured three-row grid."""
     if len(rows) != 3 or any(not row for row in rows):
         return False
     if not shared_measure_durations_match(rows):
         return False
-    visible_lyric_rows = tuple(
-        any(
-            bool(text)
-            for texts in lyric_text_by_voice.get(row[0].voice, {}).values()
-            for text in texts
-        )
-        for row in rows
-    )
-    return (
-        visible_lyric_rows == (True, True, False)
-        and "." in rows[0][0].event.code
-    )
+    visible_lyric_rows = _singing_rows(rows, lyric_text_by_voice)
+    return visible_lyric_rows == (True, True, False) and "." in rows[0][0].event.code
 
 
 def uses_four_voice_majority_beat_grid(
-    rows: Sequence[Sequence[LayoutEvent]],
-    lyric_text_by_voice: Mapping[int, Mapping[tuple[int, int], Sequence[str]]],
+    rows: Rows,
+    lyric_text_by_voice: VoiceLyrics,
 ) -> bool:
     """Return whether one overfull row inherits the three-row beat majority.
 
@@ -308,144 +282,84 @@ def uses_four_voice_majority_beat_grid(
     """
     if len(rows) != 4 or any(not row for row in rows):
         return False
-    visible_lyric_rows = tuple(
-        any(
-            bool(text)
-            for texts in lyric_text_by_voice.get(row[0].voice, {}).values()
-            for text in texts
-        )
-        for row in rows
+    visible_lyric_rows = _singing_rows(rows, lyric_text_by_voice)
+    return (
+        sum(visible_lyric_rows) == 1
+        and four_voice_majority_beat_shape(tuple(tuple(item.event for item in row) for row in rows))
+        is not None
     )
-    return sum(visible_lyric_rows) == 1 and four_voice_majority_beat_shape(
-        tuple(tuple(item.event for item in row) for row in rows)
-    ) is not None
 
 
-def _timed_measure_signature(
-    row: Sequence[LayoutEvent],
-) -> tuple[tuple[Fraction, ...], tuple[int, ...]]:
-    durations: list[Fraction] = []
-    counts: list[int] = []
-    for measure in split_measures(row):
-        durations.append(
-            sum(
-                (event_duration_fraction(item.event) for item in measure),
-                start=Fraction(),
-            )
-        )
-        counts.append(sum(item.event.kind in TIMED_KINDS for item in measure))
-    return tuple(durations), tuple(counts)
+def _swap_signature(
+    rows: Rows, lyrics: Sequence[bool], *, both_sing: bool = False, measures: int, extra: int
+) -> tuple[tuple[Fraction, ...], tuple[Fraction, ...], tuple[int, ...]] | None:
+    """Compare per-measure durations and timed event counts for distinct sources."""
+    if (
+        len(rows) != 2
+        or tuple(lyrics) != (True, both_sing)
+        or any(not row or row[-1].event.kind != MusicTokenKind.BARLINE for row in rows)
+        or rows[0][0].voice == rows[1][0].voice
+        or abs(len(rows[0]) - len(rows[1])) != extra
+        or any(i.block is not None for row in rows for i in row)
+    ):
+        return None
+    left, right = map(split_measures, rows)
+    if len(left) != measures or len(right) != measures:
+        return None
+
+    def beats(measure: list[LayoutEvent]) -> Fraction:
+        return sum((event_duration_fraction(i.event) for i in measure), Fraction())
+
+    def count(measure: list[LayoutEvent]) -> int:
+        return sum(i.event.kind in TIMED_KINDS for i in measure)
+
+    deltas = tuple(count(a) - count(b) for a, b in zip(left, right, strict=True))
+    return tuple(map(beats, left)), tuple(map(beats, right)), deltas
 
 
 def uses_two_voice_terminal_duration_swap_grid(
-    rows: Sequence[Sequence[LayoutEvent]], visible_lyric_rows: Sequence[bool]
+    rows: Rows, visible_lyric_rows: Sequence[bool]
 ) -> bool:
-    """Return whether a lyric pair swaps one terminal beat-grid event.
-
-    The reference uses one direct grid for a two-row lyric pair whose first
-    three measures have the same duration, while the final measure is a
-    half-beat longer in one row.  The rows keep the same total event count by
-    exchanging one timed event between the final two measures.  This is a
-    source-topology rule; shared-system admission still owns origin, voice,
-    barline, and block safety checks.
-    """
-    if (
-        len(rows) != 2
-        or list(visible_lyric_rows) != [True, True]
-        or len({row[0].voice for row in rows}) != 2
-        or any(item.block is not None for row in rows for item in row)
-        or any(not row or row[-1].event.kind != MusicTokenKind.BARLINE for row in rows)
-    ):
+    """Two singing voices exchange one event and end half a beat apart."""
+    signature = _swap_signature(rows, visible_lyric_rows, both_sing=True, measures=4, extra=0)
+    if signature is None:
         return False
-    signatures = [_timed_measure_signature(row) for row in rows]
-    if len(signatures[0][0]) != 4 or len(signatures[1][0]) != 4:
-        return False
-    if len(rows[0]) != len(rows[1]):
-        return False
-    durations = [signature[0] for signature in signatures]
-    counts = [signature[1] for signature in signatures]
-    count_deltas = tuple(left - right for left, right in zip(counts[0], counts[1], strict=True))
+    a, b, deltas = signature
     return (
-        durations[0][:-1] == durations[1][:-1]
-        and abs(durations[0][-1] - durations[1][-1]) == Fraction(1, 2)
-        and count_deltas[:2] == (0, 0)
-        and sorted(count_deltas[2:]) == [-1, 1]
+        a[:-1] == b[:-1]
+        and abs(a[-1] - b[-1]) == Fraction(1, 2)
+        and deltas[:2] == (0, 0)
+        and sorted(deltas[2:]) == [-1, 1]
     )
 
 
 def uses_two_voice_single_lyric_event_swap_grid(
-    rows: Sequence[Sequence[LayoutEvent]], visible_lyric_rows: Sequence[bool]
+    rows: Rows, visible_lyric_rows: Sequence[bool]
 ) -> bool:
-    """Return whether one lyric owner has one timed-event partition swap.
-
-    This narrow six-measure family keeps the source duration of every measure
-    equal while one row carries exactly one additional timed event in one
-    measure.  The direct union grid reconciles that source partition without
-    treating a same-voice sequence as a shared system.
-    """
-    if (
-        len(rows) != 2
-        or list(visible_lyric_rows) != [True, False]
-        or len({row[0].voice for row in rows}) != 2
-        or any(item.block is not None for row in rows for item in row)
-        or any(not row or row[-1].event.kind != MusicTokenKind.BARLINE for row in rows)
-        or abs(len(rows[0]) - len(rows[1])) != 1
-    ):
+    """One extra event in one measure with no change in duration."""
+    signature = _swap_signature(rows, visible_lyric_rows, measures=6, extra=1)
+    if signature is None:
         return False
-    signatures = [_timed_measure_signature(row) for row in rows]
-    if any(len(signature[0]) != 6 for signature in signatures):
-        return False
-    durations = [signature[0] for signature in signatures]
-    counts = [signature[1] for signature in signatures]
-    count_deltas = tuple(left - right for left, right in zip(counts[0], counts[1], strict=True))
-    return (
-        durations[0] == durations[1]
-        and abs(sum(count_deltas)) == 1
-        and sum(delta != 0 for delta in count_deltas) == 1
-    )
+    a, b, deltas = signature
+    return a == b and sum(map(abs, deltas)) == 1
 
 
 def uses_two_voice_four_measure_compound_event_swap_grid(
-    rows: Sequence[Sequence[LayoutEvent]], visible_lyric_rows: Sequence[bool]
+    rows: Rows, visible_lyric_rows: Sequence[bool]
 ) -> bool:
-    """Return whether a four-measure compound pair needs primary reserves.
-
-    This source shape keeps the legacy shared projection, but the primary row's
-    compound-beat boundary reserves are part of the shared denominator.  One
-    sparse measure exchanges two timed events with its sibling while preserving
-    the four-measure duration signature.  It is intentionally separate from
-    the direct union event-swap rule above: the sparse row's barline onset is
-    authoritative for this family.
-    """
-    if (
-        len(rows) != 2
-        or list(visible_lyric_rows) != [True, False]
-        or any(not row for row in rows)
-        or len({row[0].voice for row in rows}) != 2
-        or any(item.block is not None for row in rows for item in row)
-        or any(
-            item.event.kind == MusicTokenKind.HIDDEN_REST
-            for row in rows
-            for item in row
-        )
-        or any(row[-1].event.kind != MusicTokenKind.BARLINE for row in rows)
-        or abs(len(rows[0]) - len(rows[1])) != 2
+    """Keep the sparse row's barline and the primary row's compound reserves."""
+    signature = _swap_signature(rows, visible_lyric_rows, measures=4, extra=2)
+    if signature is None or any(
+        i.event.kind == MusicTokenKind.HIDDEN_REST for row in rows for i in row
     ):
         return False
-    signatures = [_timed_measure_signature(row) for row in rows]
-    durations = [signature[0] for signature in signatures]
-    counts = [signature[1] for signature in signatures]
-    count_deltas = tuple(
-        left - right for left, right in zip(counts[0], counts[1], strict=True)
-    )
-    return (
-        all(len(duration) == 4 for duration in durations)
-        and durations[0]
-        == durations[1]
-        == (Fraction(3), Fraction(9, 2), Fraction(3), Fraction(9, 2))
-        and sum(abs(delta) for delta in count_deltas) == 2
-        and sum(delta != 0 for delta in count_deltas) == 1
-    )
+    a, b, deltas = signature
+    return a == b == (3, Fraction(9, 2), 3, Fraction(9, 2)) and sorted(map(abs, deltas)) == [
+        0,
+        0,
+        0,
+        2,
+    ]
 
 
 def synthetic_hidden_rest_pre_barline_release_index(
@@ -459,8 +373,7 @@ def synthetic_hidden_rest_pre_barline_release_index(
             if is_synthetic_hidden_rest_placeholder(item.event)
             and index > 0
             and index + 1 < len(row)
-            and row[index - 1].event.kind
-            in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
+            and row[index - 1].event.kind in _PITCHED
             and row[index - 1].event.duration_slashes == 1
             and row[index + 1].event.kind == MusicTokenKind.BARLINE
             and item.block is None
@@ -483,52 +396,31 @@ def uses_synthetic_hidden_rest_pre_barline_release(row: Sequence[LayoutEvent]) -
     return synthetic_hidden_rest_pre_barline_release_index(row) is not None
 
 
-def uses_lyric_unequal_slot_duration_grid(
-    rows: Sequence[Sequence[LayoutEvent]], visible_lyric_rows: Sequence[bool]
-) -> bool:
+def uses_lyric_unequal_slot_duration_grid(rows: Rows, visible_lyric_rows: Sequence[bool]) -> bool:
     if len(rows) != 2 or list(visible_lyric_rows) != [True, True]:
         return False
-    uses_leading_rest = (
-        rows[0][0].event.kind in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
-        and rows[1][0].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-    )
-    uses_dual_parenthesized_openers = all(
-        row[0].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-        and "(" in row[0].event.code
-        for row in rows
-    )
-    uses_two_slash_terminal_closer = (
-        rows[1][-2].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-        and ")" in rows[1][-2].event.code
-        and rows[1][-2].event.duration_slashes == 2
-    )
-    uses_matching_opener_terminal = (
-        rows[0][0].event.code == rows[1][0].event.code
-        and uses_two_slash_terminal_closer
-    )
-    uses_rest_owned_terminal = (
-        all(row[0].event.kind == MusicTokenKind.REST and row[0].event.code == "0" for row in rows)
-        and sum(row[-2].event.kind == MusicTokenKind.REST for row in rows) == 1
-    )
-    uses_parenthesized_opener_rest_tail = (
-        rows[0][0].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-        and "(" in rows[0][0].event.code
-        and rows[1][0].event.kind == MusicTokenKind.REST
-        and rows[1][-2].event.kind == MusicTokenKind.REST
-    )
+    first, second = (row[0].event for row in rows)
+    left, right = (row[-2].event for row in rows)
+    rest = MusicTokenKind.REST
+    if right.kind in _PITCHED and ")" in right.code and right.duration_slashes == 2:
+        if first.code == second.code:
+            return True
+        if first.kind in {rest, MusicTokenKind.HIDDEN_REST} and second.kind in _PITCHED:
+            return True
+        if all(e.kind in _PITCHED and "(" in e.code for e in (first, second)):
+            return True
+    if all(e.kind == rest and e.code == "0" for e in (first, second)):
+        return (left.kind == rest) != (right.kind == rest)
     return (
-        ((uses_leading_rest or uses_dual_parenthesized_openers) and uses_two_slash_terminal_closer)
-        or uses_matching_opener_terminal
-        or uses_rest_owned_terminal
-        or (
-            uses_parenthesized_opener_rest_tail
-            and rows[0][-2].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-        )
+        first.kind in _PITCHED
+        and "(" in first.code
+        and second.kind == right.kind == rest
+        and left.kind in _PITCHED
     )
 
 
 def uses_single_lyric_unequal_slot_duration_grid(
-    rows: Sequence[Sequence[LayoutEvent]], visible_lyric_rows: Sequence[bool]
+    rows: Rows, visible_lyric_rows: Sequence[bool]
 ) -> bool:
     if len(rows) != 2 or list(visible_lyric_rows) != [True, False]:
         return False
@@ -536,65 +428,38 @@ def uses_single_lyric_unequal_slot_duration_grid(
         return False
     if any(row[-1].event.kind != MusicTokenKind.BARLINE for row in rows):
         return False
-    uses_slash_started_rest_tail = (
-        all(
-            row[0].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-            and row[0].event.duration_slashes == 1
-            for row in rows
-        )
-        and all(
-            row[-2].event.kind in {MusicTokenKind.REST, MusicTokenKind.EXTENSION}
-            and row[-2].event.code == "-"
-            for row in rows
-        )
+    uses_slash_started_rest_tail = all(
+        row[0].event.kind in _PITCHED and row[0].event.duration_slashes == 1 for row in rows
+    ) and all(
+        row[-2].event.kind in {MusicTokenKind.REST, MusicTokenKind.EXTENSION}
+        and row[-2].event.code == "-"
+        for row in rows
     )
-    uses_matching_dotted_closers = (
-        rows[0][0].event.code == rows[1][0].event.code
-        and all(
-            row[-2].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-            and "." in row[-2].event.code
-            and ")" in row[-2].event.code
-            for row in rows
-        )
+    uses_matching_dotted_closers = rows[0][0].event.code == rows[1][0].event.code and all(
+        row[-2].event.kind in _PITCHED and "." in row[-2].event.code and ")" in row[-2].event.code
+        for row in rows
     )
     return uses_slash_started_rest_tail or uses_matching_dotted_closers
 
 
-def uses_single_lyric_compound_grid(
-    rows: Sequence[Sequence[LayoutEvent]], visible_lyric_rows: Sequence[bool]
-) -> bool:
+def uses_single_lyric_compound_grid(rows: Rows, visible_lyric_rows: Sequence[bool]) -> bool:
     if len(rows) != 2 or list(visible_lyric_rows) != [True, False]:
         return False
-    bar_slots = {
-        tuple(index for index, item in enumerate(row) if item.event.kind == MusicTokenKind.BARLINE)
-        for row in rows
-    }
-    return (
-        len({len(row) for row in rows}) == 1
-        and len(bar_slots) == 1
-        and min((len(slots) for slots in bar_slots), default=0) >= 2
+    return _aligned_bars(rows, 2)
+
+
+def _aligned_bars(rows: Rows, minimum: int) -> bool:
+    slots = row_barline_indices(rows[0])
+    return len(slots) >= minimum and all(
+        len(row) == len(rows[0]) and row_barline_indices(row) == slots for row in rows[1:]
     )
 
 
-def uses_alternating_four_voice_lyric_grid(
-    rows: Sequence[Sequence[LayoutEvent]], visible_lyric_rows: Sequence[bool]
-) -> bool:
+def uses_alternating_four_voice_lyric_grid(rows: Rows, visible_lyric_rows: Sequence[bool]) -> bool:
     return (
         len(rows) == 4
-        and list(visible_lyric_rows) == [True, False, True, False]
-        and len({len(row) for row in rows}) == 1
-        and len(
-            {
-                tuple(
-                    index
-                    for index, item in enumerate(row)
-                    if item.event.kind == MusicTokenKind.BARLINE
-                )
-                for row in rows
-            }
-        )
-        == 1
-        and min(sum(item.event.kind == MusicTokenKind.BARLINE for item in row) for row in rows) >= 8
+        and tuple(visible_lyric_rows) == (True, False, True, False)
+        and _aligned_bars(rows, 8)
         and all(row[0].event.kind != MusicTokenKind.BARLINE for row in rows)
         and shared_measure_durations_match(rows)
     )

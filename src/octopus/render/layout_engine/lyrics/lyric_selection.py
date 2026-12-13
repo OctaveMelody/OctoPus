@@ -86,8 +86,7 @@ def numbered_lyric_source_lines(
         and any(
             token.kind == LyricTokenKind.TEXT
             and any(
-                unicodedata.east_asian_width(character) in {"W", "F"}
-                for character in token.raw
+                unicodedata.east_asian_width(character) in {"W", "F"} for character in token.raw
             )
             for line in lyric_lines
             for token in line.tokens
@@ -101,82 +100,37 @@ def include_interior_music_source_lines(
     *,
     include_lyricless: bool = False,
 ) -> frozenset[int]:
+    rows = _source_rows(events)
     if not lyric_source_lines:
-        source_lines = {item.event.span.start.line for item in events}
-        if include_lyricless:
-            return frozenset(source_lines)
-        if (
-            events
-            and events[0].event.duration_slashes
-            and "zkh" in events[0].event.decorations
-            and any(
-                "ykh" in item.event.decorations
-                and item.event.span.start.line != events[0].event.span.start.line
-                for item in events
-            )
+        if include_lyricless or not events:
+            return frozenset(rows)
+        first = events[0].event
+        opens = "zkh" in first.decorations
+        closers = {item.event.span.start.line for item in events if "ykh" in item.event.decorations}
+        if first.duration_slashes and opens and closers - {first.span.start.line}:
+            return frozenset(rows)
+        if len(rows) == 1 and (
+            opens or (closers and any("zkh" in item.event.decorations for item in events))
         ):
-            return frozenset(source_lines)
-        if (
-            len(source_lines) == 1
-            and events
-            and (
-                "zkh" in events[0].event.decorations
-                or (
-                    any("zkh" in item.event.decorations for item in events)
-                    and any("ykh" in item.event.decorations for item in events)
-                )
-            )
-        ):
-            return frozenset(source_lines)
+            return frozenset(rows)
         return lyric_source_lines
-    if len(lyric_source_lines) < 2:
-        if not include_lyricless:
-            preceding_lines = {
-                item.event.span.start.line
-                for item in events
-                if item.event.span.start.line < min(lyric_source_lines)
-            }
-            if preceding_lines:
-                pickup_line = max(preceding_lines)
-                first_pickup_event = next(
-                    item.event
-                    for item in events
-                    if item.event.span.start.line == pickup_line
-                )
-                if "zkh" in first_pickup_event.decorations:
-                    return lyric_source_lines | {pickup_line}
-            return lyric_source_lines
-        first_line = min(lyric_source_lines)
-        return lyric_source_lines | {
-            item.event.span.start.line
-            for item in events
-            if item.event.span.start.line < first_line
-        }
-    first_line = min(lyric_source_lines)
-    last_line = max(lyric_source_lines)
-    interior_lines = {
-        item.event.span.start.line
-        for item in events
-        if first_line < item.event.span.start.line < last_line
-    }
-    preceding_lines = {
-        item.event.span.start.line
-        for item in events
-        if item.event.span.start.line < first_line
-    }
-    leading_pickup_lines: set[int] = set()
+    first_line, last_line = min(lyric_source_lines), max(lyric_source_lines)
+    result = lyric_source_lines | {line for line in rows if first_line < line < last_line}
+    preceding = {line for line in rows if line < first_line}
     if include_lyricless:
-        leading_pickup_lines.update(preceding_lines)
-    elif preceding_lines:
-        pickup_line = max(preceding_lines)
-        first_pickup_event = next(
-            item.event
-            for item in events
-            if item.event.span.start.line == pickup_line
-        )
-        if "zkh" in first_pickup_event.decorations:
-            leading_pickup_lines.add(pickup_line)
-    return lyric_source_lines | interior_lines | leading_pickup_lines
+        return result | preceding
+    if preceding:
+        pickup = max(preceding)
+        if "zkh" in rows[pickup][0].event.decorations:
+            return result | {pickup}
+    return result
+
+
+def _source_rows(events: Sequence[LayoutEvent]) -> dict[int, list[LayoutEvent]]:
+    rows: dict[int, list[LayoutEvent]] = {}
+    for item in events:
+        rows.setdefault(item.event.span.start.line, []).append(item)
+    return rows
 
 
 def include_terminal_hidden_rest_source_lines(
@@ -185,9 +139,7 @@ def include_terminal_hidden_rest_source_lines(
     lyrics_by_music_line: Mapping[int, Sequence[LyricLineModel]],
 ) -> frozenset[int]:
     """Admit lyricless rows ending in a visible hidden-rest sentinel to the intrinsic path."""
-    events_by_source_line: dict[int, list[LayoutEvent]] = {}
-    for item in events:
-        events_by_source_line.setdefault(item.event.span.start.line, []).append(item)
+    events_by_source_line = _source_rows(events)
 
     result = set(source_lines)
     for source_line, row in events_by_source_line.items():
@@ -214,32 +166,21 @@ def include_trailing_cross_row_hook_source_lines(
 ) -> frozenset[int]:
     if not source_lines:
         return source_lines
-    events_by_source_line: dict[int, list[LayoutEvent]] = {}
-    for item in events:
-        events_by_source_line.setdefault(item.event.span.start.line, []).append(item)
-    ordered_lines = sorted(events_by_source_line)
+    events_by_source_line = _source_rows(events)
+    # Every unclosed opener includes rows through its next eligible closer.
     result = set(source_lines)
-    for opener_line in sorted(source_lines):
-        opener_events = events_by_source_line.get(opener_line, [])
-        if not any("zkh" in item.event.decorations for item in opener_events):
-            continue
-        if any("ykh" in item.event.decorations for item in opener_events):
-            continue
-        closer_line = next(
-            (
-                line
-                for line in ordered_lines
-                if line > opener_line
-                and any(
-                    "ykh" in item.event.decorations
-                    and item.event.kind in {MusicTokenKind.EXTENSION, MusicTokenKind.HIDDEN_REST}
-                    for item in events_by_source_line[line]
-                )
-            ),
-            None,
-        )
-        if closer_line is not None:
-            result.update(line for line in ordered_lines if opener_line < line <= closer_line)
+    closer = None
+    for line in sorted(events_by_source_line, reverse=True):
+        row = events_by_source_line[line]
+        marks = {mark for item in row for mark in item.event.decorations}
+        if closer is not None and line in source_lines and "zkh" in marks and "ykh" not in marks:
+            result.update(n for n in events_by_source_line if line < n <= closer)
+        if any(
+            "ykh" in item.event.decorations
+            and item.event.kind in {MusicTokenKind.EXTENSION, MusicTokenKind.HIDDEN_REST}
+            for item in row
+        ):
+            closer = line
     return frozenset(result)
 
 
@@ -247,10 +188,7 @@ def is_supported_legacy_lyric_line(line: LyricLineModel) -> bool:
     text_tokens = [token for token in line.tokens if token.kind == LyricTokenKind.TEXT]
     return bool(text_tokens) and all(
         token.raw.isascii()
-        or (
-            len(token.raw) == 1
-            and unicodedata.east_asian_width(token.raw) in {"W", "F"}
-        )
+        or (len(token.raw) == 1 and unicodedata.east_asian_width(token.raw) in {"W", "F"})
         for token in text_tokens
     )
 
