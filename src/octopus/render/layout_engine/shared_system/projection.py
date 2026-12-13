@@ -68,17 +68,11 @@ def build_shared_projection_plan(
     dsb_union_widths = compute_dsb_continuation_widths(rows)
     if dsb_union_widths is not None:
         reconciled_widths = dsb_union_widths[0]
-    mixed_origin_authority_index = (
-        next(index for index, row in enumerate(rows) if row[0].x != request.left)
-        if policy.mixed_origin_four_voice_grid
-        else None
-    )
-    leading_pickup_slot_width = (
-        reconciled_widths[mixed_origin_authority_index][0]
-        if mixed_origin_authority_index is not None
-        and reconciled_widths[mixed_origin_authority_index]
-        else 0.0
-    )
+    leading_pickup_slot_width = 0.0
+    if policy.mixed_origin_four_voice_grid:
+        authority = next(i for i, r in enumerate(rows) if r[0].x != request.left)
+        if pickup := reconciled_widths[authority]:
+            leading_pickup_slot_width = pickup[0]
     uses_compound_tied_grace_expiry = uses_compound_tied_grace_beat_expiry(
         rows,
         uses_primary_lyric_parallel_grid=policy.uses_primary_lyric_parallel_grid,
@@ -101,9 +95,7 @@ def build_shared_projection_plan(
                 profile.denominator_adjustment,
             )
         )
-        for denominator_row_widths, profile in zip(
-            reconciled_widths, profiles, strict=True
-        )
+        for denominator_row_widths, profile in zip(reconciled_widths, profiles, strict=True)
     )
     uses_widest_compound_denominator = uses_widest_compound_lyric_denominator(
         rows,
@@ -113,17 +105,16 @@ def build_shared_projection_plan(
             policy.uses_compound_aligned_two_voice_lyric_grid
         ),
     )
+    primary = (
+        policy.uses_primary_modified_ending_grid
+        or policy.uses_primary_parallel_voice_denominator
+        or policy.uses_dominant_primary_lyric_grid
+        or policy.uses_primary_lyric_parallel_grid
+        or policy.uses_two_voice_tied_response_lyric_grid
+    )
     denominator = (
-        max(profile_denominators, default=0.0)
-        if uses_widest_compound_denominator
-        else profile_denominators[0]
-        if (
-            policy.uses_primary_modified_ending_grid
-            or policy.uses_primary_parallel_voice_denominator
-            or policy.uses_dominant_primary_lyric_grid
-            or policy.uses_primary_lyric_parallel_grid
-            or policy.uses_two_voice_tied_response_lyric_grid
-        )
+        profile_denominators[0]
+        if primary and not uses_widest_compound_denominator
         else max(profile_denominators, default=0.0)
     )
     denominator -= shared_grace_denominator_adjustment(rows, request.shared_grace_raw)
@@ -165,7 +156,7 @@ def build_shared_projection_plan(
     scale = scale_numerator / denominator
     if policy.uses_shared_first_onset_grace_anchor:
         shared_anchor_offset = policy.first_onset_grace_anchor_width
-    elif mixed_origin_authority_index is not None:
+    elif policy.mixed_origin_four_voice_grid:
         shared_anchor_offset = leading_pickup_slot_width * scale / 2.0
     elif request.shared_leading_accidental_reserve:
         shared_anchor_offset = request.shared_leading_accidental_reserve * scale / 2.0
@@ -196,79 +187,43 @@ def project_shared_system(plan: SharedProjectionPlan) -> None:
     request = plan.request
     policy = request.policy
     rows = request.rows
-    reconciled_widths = plan.reconciled_widths
-    left = request.left
-    right = plan.right
-    scale = plan.scale
-    shared_anchor_offset = plan.shared_anchor_offset
-    uses_measure_origin_spacing = plan.uses_measure_origin_spacing
-    shared_grace_timeline = plan.grace_timeline
-    uses_compact_four_voice_grid = policy.uses_compact_four_voice_grid
-    uses_single_lyric_aligned_slot_grid = policy.uses_single_lyric_aligned_slot_grid
-    uses_primary_lyric_parallel_grid = policy.uses_primary_lyric_parallel_grid
-    for row, row_interval_widths in zip(rows, reconciled_widths, strict=True):
-        row[0].x = left + shared_anchor_offset
-        measure_left = left + shared_anchor_offset
+    origin = request.left + plan.shared_anchor_offset
+    compensated = not plan.uses_measure_origin_spacing or policy.uses_compact_four_voice_grid
+    for row, widths in zip(rows, plan.reconciled_widths, strict=True):
+        row[0].x = measure_left = origin
         measure_start = 0
-        rhythmic_onset = Fraction()
-        for index, item in enumerate(row[1:-1], start=1):
-            rhythmic_onset += event_duration_fraction(row[index - 1].event)
-            item.x = (
-                project_interval_prefix(
-                    row_interval_widths,
-                    origin=measure_left,
-                    scale=scale,
-                    start=measure_start,
-                    end=index,
-                    summation=(
-                        "compensated" if uses_compact_four_voice_grid else "legacy"
-                    ),
-                )
-                if uses_measure_origin_spacing
-                else project_interval_prefix(
-                    row_interval_widths,
-                    origin=left + shared_anchor_offset,
-                    scale=scale,
-                    start=0,
-                    end=index,
-                    summation="compensated",
-                )
+        onset = Fraction()
+        parallels = rows if policy.uses_primary_lyric_parallel_grid else [row]
+        for index, item in enumerate(row[1:-1], 1):
+            onset += event_duration_fraction(row[index - 1].event)
+            bar = item.event.kind == MusicTokenKind.BARLINE
+            base = project_interval_prefix(
+                widths,
+                origin=measure_left,
+                scale=plan.scale,
+                start=measure_start,
+                end=index,
+                summation="compensated" if compensated else "legacy",
             )
-            next_measure_left = item.x
-            item.x += shared_grace_cursor_width(
-                shared_grace_timeline,
-                voice=row[0].voice,
-                onset=rhythmic_onset,
-                at_barline=item.event.kind == MusicTokenKind.BARLINE,
+            # A measure origin never includes fixed grace or closer offsets.
+            if bar and plan.uses_measure_origin_spacing:
+                measure_left, measure_start = base, index
+            item.x = base + shared_grace_cursor_width(
+                plan.grace_timeline, voice=row[0].voice, onset=onset, at_barline=bar
             )
-            # Subdivision-closer reserve: a tied closer step gives back the
-            # 3.6 units its accidental column reserved (unit-scale geometry;
-            # the adjacent-float corrections that used to surround this branch
-            # were retired under the 1e-6 acceptance rule, item 22).
             if (
-                not uses_single_lyric_aligned_slot_grid
+                not policy.uses_single_lyric_aligned_slot_grid
                 and item.event.duration_slashes
                 and ")" in item.event.code
-                and (
-                    row[index - 1].event.accidental is not None
-                    and row[index - 1].event.duration_slashes
-                    or uses_primary_lyric_parallel_grid
-                    and any(
-                        index < len(parallel_row)
-                        and parallel_row[index - 1].event.accidental is not None
-                        and parallel_row[index - 1].event.duration_slashes
-                        for parallel_row in rows
-                    )
+                and any(
+                    index < len(r)
+                    and r[index - 1].event.accidental is not None
+                    and r[index - 1].event.duration_slashes
+                    for r in parallels
                 )
             ):
-                item.x -= 3.6 * scale
-            if (
-                uses_measure_origin_spacing
-                and item.event.kind == MusicTokenKind.BARLINE
-            ):
-                measure_left = next_measure_left
-                measure_start = index
-        row[-1].x = right
+                item.x -= 3.6 * plan.scale
+        row[-1].x = plan.right
     align_host_local_grace_measure_onsets(plan)
     align_elevated_dotted_tail_subdivision(plan)
     _stamp_projection_scale(plan)
@@ -282,90 +237,53 @@ def _stamp_projection_scale(plan: SharedProjectionPlan) -> None:
             item.projection_kind = kind
 
 
-def _grid_x_for_item(
-    plan: SharedProjectionPlan,
-    row: list[LayoutEvent],
-    item: LayoutEvent,
-    item_index: int,
-) -> float | None:
-    projection = plan.grid_projection
-    if projection is None:
+def _grid_x_for_item(plan: SharedProjectionPlan, item: LayoutEvent, ordinal: int) -> float | None:
+    grid, shadow = plan.grid_projection, plan.dsb_shadow_grid
+    if grid is None:
         return None
     if item.event.kind == MusicTokenKind.BARLINE:
-        ordinal = sum(
-            prior.event.kind == MusicTokenKind.BARLINE
-            for prior in row[: item_index + 1]
-        ) - 1
-        if 0 <= ordinal < len(projection.barline_x_offsets):
-            adjustment = (
-                plan.dsb_shadow_grid.barline_adjustments[ordinal]
-                if plan.dsb_shadow_grid is not None
-                else Fraction()
-            )
-            return (
-                plan.request.left
-                + float(projection.barline_x_offsets[ordinal] + adjustment) * plan.scale
-                + projection.barline_grace_shifts.get((item.voice, ordinal), 0)
-            )
-        return None
-    key = GridEventKey.for_event(item.event, item.voice)
-    override = (
-        plan.dsb_shadow_grid.visible_event_offsets.get(key)
-        if plan.dsb_shadow_grid is not None
-        else None
-    )
-    if override is not None:
-        return (
-            plan.request.left
-            + float(override) * plan.scale
-            + projection.event_grace_shifts.get(key, 0)
-        )
-    offset = projection.event_x_offsets.get(key)
-    if offset is None:
-        return None
-    adjustment = (
-        plan.dsb_shadow_grid.visible_event_adjustments.get(key, Fraction())
-        if plan.dsb_shadow_grid is not None
-        else Fraction()
-    )
-    return (
-        plan.request.left
-        + float(offset + adjustment) * plan.scale
-        + projection.event_grace_shifts.get(key, 0)
-    )
+        if ordinal >= len(grid.barline_x_offsets):
+            return None
+        offset = grid.barline_x_offsets[ordinal]
+        if shadow is not None:
+            offset += shadow.barline_adjustments[ordinal]
+        grace = grid.barline_grace_shifts.get((item.voice, ordinal), 0)
+    else:
+        key = GridEventKey.for_event(item.event, item.voice)
+        if shadow is not None and key in shadow.visible_event_offsets:
+            offset = shadow.visible_event_offsets[key]
+        elif key in grid.event_x_offsets:
+            offset = grid.event_x_offsets[key]
+            if shadow is not None:
+                offset += shadow.visible_event_adjustments.get(key, Fraction())
+        else:
+            return None
+        grace = grid.event_grace_shifts.get(key, 0)
+    return plan.request.left + float(offset) * plan.scale + grace
 
 
 def _project_grid_owned_system(plan: SharedProjectionPlan) -> None:
     for row in plan.request.rows:
-        previous_x: float | None = None
+        ordinal = 0
         for item_index, item in enumerate(row):
-            projected = _grid_x_for_item(plan, row, item, item_index)
+            bar = item.event.kind == MusicTokenKind.BARLINE
+            if bar and item_index == len(row) - 1:
+                # A cross-barline span can put the final bar beyond the grid.
+                item.x = item.style_x = plan.right
+                continue
+            projected = _grid_x_for_item(plan, item, ordinal)
+            ordinal += int(bar)
             if projected is None:
-                if item.event.kind == MusicTokenKind.GRACE_GROUP and previous_x is not None:
-                    # Grace markers are invisible to the grid's x projection;
-                    # they render relative to their host note.
-                    projected = previous_x
-                elif not (item.event.kind == MusicTokenKind.BARLINE and item_index == len(row) - 1):
-                    # The only unmapped case proven in the corpus is a final barline
-                    # whose ordinal exceeds the grid's measure count (cross-barline
-                    # spans, Night-In-The-Desert p4); it is anchored to the system
-                    # right edge below. Any other unmapped event means the grid width
-                    # model lacks this event type — fail loudly instead of silently
-                    # overlapping it with its predecessor.
+                if item.event.kind == MusicTokenKind.GRACE_GROUP and item_index:
+                    projected = row[item_index - 1].x
+                else:
                     raise RuntimeError(
                         "grid-owned system has an unmapped event "
                         f"(voice={item.voice}, kind={item.event.kind.value}, "
                         f"code={item.event.code!r}, index={item_index}); extend the shared "
                         "grid model instead of falling back to a predecessor position"
                     )
-                else:
-                    projected = plan.right
-            item.x = projected
-            item.style_x = projected
-            previous_x = projected
-        if row and row[-1].event.kind == MusicTokenKind.BARLINE:
-            row[-1].x = plan.right
-            row[-1].style_x = plan.right
+            item.x = item.style_x = projected
         release_index = synthetic_hidden_rest_pre_barline_release_index(row)
         if release_index is not None:
             for item in row[release_index:-1]:

@@ -39,22 +39,21 @@ def reconcile_hidden_rest_slots(
         row_events.setdefault((item.page_index, item.voice, item.line), []).append(item)
 
     layout_indexes = {id(item): index for index, item in enumerate(layout_events)}
-    placeholder_index = -200000
+    insertions: list[tuple[int, LayoutEvent]] = []
     for row in row_events.values():
         row.sort(key=lambda item: item.slot)
         index = 1
         while index < len(row):
             item = row[index]
-            if item.event.kind != MusicTokenKind.BARLINE:
-                index += 1
-                continue
-            if not _needs_hidden_rest_before_barline(row, index, system, time_sig=time_sig):
+            if item.event.kind != MusicTokenKind.BARLINE or not _needs_hidden_rest_before_barline(
+                row, index, system, time_sig=time_sig
+            ):
                 index += 1
                 continue
 
             row_tail = index == len(row) - 1
             placeholder = LayoutEvent(
-                event=_hidden_rest_placeholder_event(item.event, placeholder_index),
+                event=_hidden_rest_placeholder_event(item.event, -200000 - len(insertions)),
                 x=item.x - REST_WIDTH if row_tail else item.x,
                 y=item.y,
                 page_index=item.page_index,
@@ -63,18 +62,26 @@ def reconcile_hidden_rest_slots(
                 slot=item.slot,
                 block=item.block,
             )
-            placeholder_index -= 1
+            insertions.append((layout_indexes[id(item)], placeholder))
             row.insert(index, placeholder)
-            layout_index = layout_indexes[id(item)]
-            layout_events.insert(layout_index, placeholder)
-            for event_id, event_layout_index in layout_indexes.items():
-                if event_layout_index >= layout_index:
-                    layout_indexes[event_id] = event_layout_index + 1
-            layout_indexes[id(placeholder)] = layout_index
-
             for shifted in row[index + 1 :]:
                 shifted.slot += 1
             index += 2
+    # Preserve the original indices even when the voices are interleaved.
+    for pos, rest in sorted(insertions, key=lambda pair: pair[0], reverse=True):
+        layout_events.insert(pos, rest)
+
+
+_Events = tuple[MusicEvent, ...]
+
+
+def _timed(events: _Events) -> _Events:
+    return tuple(e for e in events if event_duration_fraction(e) > 0)
+
+
+def _single_attack(events: _Events) -> bool:
+    timed = _timed(events)
+    return len(timed) == 1 and timed[0].kind in {MusicTokenKind.NOTE, MusicTokenKind.REST}
 
 
 def _needs_hidden_rest_before_barline(
@@ -104,200 +111,106 @@ def _needs_hidden_rest_for_sustain_alignment(
     time_sig: str,
 ) -> bool:
     target = row[barline_index]
-    if target.event.index < 0:
-        return False
-    source_line = target.event.span.start.line
-    if not 0 <= target.voice < len(system.voices):
-        return False
-    current_voice = system.voices[target.voice]
-    source_voice = current_voice.voice
-    current_measures = _source_measures(current_voice, source_line)
-    measure_index = next(
-        (
-            index
-            for index, (_events, barline) in enumerate(current_measures)
-            if barline.index == target.event.index
-        ),
-        None,
-    )
-    if measure_index is None:
+    if target.event.index < 0 or not 0 <= target.voice < len(system.voices):
         return False
     if any(
-        item.event.kind == MusicTokenKind.HIDDEN_REST or item.block is not None
-        for item in row[: barline_index + 1]
+        i.event.kind == MusicTokenKind.HIDDEN_REST or i.block is not None
+        for i in row[: barline_index + 1]
     ):
         return False
-
-    current_region = current_measures[: measure_index + 1]
-    current_events = current_measures[measure_index][0]
-    if _region_has_hidden_or_block(current_voice, current_region):
+    voice = system.voices[target.voice]
+    line = target.event.span.start.line
+    measures = _source_measures(voice, line)
+    idx = next((j for j, (_, bar) in enumerate(measures) if bar.index == target.event.index), None)
+    if idx is None or _region_has_hidden_or_block(voice, measures[: idx + 1]):
         return False
-    previous_durations = tuple(
-        _measure_duration(events) for events, _barline in current_measures[:measure_index]
-    )
-    current_duration = _measure_duration(current_events)
-    matching_groups = [
-        group
-        for group in system.voice_groups
-        if group.is_multi_voice
-        and any(
-            address.voice == source_voice and address.source_line == source_line
-            for address in group.rows
-        )
+    groups = [
+        g
+        for g in system.voice_groups
+        if g.is_multi_voice
+        and any(a.voice == voice.voice and a.source_line == line for a in g.rows)
     ]
-    if len(matching_groups) != 1:
+    if len(groups) != 1:
         return False
-
-    group = matching_groups[0]
-    eligible_siblings: list[tuple[Fraction, tuple[MusicEvent, ...]]] = []
-    for address in group.rows:
-        if address.voice == source_voice:
+    current = measures[idx][0]
+    previous = tuple(_measure_duration(e) for e, _ in measures[:idx])
+    siblings: dict[Fraction, list[_Events]] = {}
+    for address in groups[0].rows:
+        if address.voice == voice.voice:
             continue
-        sibling_voice = next(
-            (voice for voice in system.voices if voice.voice == address.voice), None
+        sibling = next((v for v in system.voices if v.voice == address.voice), None)
+        if sibling is None:
+            continue
+        other = _source_measures(sibling, address.source_line)
+        if len(other) <= idx or _region_has_hidden_or_block(sibling, other[: idx + 1]):
+            continue
+        if tuple(_measure_duration(e) for e, _ in other[:idx]) == previous:
+            events = other[idx][0]
+            siblings.setdefault(_measure_duration(events), []).append(events)
+    if not siblings:
+        return False
+    longest = max(siblings)
+    peers = siblings[longest]
+    if longest - _measure_duration(current) != 1:
+        return idx > 0 and any(
+            _held_notes_align_against_syncopated_opening(current, e, time_sig)
+            or _has_terminal_held_prefix_and_slashed_sibling_tail(current, e, previous)
+            for e in peers
         )
-        if sibling_voice is None:
-            continue
-        sibling_measures = _source_measures(sibling_voice, address.source_line)
-        if len(sibling_measures) <= measure_index:
-            continue
-        sibling_region = sibling_measures[: measure_index + 1]
-        sibling_events = sibling_measures[measure_index][0]
-        if _region_has_hidden_or_block(sibling_voice, sibling_region):
-            continue
-        if tuple(
-            _measure_duration(events)
-            for events, _barline in sibling_measures[:measure_index]
-        ) != previous_durations:
-            continue
-        eligible_siblings.append((_measure_duration(sibling_events), sibling_events))
-
-    if not eligible_siblings:
+    if idx == 0 and not any(_opening_measure_has_spare_slot(current, e) for e in peers):
         return False
-    maximum_duration = max(duration for duration, _events in eligible_siblings)
-    maximum_siblings = [
-        events for duration, events in eligible_siblings if duration == maximum_duration
-    ]
-    if maximum_duration - current_duration == 1:
-        if measure_index == 0 and not any(
-            _opening_measure_has_spare_slot(current_events, events)
-            for events in maximum_siblings
-        ):
-            return False
-        if len(group.rows) == 2:
-            current_timed = tuple(
-                event
-                for event in current_events
-                if event_duration_fraction(event) > 0
-            )
-            sibling_timed = tuple(
-                tuple(
-                    event
-                    for event in events
-                    if event_duration_fraction(event) > 0
-                )
-                for _duration, events in eligible_siblings
-            )
-            if (
-                len(current_timed) == 1
-                and current_timed[0].kind in {MusicTokenKind.NOTE, MusicTokenKind.REST}
-                and all(
-                    len(events) == 1
-                    and events[0].kind in {MusicTokenKind.NOTE, MusicTokenKind.REST}
-                    for events in sibling_timed
-                )
-            ):
-                return False
-            current_columns = singleton_exact_beat_columns(current_events)
-            if current_columns is not None and all(
-                (sibling_columns := singleton_exact_beat_columns(events)) is not None
-                and len(sibling_columns) == len(current_columns)
-                for _duration, events in eligible_siblings
-            ):
-                return False
+    if len(groups[0].rows) != 2:
         return True
-    return measure_index > 0 and any(
-        _held_notes_align_against_syncopated_opening(current_events, events, time_sig)
-        or _has_terminal_held_prefix_and_slashed_sibling_tail(
-            current_events,
-            events,
-            previous_durations,
-        )
-        for events in maximum_siblings
-    )
+    # Exactly one other row. Both single attacks and equal beat columns align already.
+    peer = peers[0]
+    if _single_attack(current) and _single_attack(peer):
+        return False
+    a, b = singleton_exact_beat_columns(current), singleton_exact_beat_columns(peer)
+    return a is None or b is None or len(a) != len(b)
 
 
 def _held_notes_align_against_syncopated_opening(
-    current_events: tuple[MusicEvent, ...],
-    sibling_events: tuple[MusicEvent, ...],
+    current_events: _Events,
+    sibling_events: _Events,
     time_sig: str,
 ) -> bool:
     """Reserve an extra slot for a first-beat crossing with aligned closing holds."""
-    def rhythm(events: tuple[MusicEvent, ...]) -> tuple[tuple[MusicTokenKind, Fraction], ...]:
-        return tuple(
-            (event.kind, duration)
-            for event in events
-            if (duration := event_duration_fraction(event)) > 0
-        )
-
-    current = rhythm(current_events)
-    sibling = rhythm(sibling_events)
+    current, sibling = _timed(current_events), _timed(sibling_events)
     note, hold = MusicTokenKind.NOTE, MusicTokenKind.EXTENSION
-    if not current or not sibling or any(
-        kind not in {note, hold} for kind, _duration in (*current, *sibling)
+    attacks = [j for j, e in enumerate(current) if e.kind == note]
+    if len(attacks) != 2 or attacks[0] != 0 or attacks[1] < 2:
+        return False
+    close = attacks[1]
+    # The sibling opens with one extra attack. Both closing notes must be held.
+    if len(current) <= close + 1 or len(sibling) <= close + 2:
+        return False
+    if any(e.kind != note for e in sibling[: close + 2]):
+        return False
+    if any(
+        e.kind != hold for e in (*current[1:close], *current[close + 1 :], *sibling[close + 2 :])
     ):
         return False
-
-    current_attacks = [index for index, (kind, _duration) in enumerate(current) if kind == note]
-    sibling_attacks = [index for index, (kind, _duration) in enumerate(sibling) if kind == note]
-    if (
-        len(current_attacks) != 2
-        or current_attacks[0] != 0
-        or current_attacks[1] < 2
-        or current[-1][0] != hold
-        or not sibling_attacks
-        or sibling[-1][0] != hold
-    ):
-        return False
-
-    current_close = current_attacks[1]
-    sibling_close = sibling_attacks[-1]
-    sibling_opening = sibling[:sibling_close]
-    # Reconciliation adds one written slot, so the openings must differ by one slot.
-    if len(sibling_opening) != current_close + 1 or any(
-        kind != note for kind, _duration in sibling_opening
-    ):
-        return False
-
     # Written durations are in quarter-note units in both simple and compound meter.
     meter = first_meter(time_sig) if time_sig else (4, 4)
     if meter is None or min(meter) <= 0:
         return False
     measure_length = Fraction(4 * meter[0], meter[1])
     beat = meter_beat_duration(time_sig)
-    opening = sum((duration for _kind, duration in current[:current_close]), Fraction())
-    sibling_ends = tuple(accumulate(duration for _kind, duration in sibling_opening))
-    current_held_end = sum((duration for _kind, duration in current[current_close:]), opening)
-    sibling_held_end = sum((duration for _kind, duration in sibling[sibling_close:]), opening)
-    # Only an interior note crossing the first beat boundary qualifies.
+    ends = tuple(accumulate(event_duration_fraction(e) for e in sibling[: close + 1]))
     return (
-        sibling_ends[-1] == opening
-        and current[current_close][1] == sibling[sibling_close][1]
-        and current_held_end == sibling_held_end == measure_length
-        and any(start < beat < end for start, end in pairwise(sibling_ends[:-1]))
+        ends[-1] == _measure_duration(current[:close])
+        and event_duration_fraction(current[close]) == event_duration_fraction(sibling[close + 1])
+        and _measure_duration(current) == _measure_duration(sibling) == measure_length
+        and any(start < beat < end for start, end in pairwise(ends[:-1]))
     )
 
 
 def _opening_measure_has_spare_slot(
-    current_events: tuple[MusicEvent, ...],
-    sibling_events: tuple[MusicEvent, ...],
+    current_events: _Events,
+    sibling_events: _Events,
 ) -> bool:
-    current_slots = [
-        duration for event in current_events if (duration := event_duration_fraction(event)) > 0
-    ]
-    sibling_slots = [
-        duration for event in sibling_events if (duration := event_duration_fraction(event)) > 0
-    ]
+    current_slots = [event_duration_fraction(e) for e in _timed(current_events)]
+    sibling_slots = [event_duration_fraction(e) for e in _timed(sibling_events)]
     if len(sibling_slots) > len(current_slots):
         return True
     # With a quarter-note sibling grid, subdividing the last shared beat can
@@ -305,14 +218,14 @@ def _opening_measure_has_spare_slot(
     if len(sibling_slots) < 2 or any(duration != 1 for duration in sibling_slots):
         return False
     prefix = sibling_slots[:-2]
-    return current_slots[:len(prefix)] == prefix and sum(current_slots[len(prefix):]) == 1
+    return current_slots[: len(prefix)] == prefix and sum(current_slots[len(prefix) :]) == 1
 
 
 def _source_measures(
     voice: VoiceModel,
     source_line: int,
-) -> list[tuple[tuple[MusicEvent, ...], MusicEvent]]:
-    measures: list[tuple[tuple[MusicEvent, ...], MusicEvent]] = []
+) -> list[tuple[_Events, MusicEvent]]:
+    measures: list[tuple[_Events, MusicEvent]] = []
     current: list[MusicEvent] = []
     for event in voice.events:
         if event.span.start.line != source_line:
@@ -325,13 +238,13 @@ def _source_measures(
     return measures
 
 
-def _measure_duration(events: tuple[MusicEvent, ...]) -> Fraction:
+def _measure_duration(events: _Events) -> Fraction:
     return sum((event_duration_fraction(event) for event in events), Fraction())
 
 
 def _region_has_hidden_or_block(
     voice: VoiceModel,
-    measures: list[tuple[tuple[MusicEvent, ...], MusicEvent]],
+    measures: list[tuple[_Events, MusicEvent]],
 ) -> bool:
     events = [event for measure, barline in measures for event in (*measure, barline)]
     indexes = {event.index for event in events}
@@ -342,55 +255,34 @@ def _region_has_hidden_or_block(
 
 
 def _has_terminal_held_prefix_and_slashed_sibling_tail(
-    current_events: tuple[MusicEvent, ...],
-    sibling_events: tuple[MusicEvent, ...],
+    current_events: _Events,
+    sibling_events: _Events,
     preceding_durations: tuple[Fraction, ...],
 ) -> bool:
-    current_timed = [
-        event for event in current_events if event_duration_fraction(event) > 0
-    ]
+    timed = _timed(current_events)
     if (
-        len(current_timed) < 3
-        or current_timed[0].kind != MusicTokenKind.NOTE
-        or current_timed[-1].kind != MusicTokenKind.REST
-        or event_duration_fraction(current_timed[-1]) != 1
-        or not all(event.kind == MusicTokenKind.EXTENSION for event in current_timed[1:-1])
+        len(timed) < 3
+        or timed[0].kind != MusicTokenKind.NOTE
+        or timed[-1].kind != MusicTokenKind.REST
+        or event_duration_fraction(timed[-1]) != 1
+        or any(e.kind != MusicTokenKind.EXTENSION for e in timed[1:-1])
     ):
         return False
-    current_end = sum(preceding_durations, Fraction()) + _measure_duration(current_events)
-    if current_end.denominator != 1:
+    if (sum(preceding_durations, Fraction()) + _measure_duration(current_events)).denominator != 1:
         return False
-
-    ignored_decoration_kinds = {
-        MusicTokenKind.ANNOTATION,
-        MusicTokenKind.DECORATION,
-    }
-    current_prefix = [
-        event for event in current_events if event.kind not in ignored_decoration_kinds
-    ]
-    sibling_sequence = [
-        event for event in sibling_events if event.kind not in ignored_decoration_kinds
-    ]
-    prefix_size = len(current_prefix)
-    if len(sibling_sequence) <= prefix_size:
-        return False
-    if tuple(
-        (event.kind, event_duration_fraction(event)) for event in sibling_sequence[:prefix_size]
-    ) != tuple(
-        (event.kind, event_duration_fraction(event)) for event in current_prefix
-    ):
-        return False
-
-    tail = sibling_sequence[prefix_size:]
-    if any(
-        event.kind != MusicTokenKind.NOTE or event.duration_slashes == 0
-        for event in tail
-    ):
-        return False
-    tail_duration = sum(
-        (event_duration_fraction(event) for event in tail), Fraction()
+    ignored = {MusicTokenKind.ANNOTATION, MusicTokenKind.DECORATION}
+    prefix = [e for e in current_events if e.kind not in ignored]
+    sibling = [e for e in sibling_events if e.kind not in ignored]
+    tail = sibling[len(prefix) :]
+    return (
+        bool(tail)
+        and all(
+            a.kind == b.kind and event_duration_fraction(a) == event_duration_fraction(b)
+            for a, b in zip(prefix, sibling, strict=False)
+        )
+        and all(e.kind == MusicTokenKind.NOTE and e.duration_slashes != 0 for e in tail)
+        and 0 < _measure_duration(tuple(tail)) < 1
     )
-    return 0 < tail_duration < 1
 
 
 def _hidden_rest_slot_signature(
