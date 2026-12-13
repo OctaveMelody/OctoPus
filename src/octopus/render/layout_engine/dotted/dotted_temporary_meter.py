@@ -15,13 +15,13 @@ from ..rows.row_signatures import row_lyric_profiles
 from ..signatures import (
     construct_role_signature,
     measure_durations,
-    terminal_signature,
 )
 from ..streams import first_meter
 from .dotted_policy_types import (
     SourceIntervalAdjustment,
     SourceIntervalRetention,
 )
+from .dotted_reserves import _dotted_cadence
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,17 +122,7 @@ def dotted_temporary_meter_reserve(
         return None
 
     note = MusicTokenKind.NOTE
-    if terminal_signature(row) != (
-        (note, Fraction(3, 4), 1, 1, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 2), 0, 1, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 1, 0),
-        (note, Fraction(1, 2), 0, 1, 0, 1),
-        (note, Fraction(1), 0, 0, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-    ):
+    if not _dotted_cadence(row):
         return None
 
     temporary_closer = row[9].event

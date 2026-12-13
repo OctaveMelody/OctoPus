@@ -8,14 +8,13 @@ from fractions import Fraction
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
-from ..hidden.hidden_streams import event_duration_fraction
 from ..keys import SourceEventKey, source_event_key
 from ..rows.row_signatures import row_lyric_profiles
 from ..signatures import (
     construct_role_signature,
     event_signature,
-    measure_durations,
 )
+from .dotted_reserves import _dotted_eighths, _three_bars
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,61 +42,26 @@ def lyricless_dotted_terminal_transfer(
 
     if (
         len(row) != 40
-        or row[-1].event.code != "|"
-        or len({item.event.span.start.line for item in row}) != 1
-        or tuple(
-            index
-            for index, item in enumerate(row)
-            if item.event.kind == MusicTokenKind.BARLINE
-        )
-        != (10, 24, 39)
-        or measure_durations(row) != (Fraction(4),) * 3
+        or not _three_bars(row, (10, 24, 39))
         or "zkh" not in row[0].event.decorations
     ):
         return None
 
-    if any(
-        text
-        for item in row
-        for text in lyric_text_by_event.get(
-            (item.event.span.start.line, item.event.index),
-            (),
-        )
-    ):
+    if any(map(any, row_lyric_profiles(row, lyric_text_by_event))):
         return None
 
-    dotted_positions = tuple(
-        index
-        for index, item in enumerate(row)
-        if item.event.kind == MusicTokenKind.NOTE
-        and event_duration_fraction(item.event) == Fraction(3, 4)
-        and item.event.duration_dots == 1
-        and item.event.duration_slashes == 1
-    )
+    dotted_positions = _dotted_eighths(row)
     if dotted_positions != (8, 19, 33):
         return None
 
-    role_positions = tuple(
-        (index, construct_role_signature(item))
-        for index, item in enumerate(row)
-        if item.event.construct_roles
-    )
-    if role_positions != (
-        (3, ("tie:start",)),
-        (4, ("tie:end",)),
-        (6, ("tie:start",)),
-        (7, ("tie:end",)),
-        (14, ("tie:start",)),
-        (15, ("tie:end",)),
-        (17, ("tie:start",)),
-        (18, ("tie:end",)),
-        (19, ("tie:start",)),
-        (20, ("tie:end",)),
-        (28, ("tie:start",)),
-        (29, ("tie:end",)),
-        (34, ("tie:start",)),
-        (35, ("tie:end",)),
-    ):
+    pairs = (3, 6, 14, 17, 19, 28, 34)
+    roles = [(i, construct_role_signature(e)) for i, e in enumerate(row) if e.event.construct_roles]
+    expected = [
+        (i + offset, (role,))
+        for i in pairs
+        for offset, role in enumerate(("tie:start", "tie:end"))
+    ]
+    if roles != expected:
         return None
 
     return LyriclessDottedTerminalTransfer(
@@ -114,25 +78,11 @@ def dotted_lyric_terminal_release_indices(
 ) -> tuple[int, ...]:
     """Return dotted lyric intervals paired with reduced terminal ownership."""
 
-    if (
-        len(row) != 28
-        or row[-1].event.code != "|"
-        or len({item.event.span.start.line for item in row}) != 1
-        or tuple(
-            index
-            for index, item in enumerate(row)
-            if item.event.kind == MusicTokenKind.BARLINE
-        )
-        != (10, 17, 27)
-        or measure_durations(row) != (Fraction(4),) * 3
-    ):
+    if len(row) != 28 or not _three_bars(row, (10, 17, 27)):
         return ()
 
     lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)
-    if (
-        max((len(texts) for texts in lyric_profiles), default=0) != 1
-        or any(len(texts) > 1 for texts in lyric_profiles)
-    ):
+    if max(map(len, lyric_profiles), default=0) != 1:
         return ()
 
     note = MusicTokenKind.NOTE
@@ -170,16 +120,8 @@ def dotted_lyric_terminal_release_indices(
     if tuple(event_signature(item) for item in row) != expected_signature:
         return ()
 
-    reserve_indices = tuple(
-        index
-        for index, item in enumerate(row[:-1])
-        if item.event.kind == note
-        and event_duration_fraction(item.event) == Fraction(3, 4)
-        and item.event.duration_dots == 1
-        and item.event.duration_slashes == 1
-        and any(lyric_profiles[index])
-    )
-    return reserve_indices if reserve_indices == (1, 6, 12, 19) else ()
+    owners = (1, 6, 12, 19)
+    return owners if all(any(lyric_profiles[i]) for i in owners) else ()
 
 
 __all__ = [

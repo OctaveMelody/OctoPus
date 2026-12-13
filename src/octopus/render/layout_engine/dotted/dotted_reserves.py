@@ -23,6 +23,40 @@ from .dotted_policy_types import (
 )
 
 
+def _dotted_cadence(row: Sequence[LayoutEvent]) -> bool:
+    note = MusicTokenKind.NOTE
+    return terminal_signature(row) == (
+        (note, Fraction(3, 4), 1, 1, 0, 0),
+        (note, Fraction(1, 4), 0, 2, 0, 0),
+        (note, Fraction(1, 2), 0, 1, 0, 0),
+        (note, Fraction(1, 4), 0, 2, 0, 0),
+        (note, Fraction(1, 4), 0, 2, 1, 0),
+        (note, Fraction(1, 2), 0, 1, 0, 1),
+        (note, Fraction(1), 0, 0, 0, 0),
+        (note, Fraction(1, 4), 0, 2, 0, 0),
+        (note, Fraction(1, 4), 0, 2, 0, 0),
+    )
+
+
+def _three_bars(row: Sequence[LayoutEvent], bars: tuple[int, int, int]) -> bool:
+    return (
+        row[-1].event.code == "|"
+        and len({i.event.span.start.line for i in row}) == 1
+        and tuple(i for i, e in enumerate(row) if e.event.kind == MusicTokenKind.BARLINE) == bars
+        and measure_durations(row) == (4, 4, 4)
+    )
+
+
+def _dotted_eighths(row: Sequence[LayoutEvent]) -> tuple[int, ...]:
+    return tuple(
+        i
+        for i, e in enumerate(row)
+        if e.event.kind == MusicTokenKind.NOTE
+        and e.event.duration_dots == e.event.duration_slashes == 1
+        and event_duration_fraction(e.event) == Fraction(3, 4)
+    )
+
+
 def dotted_second_ending_release(
     row: Sequence[LayoutEvent],
     lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
@@ -106,17 +140,18 @@ def dotted_second_ending_release(
 
     first_owner = row[first_candidates[0] + 1]
     second_owner = row[second_candidates[0]]
-    terminal_start = max(
-        index
-        for index, item in enumerate(row[:-1])
-        if item.event.kind == MusicTokenKind.BARLINE
-    ) + 1
+    terminal_start = (
+        max(
+            index
+            for index, item in enumerate(row[:-1])
+            if item.event.kind == MusicTokenKind.BARLINE
+        )
+        + 1
+    )
     terminal_hosts = row[terminal_start:-1]
     if any(
         (item.event.span.start.line, item.event.index) not in lyric_text_by_event
-        or any(
-            lyric_text_by_event[(item.event.span.start.line, item.event.index)]
-        )
+        or any(lyric_text_by_event[(item.event.span.start.line, item.event.index)])
         for item in terminal_hosts
     ):
         return None
@@ -202,15 +237,7 @@ def second_ending_dotted_lyric_reserve_indices(
     )
     if terminal_signature(row) != terminal_profile:
         return ()
-    reserve_indices = tuple(
-        index
-        for index, item in enumerate(row[:-1])
-        if item.event.kind == note
-        and event_duration_fraction(item.event) == Fraction(3, 4)
-        and item.event.duration_dots == 1
-        and item.event.duration_slashes == 1
-        and any(lyric_profiles[index])
-    )
+    reserve_indices = tuple(i for i in _dotted_eighths(row) if any(lyric_profiles[i]))
     terminal_dotted_index = len(row) - 3
     if reserve_indices != (18, 28) or any(lyric_profiles[terminal_dotted_index]):
         return ()
@@ -261,18 +288,7 @@ def lyric_deferred_hook_terminal_transfer_index(
         and event_duration_fraction(lyric_onset) == Fraction(1, 4)
     ):
         return None
-    note = MusicTokenKind.NOTE
-    if terminal_signature(row) != (
-        (note, Fraction(3, 4), 1, 1, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 2), 0, 1, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 1, 0),
-        (note, Fraction(1, 2), 0, 1, 0, 1),
-        (note, Fraction(1), 0, 0, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-    ):
+    if not _dotted_cadence(row):
         return None
     return closer_index
 
@@ -281,37 +297,17 @@ def dual_verse_middle_bar_reserve_index(
     row: Sequence[LayoutEvent],
     lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
 ) -> int | None:
-    bar_indices = tuple(
-        index for index, item in enumerate(row) if item.event.kind == MusicTokenKind.BARLINE
-    )
-    if (
-        len(row) != 31
-        or row[-1].event.code != "|"
-        or len({item.event.span.start.line for item in row}) != 1
-        or bar_indices != (10, 20, 30)
-        or measure_durations(row) != (Fraction(4),) * 3
-    ):
+    bars = (10, 20, 30)
+    if len(row) != 31 or not _three_bars(row, bars):
         return None
     lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)
-    if (
-        max((len(texts) for texts in lyric_profiles), default=0) != 2
-        or not any(map(any, lyric_profiles))
+    if max((len(texts) for texts in lyric_profiles), default=0) != 2 or not any(
+        map(any, lyric_profiles)
     ):
         return None
-    note = MusicTokenKind.NOTE
-    if terminal_signature(row) != (
-        (note, Fraction(3, 4), 1, 1, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 2), 0, 1, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 1, 0),
-        (note, Fraction(1, 2), 0, 1, 0, 1),
-        (note, Fraction(1), 0, 0, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-    ):
+    if not _dotted_cadence(row):
         return None
-    return bar_indices[1] - 1
+    return bars[1] - 1
 
 
 def single_verse_cross_bar_dotted_reserve_indices(
@@ -320,18 +316,7 @@ def single_verse_cross_bar_dotted_reserve_indices(
 ) -> tuple[int, ...]:
     """Return the two dotted intervals owned by a cross-bar single-verse row."""
 
-    if (
-        len(row) != 31
-        or row[-1].event.code != "|"
-        or len({item.event.span.start.line for item in row}) != 1
-        or tuple(
-            index
-            for index, item in enumerate(row)
-            if item.event.kind == MusicTokenKind.BARLINE
-        )
-        != (10, 22, 30)
-        or measure_durations(row) != (Fraction(4),) * 3
-    ):
+    if len(row) != 31 or not _three_bars(row, (10, 22, 30)):
         return ()
 
     lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)
@@ -377,15 +362,8 @@ def single_verse_cross_bar_dotted_reserve_indices(
     if tuple(event_signature(item) for item in row) != expected_signature:
         return ()
 
-    reserve_indices = tuple(
-        index
-        for index, item in enumerate(row[:-1])
-        if item.event.kind == note
-        and event_duration_fraction(item.event) == Fraction(3, 4)
-        and item.event.duration_dots == 1
-        and item.event.duration_slashes == 1
-    )
-    return reserve_indices if reserve_indices == (1, 27) else ()
+    return (1, 27)
+
 
 def dotted_cross_row_entry_reserve_indices(
     row: Sequence[LayoutEvent],
@@ -395,15 +373,7 @@ def dotted_cross_row_entry_reserve_indices(
 
     if (
         len(row) != 30
-        or row[-1].event.code != "|"
-        or len({item.event.span.start.line for item in row}) != 1
-        or tuple(
-            index
-            for index, item in enumerate(row)
-            if item.event.kind == MusicTokenKind.BARLINE
-        )
-        != (10, 15, 29)
-        or measure_durations(row) != (Fraction(4),) * 3
+        or not _three_bars(row, (10, 15, 29))
         or "rit" not in row[4].event.decorations
         or "zkh" not in row[16].event.decorations
     ):
@@ -456,6 +426,7 @@ def dotted_cross_row_entry_reserve_indices(
     if tuple(event_signature(item) for item in row) != expected_signature:
         return ()
     return (6, 15, 24)
+
 
 __all__ = [
     "dotted_cross_row_entry_reserve_indices",

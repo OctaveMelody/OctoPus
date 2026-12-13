@@ -25,6 +25,7 @@ from .primitives import text_element as _text_element
 from .primitives import use_element as _use_element
 
 _DSB_CLOSE_BRACE_BARLINE_CLEARANCE = 8.0
+_RenderedConstruct = tuple[LayoutConstruct, list[SvgElement]]
 
 
 def _construct_elements(layout: LayoutPage) -> list[SvgElement]:
@@ -43,248 +44,61 @@ def _early_construct_elements(layout: LayoutPage) -> list[SvgElement]:
 
 
 def _late_construct_elements(layout: LayoutPage) -> list[SvgElement]:
+    return [element for _, elements in _late_construct_stream(layout) for element in elements]
+
+
+def _late_construct_stream(layout: LayoutPage) -> list[_RenderedConstruct]:
+    """Emit hidden rows once, then repeat accumulated voices in order with their owners."""
     resolved_constructs = resolve_nested_slur_lanes(layout)
     plan = late_construct_emission_plan(layout, constructs=resolved_constructs)
     rendered = [
         (item.construct, _construct_element(item.construct, layout.metrics))
         for item in plan.late
     ]
-    return _legacy_late_construct_replay_elements(layout, rendered)
-
-
-def _legacy_late_construct_replay_elements(
-    layout: LayoutPage,
-    rendered: list[tuple[LayoutConstruct, list[SvgElement]]],
-) -> list[SvgElement]:
-    ordered_constructs = _legacy_replayed_construct_order(layout, rendered)
-    elements_by_construct = {
-        id(construct): item_elements for construct, item_elements in rendered
+    labels = layout.source_voice_by_line
+    eligible = all(
+        _source_voice_replay_topology_is_eligible(layout, construct, elements)
+        for construct, elements in rendered
+    )
+    source_voices = {
+        labels.get(construct.start.event.span.start.line)
+        for construct, _ in rendered
+        if not _construct_is_dsb_owned(construct)
     }
-    return [
-        element
-        for construct in ordered_constructs
-        for element in elements_by_construct[id(construct)]
-    ]
+    # Only fully mapped polyphony can distinguish Q0 from Q1 and ignore visual row order.
+    by_source = eligible and len(source_voices) >= 2
 
-
-def _slur_row_sort_key(construct: LayoutConstruct) -> tuple[float, float, float]:
-    # Rows ascend by y; within a row the reference orders ties by
-    # (start.x, end.x), which places a nested outer tie directly after its
-    # first inner child.
-    return (construct.start.y, construct.start.x, construct.end.x)
-
-
-def _slur_row_base_ys(layout: LayoutPage) -> dict[tuple[int, int], float]:
-    """Return the topmost visible y coordinate for each visual row."""
-    base: dict[tuple[int, int], float] = {}
-    for item in layout.events:
-        key = (item.voice, item.line)
-        base[key] = min(base.get(key, item.y), item.y)
-    return base
-
-
-def _batch_slur_row_sort_key(
-    construct: LayoutConstruct,
-    children_by_parent: dict[str, list[LayoutConstruct]],
-    row_base_ys: dict[tuple[int, int], float],
-) -> tuple[float, float, float, int]:
-    """Sort stacked DSB rows by their shared base and preserve dangling-span order."""
-    row_y = row_base_ys.get(
-        (construct.start.voice, construct.start.line), construct.start.y
-    )
-    children = [
-        child
-        for child in children_by_parent.get(construct.construct_id or "", ())
-        if child.start.y == construct.start.y
-    ]
-    if construct.inside_dangling_span and children:
-        return row_y, min(child.start.x for child in children), construct.end.x, 1
-    return row_y, construct.start.x, construct.end.x, 0
-
-
-def _legacy_replayed_construct_order(
-    layout: LayoutPage,
-    rendered: list[tuple[LayoutConstruct, list[SvgElement]]],
-) -> list[LayoutConstruct]:
-    semantic = _source_voice_path_replay(layout, rendered)
-    if semantic is not None:
-        return semantic
-    return _cumulative_source_voice_replay(layout, rendered)
-
-
-def _cumulative_source_voice_replay(
-    layout: LayoutPage,
-    rendered: list[tuple[LayoutConstruct, list[SvgElement]]],
-) -> list[LayoutConstruct]:
-    """Replay late constructs in cumulative source-voice batches.
-
-    Hidden-row constructs occur once at the front. Visible constructs are grouped by
-    parsed source voice, sorted within each batch by row and anchor geometry, and
-    cumulatively replayed in row order.
-    """
-    hidden_ids = {id(event) for event in layout.hidden_events}
-    hidden_constructs = sorted(
-        (construct for construct, _ in rendered if id(construct.start) in hidden_ids),
-        key=_slur_row_sort_key,
-    )
-    batches: dict[int, list[LayoutConstruct]] = {}
-    for construct, _ in rendered:
-        if id(construct.start) in hidden_ids:
+    hidden = {id(event) for event in layout.hidden_events}
+    groups: dict[int, list[_RenderedConstruct]] = {}
+    priority: dict[int, float] = {}
+    single_pass: list[_RenderedConstruct] = []
+    for construct, elements in rendered:
+        start = construct.start
+        once = _construct_is_dsb_owned(construct) if by_source else id(start) in hidden
+        if once:
+            single_pass.append((construct, elements))
             continue
-        source_line = construct.start.event.span.start.line
-        source_voice = max(1, layout.source_voice_by_line.get(source_line, 0))
-        batches.setdefault(source_voice, []).append(construct)
+        line = start.event.span.start.line
+        voice = labels[line] if by_source else max(1, labels.get(line, 0))
+        key = line if by_source else start.y
+        priority[voice] = min(priority.get(voice, key), key)
+        groups.setdefault(voice, []).append((construct, elements))
 
-    ordered_batches = sorted(
-        batches.values(), key=lambda items: min(construct.start.y for construct in items)
-    )
-    row_base_ys = _slur_row_base_ys(layout)
+    # Nested DSB material and fallback batches keep the closing order of dangling spans.
+    close_first = not by_source or any(c.semantic_parent_id for c, _ in single_pass)
 
-    for batch in ordered_batches:
-        children_by_parent: dict[str, list[LayoutConstruct]] = {}
-        for construct in batch:
-            if construct.semantic_parent_id is not None:
-                children_by_parent.setdefault(construct.semantic_parent_id, []).append(
-                    construct
-                )
-        batch.sort(
-            key=lambda construct: _batch_slur_row_sort_key(
-                construct, children_by_parent, row_base_ys
-            )
-        )
+    def position(pair: _RenderedConstruct) -> tuple[int, float, float]:
+        c = pair[0]
+        # Stacked fragments share a line even when their vertical coordinates differ.
+        x = c.end.x if close_first and c.inside_dangling_span else c.start.x
+        return c.start.line, x, c.end.x
 
-    return _replay_batches(hidden_constructs, ordered_batches)
-
-
-def _replay_batches(
-    single_pass: list[LayoutConstruct], batches: list[list[LayoutConstruct]]
-) -> list[LayoutConstruct]:
-    """Each successive source voice repeats all preceding batches in order."""
-    result = list(single_pass)
-    prefix: list[LayoutConstruct] = []
-    for batch in batches:
-        prefix.extend(batch)
+    result = sorted(single_pass, key=position)
+    prefix: list[_RenderedConstruct] = []
+    for voice in sorted(groups, key=priority.__getitem__):
+        prefix.extend(sorted(groups[voice], key=position))
         result.extend(prefix)
     return result
-
-
-def _source_voice_path_replay(
-    layout: LayoutPage,
-    rendered: list[tuple[LayoutConstruct, list[SvgElement]]],
-) -> list[LayoutConstruct] | None:
-    """Replay eligible late slurs by first tie-bearing source voice.
-
-    Return None for unverified topologies so their existing replay remains intact.
-    Source declaration identity is parser-owned; layout voice indices are not stable
-    across systems. Endpoint and visual-only constructs use the same ordinary stream;
-    DSB-owned constructs remain one-pass before it. A verified parallel DSB child
-    topology can also preserve a same-row shared-end child before its endpoint
-    parent. See the E6a2, E9a, and E11g controls.
-    """
-    if not rendered or not layout.source_voice_by_line:
-        return None
-    groups: dict[int, list[LayoutConstruct]] = {}
-    single_pass: list[LayoutConstruct] = []
-    first_source_line: dict[int, int] = {}
-    endpoint_construct_ids: set[str] = set()
-    for construct, elements in rendered:
-        if _construct_is_dsb_owned(construct):
-            if not _source_voice_replay_dsb_item_is_eligible(layout, construct, elements):
-                return None
-            single_pass.append(construct)
-            continue
-        if not _source_voice_replay_topology_is_eligible(layout, construct, elements):
-            return None
-        if construct.construct_id is not None and _construct_elements_are_endpoint_slurs(elements):
-            endpoint_construct_ids.add(construct.construct_id)
-        source_line = construct.start.event.span.start.line
-        voice = layout.source_voice_by_line[source_line]
-        groups.setdefault(voice, []).append(construct)
-        first_source_line[voice] = min(first_source_line.get(voice, source_line), source_line)
-    if len(groups) < 2:
-        return None
-    single_pass.sort(key=_slur_row_sort_key)
-    source_kinds_by_line: dict[int, set[str | None]] = {}
-    for construct in single_pass:
-        source_kinds_by_line.setdefault(
-            construct.start.event.span.start.line, set()
-        ).add(construct.source_kind)
-    source_order_lines = {
-        source_line
-        for source_line, source_kinds in source_kinds_by_line.items()
-        if len(source_kinds) == 1
-    }
-    # Source-owned snapshots retain source-occurrence bucket order. Within
-    # each bucket, the reference uses visual row and anchor order.
-    has_children = _source_voice_replay_has_parallel_dsb_children(single_pass)
-    for bucket in groups.values():
-        if source_order_lines.intersection(
-            construct.start.event.span.start.line for construct in bucket
-        ):
-            _order_dsb_source_line_constructs(bucket, source_order_lines)
-        else:
-            bucket.sort(key=_slur_row_sort_key)
-        if has_children:
-            _move_shared_end_children_before_endpoint_parents(
-                bucket,
-                endpoint_construct_ids,
-            )
-    buckets = [groups[v] for v in sorted(groups, key=first_source_line.__getitem__)]
-    return _replay_batches(single_pass, buckets)
-
-
-def _order_dsb_source_line_constructs(
-    bucket: list[LayoutConstruct],
-    source_order_lines: set[int],
-) -> None:
-    """Keep DSB-sharing source lines ordered without changing other rows."""
-    by_line: dict[int, list[LayoutConstruct]] = {}
-    for construct in bucket:
-        by_line.setdefault(construct.start.event.span.start.line, []).append(construct)
-    for line, group in by_line.items():
-        if line not in source_order_lines:
-            group.sort(key=_slur_row_sort_key)
-    # Stable sort preserves the first occurrence when geometry ties.
-    ordered = sorted(by_line.values(), key=lambda group: min(map(_slur_row_sort_key, group)))
-    bucket[:] = [construct for group in ordered for construct in group]
-
-
-def _source_voice_replay_has_parallel_dsb_children(
-    single_pass: list[LayoutConstruct],
-) -> bool:
-    """Return whether DSB replay includes source-owned child constructs."""
-    return any(construct.semantic_parent_id is not None for construct in single_pass)
-
-
-def _move_shared_end_children_before_endpoint_parents(
-    bucket: list[LayoutConstruct],
-    endpoint_construct_ids: set[str],
-) -> None:
-    """Keep same-row shared-end child paths before their endpoint parent."""
-    for child in tuple(bucket):
-        parent_id = child.semantic_parent_id
-        if parent_id not in endpoint_construct_ids:
-            continue
-        parent = next(
-            (construct for construct in bucket if construct.construct_id == parent_id),
-            None,
-        )
-        if parent is None:
-            continue
-        if sum(
-            construct.semantic_parent_id == parent_id for construct in bucket
-        ) != 1:
-            continue
-        if (
-            child.start.y != parent.start.y
-            or child.end.event.index != parent.end.event.index
-        ):
-            continue
-        child_index = bucket.index(child)
-        parent_index = bucket.index(parent)
-        if child_index > parent_index:
-            bucket.pop(child_index)
-            bucket.insert(parent_index, child)
 
 
 def _source_voice_replay_topology_is_eligible(
@@ -322,17 +136,6 @@ def _construct_is_dsb_owned(construct: LayoutConstruct) -> bool:
         block in {"dsb", "dsb-hidden"}
         for block in (construct.start.block, construct.end.block)
     )
-
-
-def _source_voice_replay_dsb_item_is_eligible(
-    layout: LayoutPage,
-    construct: LayoutConstruct,
-    elements: list[SvgElement],
-) -> bool:
-    """Return whether a DSB construct is safe to emit once before replay."""
-    if not _construct_is_dsb_owned(construct):
-        return False
-    return _source_voice_replay_topology_is_eligible(layout, construct, elements)
 
 
 def _construct_elements_are_slur_paths(elements: list[SvgElement]) -> bool:
