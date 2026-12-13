@@ -26,7 +26,6 @@ from octopus.render.layout_engine.rows.sparse_projection import (
 from ....parser.ast import MusicTokenKind
 from .alternating_union import apply_alternating_four_voice_policies
 from .authority import build_shared_authority_state
-from .dotted_policy import apply_shared_dotted_system_reserve
 from .grid_projection_plans import (
     build_dsb_shadow_grid_projection_plan,
     build_grid_owned_projection_plan,
@@ -137,10 +136,7 @@ def run_shared_system_pipeline(
         uses_single_lyric_rhythm_grid=single_rhythm,
         preserve_compound_dual_verse_terminal_reserve=preserve_terminal,
     )
-    profiles, widths = apply_shared_dotted_system_reserve(
-        rows, authority.profiles, authority.reconciled_widths,
-        lyric_text_by_voice=lyrics, time_sig=metrics.time_sig,
-    )
+    profiles, widths = authority.profiles, authority.reconciled_widths
     phrase = apply_phrase_pattern_policies(
         rows, profiles, widths,
         left=left,

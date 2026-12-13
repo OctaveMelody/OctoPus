@@ -162,7 +162,7 @@ def _model_segment(
     Collects the chain-kind events of the given segment ordinal from every row,
     aligns them by onset, and returns the segment's modeled (start, end) x span or
     None when the segment has no chainable content in this system."""
-    placed_by_onset = _zone_columns(rows, segments_by_row, ordinal, trailing=True)
+    placed_by_onset = _zone_columns(rows, segments_by_row, ordinal)
     if placed_by_onset is None:
         return None
     union_onsets = sorted(placed_by_onset)

@@ -1,33 +1,8 @@
-"""Shared constants and helpers for the DSB union note-group column grid.
+"""Beat-onset columns for trailing DSB blocks and hidden-row measure grouping.
 
-The trailing (block runs to the row's final barline) and mid-row (block ends
-earlier) shapes both lay their systems on a union of beat-onset columns; this
-module holds the width units, event-kind sets, small step helpers, and the
-onset collector. The trailing pass also tracks structural ties in column maxima.
-
-DSB policy index (item 50 — where to look when DSB behavior needs rework):
-
-Foundation
-  dsb_union_common      width units, event-kind sets, step helpers, OnsetMaxTracker
-  dsb_gap_reserves      barline-gap widening for every row of a system that contains
-                        a {dsb} block (imported by nearly all other passes)
-
-Shape-specific width passes (one REF-decoded shape each)
-  dsb_trailing_widths   block runs anchor → final barline
-  dsb_midrow_steps      mid-row step measurement (feeds the widths pass)
-  dsb_midrow_widths     block closes before the final barline
-  dsb_multiblock_rows   multi-block systems: row/measure splitting + continuation stacks
-  dsb_multiblock_widths multi-block shared measure-column grid (+ hook_grid_rejected gate)
-
-Continuation layer (visible rows around a voice's {dsb} block)
-  dsb_continuation_widths shared beat-onset column grid for the visible rows
-  dsb_continuation_snap   ghosts block content spanning the final barline; snaps columns
-
-Call order in projection: trailing-dsb sustain reserve → gap reserves →
-``compute_dsb_continuation_widths`` (dispatches to the trailing / mid-row / multi-block
-shape passes above) → ``hook_grid_rejected`` gate (multi-block hook anchor check; a
-divergent offset keeps legacy widths) → … → ``snap_dsb_continuation_columns``. Each
-module's docstring cites its oracle probe record.
+After the gap reserves, dsb_continuation_widths tries the trailing grid first.
+The multi-block grid splits rows into measures separately and checks the hook
+anchor before projection.
 """
 
 from __future__ import annotations
@@ -55,13 +30,10 @@ _CHAIN_KINDS = frozenset(
 _PLACED_KINDS = _CHAIN_KINDS | frozenset({MusicTokenKind.EXTENSION})
 
 
-
 def _zone_columns(
     rows: list[list[LayoutEvent]],
     segments: list[list[list[int]]],
     ordinal: int,
-    *,
-    trailing: bool = False,
 ) -> dict[Fraction, list[tuple[int, int, LayoutEvent]]] | None:
     """Index one zone by exact beat, preserving each row and source event index."""
     placed: dict[Fraction, list[tuple[int, int, LayoutEvent]]] = {}
@@ -78,12 +50,11 @@ def _zone_columns(
             placed.setdefault(beat, []).append((voice, index, item))
             beat += event_duration_fraction(item.event)
         totals.add(beat)
-    # Only trailing blocks require equal durations and a non-extension owner
-    # for each beat. Mid-row and crossing groups may have unequal totals.
-    if trailing and (len(totals) != 1 or any(
+    # Every beat needs a non-extension owner and all rows must finish together.
+    if len(totals) != 1 or any(
         not any(item.event.kind in _CHAIN_KINDS for _, _, item in column)
         for column in placed.values()
-    )):
+    ):
         return None
     return placed or None
 

@@ -13,7 +13,6 @@ from ..intrinsic.builder import build_legacy_intrinsic_profile
 from ..streams import dsb_stream_beat_unit, first_meter
 from .dsb_gap_reserves import two_owner_trailing_dsb_topology
 from .dsb_union_common import _measure_groups
-from .overlapping_dsb_hidden import apply_overlapping_dsb_hidden_accidental_release
 from .projection import SharedProjectionPlan
 
 _INTRINSIC_ACCIDENTAL_RESERVE = 3.6
@@ -90,11 +89,6 @@ def reproject_hidden_dsb_events(
             if measure and measure[-1].event.kind == MusicTokenKind.BARLINE:
                 previous_barline_x = measure[-1].x
         _apply_two_owner_hidden_accidental_release(items, plan=plan)
-        apply_overlapping_dsb_hidden_accidental_release(
-            items,
-            plan=plan,
-            visible_row=visible_row,
-        )
 
 
 def _apply_two_owner_hidden_accidental_release(

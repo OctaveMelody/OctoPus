@@ -17,18 +17,12 @@ from octopus.render.layout_engine.rows.projection import project_interval_prefix
 from octopus.render.layout_engine.spacing.system_spacing import VOICE_GROUP_GUTTER
 
 from ....parser.ast import MusicTokenKind
-from .crossing_union_widths import (
-    compute_crossing_union_widths,
-    union_grid_repositions_events,
-)
 from .dotted_tail_alignment import align_elevated_dotted_tail_subdivision
-from .dsb_continuation_snap import snap_dsb_continuation_columns
 from .dsb_continuation_widths import compute_dsb_continuation_widths
 from .dsb_gap_reserves import apply_dsb_gap_reserves
 from .dsb_multiblock_widths import hook_grid_rejected
 from .grace_alignment import align_host_local_grace_measure_onsets
 from .models import SharedProjectionPlan, SharedProjectionRequest
-from .overlapping_dsb_widths import compute_overlapping_dsb_widths
 from .shared_grace import (
     shared_grace_cursor_width,
     shared_grace_denominator_adjustment,
@@ -71,37 +65,16 @@ def build_shared_projection_plan(
         _apply_shared_dsb_nested_tie_reserves(row, row_interval_widths)
         for row, row_interval_widths in zip(rows, base_widths, strict=True)
     ]
-    # DSB continuation systems lay every visible row on the shared union
-    # note-group column grid instead of the reconciled legacy widths (see
-    # dsb_continuation_widths for the oracle-verified rules).  The overlapping
-    # mixed-closure topology uses a separate source-derived column mapping,
-    # but retains the legacy denominator so its compression scale remains
-    # unchanged.
-    legacy_reconciled_widths = reconciled_widths
     dsb_union_widths = compute_dsb_continuation_widths(rows)
-    crossing_union_widths = (
-        None if dsb_union_widths is not None else compute_crossing_union_widths(rows)
-    )
-    overlapping_widths = None
     if dsb_union_widths is not None:
         reconciled_widths = dsb_union_widths[0]
-    else:
-        overlapping_widths = compute_overlapping_dsb_widths(rows, reconciled_widths)
-        if overlapping_widths is not None:
-            reconciled_widths = overlapping_widths
-    denominator_widths = (
-        legacy_reconciled_widths
-        if overlapping_widths is not None
-        else reconciled_widths
-    )
-    uses_midrow_dsb_grid = dsb_union_widths is not None and dsb_union_widths[2]
     mixed_origin_authority_index = (
         next(index for index, row in enumerate(rows) if row[0].x != request.left)
         if policy.mixed_origin_four_voice_grid
         else None
     )
     leading_pickup_slot_width = (
-        denominator_widths[mixed_origin_authority_index][0]
+        reconciled_widths[mixed_origin_authority_index][0]
         if mixed_origin_authority_index is not None
         and reconciled_widths[mixed_origin_authority_index]
         else 0.0
@@ -129,7 +102,7 @@ def build_shared_projection_plan(
             )
         )
         for denominator_row_widths, profile in zip(
-            denominator_widths, profiles, strict=True
+            reconciled_widths, profiles, strict=True
         )
     )
     uses_widest_compound_denominator = uses_widest_compound_lyric_denominator(
@@ -182,24 +155,13 @@ def build_shared_projection_plan(
         denominator -= 9.0
     right = float(request.metrics.width - request.metrics.margin_right + 3)
     scale_numerator = right - request.left - fixed_grace_width
-    if not uses_midrow_dsb_grid:
+    if dsb_union_widths is None or not dsb_union_widths[2]:
         scale_numerator += 14.0
     if dsb_union_widths is not None:
         denominator = dsb_union_widths[1]
         profile_denominators = (denominator,) * len(rows)
-    elif crossing_union_widths is not None and union_grid_repositions_events(
-        [tuple(widths) for widths in reconciled_widths],
-        list(crossing_union_widths[0]),
-        scale_numerator=scale_numerator,
-        legacy_denominator=denominator,
-        union_denominator=crossing_union_widths[1],
-    ):
-        reconciled_widths = list(crossing_union_widths[0])
-        denominator = crossing_union_widths[1]
-        profile_denominators = (denominator,) * len(rows)
     if denominator <= 0:
         return None
-    right = float(request.metrics.width - request.metrics.margin_right + 3)
     scale = scale_numerator / denominator
     if policy.uses_shared_first_onset_grace_anchor:
         shared_anchor_offset = policy.first_onset_grace_anchor_width
@@ -210,7 +172,6 @@ def build_shared_projection_plan(
     else:
         shared_anchor_offset = 0.0
     if hook_grid_rejected(dsb_union_widths, rows, scale, shared_anchor_offset):
-        # See hook_grid_rejected: a divergent hook offset keeps legacy widths.
         return None
     return SharedProjectionPlan(
         request=request,
@@ -223,9 +184,7 @@ def build_shared_projection_plan(
         uses_measure_origin_spacing=(
             policy.uses_compact_four_voice_grid or request.origin_offset > VOICE_GROUP_GUTTER
         ),
-        dsb_union_grid=(
-            dsb_union_widths is not None or overlapping_widths is not None
-        ),
+        dsb_union_grid=dsb_union_widths is not None,
     )
 
 
@@ -310,11 +269,6 @@ def project_shared_system(plan: SharedProjectionPlan) -> None:
                 measure_left = next_measure_left
                 measure_start = index
         row[-1].x = right
-    if not plan.dsb_union_grid:
-        # The union note-group grid already places every DSB-continuation row
-        # on the shared columns; the legacy snap would re-fit them onto the
-        # authority row's table and undo the pre-anchor placement.
-        snap_dsb_continuation_columns(plan)
     align_host_local_grace_measure_onsets(plan)
     align_elevated_dotted_tail_subdivision(plan)
     _stamp_projection_scale(plan)

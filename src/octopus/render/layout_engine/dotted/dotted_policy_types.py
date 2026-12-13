@@ -71,33 +71,8 @@ class SourceIntervalAdjustment:
         return self.adjusted_width - self.expected_width
 
 
-@dataclass(frozen=True, slots=True)
-class SharedDottedSystemReserve:
-    """Measured source-owned adjustments for one DSB shared-grid family."""
-
-    retentions: tuple[SourceIntervalAdjustment, ...]
-    additions: tuple[SourceIntervalAdjustment, ...]
-    denominator_event_key: SourceEventKey
-    expected_denominator: float
-    final_denominator: float
-
-    def __post_init__(self) -> None:
-        if len(self.retentions) != 3 or len(self.additions) != 2:
-            raise ValueError("shared dotted system reserve has an invalid owner count")
-        all_keys = tuple(item.event_key for item in (*self.retentions, *self.additions))
-        if len(set(all_keys)) != len(all_keys):
-            raise ValueError("shared dotted system reserve keys must be unique")
-        if not isfinite(self.expected_denominator) or not isfinite(self.final_denominator):
-            raise ValueError("shared dotted system denominators must be finite")
-
-    @property
-    def denominator_change(self) -> float:
-        return self.final_denominator - self.expected_denominator
-
-
 __all__ = [
     "DottedSecondEndingRelease",
-    "SharedDottedSystemReserve",
     "SourceIntervalAdjustment",
     "SourceIntervalRetention",
 ]
