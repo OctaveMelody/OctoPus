@@ -30,8 +30,15 @@ class DecorationPlacement:
 
 
 _ORNAMENT_CLEARANCE = {
-    "sby": 12, "sby+": 12, "xby": 12, "xby+": 12,
-    "zy": 10, "dy": 12, "hx": 8, "cy": 8, "cy+": 8,
+    "sby": 12,
+    "sby+": 12,
+    "xby": 12,
+    "xby+": 12,
+    "zy": 10,
+    "dy": 12,
+    "hx": 8,
+    "cy": 8,
+    "cy+": 8,
 }
 
 
@@ -74,7 +81,10 @@ def decoration_placement(
         if event.raw.endswith(">"):
             return DecorationPlacement(x_offset=-25.0, y_offset=-18 - ornament_clearance)
         return DecorationPlacement(
-            y_offset=-3 - ornament_clearance - 8 * upper_clearance_levels(
+            y_offset=-3
+            - ornament_clearance
+            - 8
+            * upper_clearance_levels(
                 event,
                 starts_upper_span=starts_upper_span,
             )
@@ -88,22 +98,6 @@ def decoration_placement(
         stacked_offset = max((_ORNAMENT_CLEARANCE.get(mark, 0) for mark in decorations), default=0)
         return DecorationPlacement(y_offset=-8 * positive_octaves - stacked_offset)
     return DecorationPlacement()
-
-
-def event_accessory_item_elements(
-    item: LayoutEvent,
-    event: MusicEvent,
-    *,
-    include_decorations: bool,
-) -> list[SvgElement]:
-    """Build the accessory/decorative elements for one event."""
-
-    if include_decorations:
-        return event_decoration_item_elements(item, event, phase="all")
-    return [
-        *event_pitch_accessory_item_elements(item, event),
-        *event_augmentation_dot_item_elements(item, event),
-    ]
 
 
 def event_pitch_accessory_item_elements(
@@ -125,13 +119,15 @@ def event_pitch_accessory_item_elements(
     if not high:
         y += 1 + 4 * event.duration_slashes
     for offset in range(abs(event.octave)):
-        elements.append(use_element(
-            "yingao_gao" if high else "yingao_di",
-            x=_format_reference_number(x),
-            y=y + (-8 if high else 6) * offset,
-            layer="accessory",
-            source_event_index=event.index,
-        ))
+        elements.append(
+            use_element(
+                "yingao_gao" if high else "yingao_di",
+                x=_format_reference_number(x),
+                y=y + (-8 if high else 6) * offset,
+                layer="accessory",
+                source_event_index=event.index,
+            )
+        )
     if "ykh" in event.decorations:
         return elements
     accidental_element = _accidental_item_element(item, event)
@@ -188,9 +184,7 @@ def event_augmentation_dot_item_elements(
     ]
 
 
-def _decoration_element(
-    item: LayoutEvent, event: MusicEvent, decoration: str
-) -> SvgElement | None:
+def _decoration_element(item: LayoutEvent, event: MusicEvent, decoration: str) -> SvgElement | None:
     glyph: str | None
     if decoration == "zkh":
         glyph = left_parenthesis_glyph_id(item, event)
@@ -261,21 +255,9 @@ def event_dynamic_decoration_item_elements(
 def ordered_decorations(decorations: tuple[str, ...]) -> tuple[str, ...]:
     """Keep opening hooks before closing hooks and other decorations."""
 
-    ordered = sorted(
-        enumerate(decorations),
-        key=lambda item: decoration_order_key(item[1], item[0]),
-    )
-    return tuple(decoration for _index, decoration in ordered)
-
-
-def decoration_order_key(decoration: str, index: int) -> tuple[int, int]:
-    if decoration == "zkh":
-        return (0, index)
-    if decoration == "ykh":
-        return (1, index)
-    if decoration == "yc":
-        return (3, index)
-    return (2, index)
+    # Python's stable sort keeps source order among marks of equal priority.
+    priority = {"zkh": 0, "ykh": 1, "yc": 3}
+    return tuple(sorted(decorations, key=lambda mark: priority.get(mark, 2)))
 
 
 def is_dynamic_decoration(decoration: str) -> bool:
@@ -286,34 +268,16 @@ def is_dynamic_decoration(decoration: str) -> bool:
 def left_parenthesis_glyph_id(item: LayoutEvent, event: MusicEvent) -> str:
     if item.block in {"bz", "bz-hidden"}:
         return "kuohu_zuo_bian"
-    accessory_glyph_id = event_glyph_id_for_accessory(item, event)
-    if event.pitch is not None and accessory_glyph_id.startswith("shuzi_b_bian_"):
-        return "kuohu_zuo_bian"
     return "kuohu_zuo"
-
-
-def event_glyph_id_for_accessory(item: LayoutEvent, event: MusicEvent) -> str:
-    if item.block in {"bz", "bz-hidden"} and event.kind in {
-        MusicTokenKind.NOTE,
-        MusicTokenKind.REST,
-        MusicTokenKind.RHYTHM_NOTE,
-        MusicTokenKind.HIDDEN_REST,
-    }:
-        pitch = event.pitch if event.pitch is not None else 0
-        return f"shuzi_b_bian_{pitch}"
-    return ""
 
 
 __all__ = [
     "DecorationPlacement",
     "decoration_placement",
-    "decoration_order_key",
-    "event_accessory_item_elements",
     "event_augmentation_dot_item_elements",
     "event_decoration_item_elements",
     "event_deferred_accidental_item_elements",
     "event_dynamic_decoration_item_elements",
-    "event_glyph_id_for_accessory",
     "event_pitch_accessory_item_elements",
     "is_dynamic_decoration",
     "left_parenthesis_glyph_id",

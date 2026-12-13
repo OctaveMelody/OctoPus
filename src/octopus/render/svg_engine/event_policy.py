@@ -8,59 +8,47 @@ from octopus.render.core.layout_types import LayoutEvent, LayoutPage
 
 from ...parser.ast import MusicTokenKind
 
+_DSB = {"dsb-hidden", "dsb-hidden-tail"}
+_PITCHES = {MusicTokenKind.NOTE, MusicTokenKind.REST, MusicTokenKind.RHYTHM_NOTE}
 
-def dsb_close_barline(
-    layout: LayoutPage,
-    anchor: LayoutEvent,
-) -> tuple[LayoutEvent | None, bool]:
-    """Return the last DSB tail on the anchor row and whether it is internal."""
-    row = [
-        item
-        for item in (*layout.events, *layout.hidden_events)
-        if item.voice == anchor.voice and item.line == anchor.line
+
+def dsb_close_barline(layout: LayoutPage, anchor: LayoutEvent) -> tuple[LayoutEvent | None, bool]:
+    """Find the last DSB tail after the anchor and whether a later bar follows."""
+
+    def position(item: LayoutEvent) -> tuple[int, int]:
+        return item.slot, item.event.index
+
+    bars = [
+        i
+        for i in (*layout.events, *layout.hidden_events)
+        if i.voice == anchor.voice
+        and i.line == anchor.line
+        and i.event.kind == MusicTokenKind.BARLINE
     ]
-    tails = [
-        item
-        for item in row
-        if item.event.kind == MusicTokenKind.BARLINE
-        and item.block == "dsb-tail"
-        and (item.slot, item.event.index) > (anchor.slot, anchor.event.index)
-    ]
-    if not tails:
+    closer = max((i for i in bars if i.block == "dsb-tail"), key=position, default=None)
+    if closer is None or position(closer) <= position(anchor):
         return None, False
-    closer = max(tails, key=lambda item: (item.slot, item.event.index))
-    last_barline = max(
-        (item for item in row if item.event.kind == MusicTokenKind.BARLINE),
-        key=lambda item: (item.slot, item.event.index),
-    )
-    return closer, closer is not last_barline
+    return closer, closer is not max(bars, key=position)
 
 
 def is_hidden_block_endpoint_barline(layout: LayoutPage, item: LayoutEvent) -> bool:
-    if item.block not in {"dsb-hidden", "dsb-hidden-tail"}:
+    event = item.event
+    if (
+        item.block not in _DSB
+        or event.kind != MusicTokenKind.BARLINE
+        or not has_construct_role(event, "block", "end")
+    ):
         return False
-    if item.event.kind != MusicTokenKind.BARLINE:
-        return False
-    if not any(":block:" in role and role.endswith(":end") for role in item.event.construct_roles):
-        return False
-    construct_ids = set(item.event.construct_ids)
-    construct = next(
-        (
-            candidate
-            for candidate in layout.constructs
-            if candidate.kind == "block" and candidate.construct_id in construct_ids
-        ),
-        None,
-    )
-    if construct is None:
-        return False
-    closer, is_internal = dsb_close_barline(layout, construct.start)
-    return (
-        is_internal
-        and closer is not None
-        and closer.line == item.line
-        and closer.slot == item.stream_slot
-    )
+    for c in layout.constructs:
+        if c.kind == "block" and c.construct_id in event.construct_ids:
+            closer, internal = dsb_close_barline(layout, c.start)
+            return (
+                internal
+                and closer is not None
+                and closer.line == item.line
+                and closer.slot == item.stream_slot
+            )
+    return False
 
 
 def effective_event_audio(
@@ -68,33 +56,40 @@ def effective_event_audio(
     item: LayoutEvent,
     previous_musical_by_event_id: dict[int, LayoutEvent | None],
 ) -> str | None:
-    event = item.event
-    if item.block in {"dsb-hidden", "dsb-hidden-tail"}:
+    """A hidden voice sounds independently unless a tie or visible echo owns it."""
+    e = item.event
+    if item.block in _DSB:
         if is_hidden_internal_tie_end(layout, item) or is_hidden_slur_echoed_visibly(layout, item):
             return "0"
-        return hidden_dsb_audio(layout, item)
-    if event.audio == "0" and is_audible_replayed_tie_inside_slur(layout, item):
-        return pitch_audio(event)
-    if event.audio == "0" and is_dsb_replayed_tie_end(layout, item):
-        return pitch_audio(event)
-    if event.audio == "0" and is_dotted_overlapping_tie_continuation(item):
-        return pitch_audio(event)
-    if is_repeated_parenthesized_note(item, previous_musical_by_event_id):
+        return pitch_audio(e) if e.pitch is not None and e.audio == "0" else e.audio
+    if e.audio == "0" and (
+        is_dotted_overlapping_tie_continuation(item) or _replayed_tie(layout, item)
+    ):
+        return pitch_audio(e)
+    prior = previous_musical_by_event_id.get(id(item))
+    if prior and _continues_pitch(prior.event, e):
         return "0"
-    if is_repeated_tuplet_close(item, previous_musical_by_event_id):
-        return "0"
-    if is_same_pitch_slur_continuation(item, previous_musical_by_event_id):
-        return "0"
-    return event.audio
+    return e.audio
 
 
-def hidden_dsb_audio(layout: LayoutPage, item: LayoutEvent) -> str | None:
-    event = item.event
-    if event.pitch is None:
-        return event.audio
-    if event.audio != "0":
-        return event.audio
-    return pitch_audio(event)
+def _continues_pitch(prev: MusicEvent, e: MusicEvent) -> bool:
+    if (prev.pitch, prev.octave) != (e.pitch, e.octave):
+        return False
+    if (
+        ")" in e.code
+        and prev.span.start.line == e.span.start.line
+        and has_construct_role(e, "bracket", "inside")
+    ):
+        return True
+    endings = construct_ids_for_role(e, "tuplet", "end")
+    if endings and endings & construct_ids_for_role(prev, "tuplet", "inside"):
+        return True
+    return (
+        e.pitch is not None
+        and e.audio not in {None, "", "0"}
+        and e.kind == prev.kind
+        and has_construct_role(e, "slur", "end")
+    )
 
 
 def pitch_audio(event: MusicEvent) -> str:
@@ -104,66 +99,58 @@ def pitch_audio(event: MusicEvent) -> str:
     return f"{event.pitch}{suffix}"
 
 
-def is_dsb_replayed_tie_end(layout: LayoutPage, item: LayoutEvent) -> bool:
-    if item.event.pitch is None:
-        return False
-    if not (
-        has_construct_role(item.event, "tie", "end")
-        or has_construct_role(item.event, "tie", "single")
-    ):
-        return False
-    if has_construct_role(item.event, "slur", "inside"):
-        return False
-    if not after_hidden_dsb_segment_on_source_line(layout, item):
-        return False
-    # Only a rhythm replayed from the hidden voice restarts tied-note audio.
-    # Unrelated ties later on the same source row retain their normal silence.
-    visible_ties = construct_ids_for_role(item.event, "tie", "end") | construct_ids_for_role(
-        item.event, "tie", "single"
+def _hidden_end(layout: LayoutPage, line: int) -> int | None:
+    return max(
+        (
+            h.event.span.end.column
+            for h in layout.hidden_events
+            if h.block in _DSB and h.event.span.start.line == line
+        ),
+        default=None,
     )
+
+
+def _same_note(a: MusicEvent, b: MusicEvent) -> bool:
+    return a.kind == b.kind and a.pitch == b.pitch and a.octave == b.octave
+
+
+def _replayed_tie(layout: LayoutPage, item: LayoutEvent) -> bool:
+    e = item.event
+    ends = construct_ids_for_role(e, "tie", "end")
+    visible = ends | construct_ids_for_role(e, "tie", "single")
+    if not visible:
+        return False
+    line = e.span.start.line
+    end = _hidden_end(layout, line)
+    if end is None or e.span.start.column <= end:
+        return False
     hidden = [
-        candidate for candidate in layout.hidden_events
-        if candidate.block in {"dsb-hidden", "dsb-hidden-tail"}
-        and candidate.voice == item.voice
-        and candidate.event.span.start.line == item.event.span.start.line
+        h
+        for h in layout.hidden_events
+        if h.block in _DSB and h.voice == item.voice and h.event.span.start.line == line
     ]
-    hidden_ties = {
-        construct_id for candidate in hidden
-        for construct_id in construct_ids_for_role(candidate.event, "tie", "end")
-    }
-    return any(
-        _tie_rhythm(layout.events, visible_id) == _tie_rhythm(hidden, hidden_id)
-        for visible_id in visible_ties for hidden_id in hidden_ties
+    if has_construct_role(e, "slur", "inside"):
+        return bool(ends) and not any(
+            _same_note(h.event, e) and has_construct_role(h.event, "tie", "end") for h in hidden
+        )
+    # Outside a slur only replaying a hidden rhythm can restart a tied note.
+    return e.pitch is not None and any(
+        _tie_rhythm(layout.events, v) == _tie_rhythm(hidden, t)
+        for v in visible
+        for h in hidden
+        for t in construct_ids_for_role(h.event, "tie", "end")
     )
 
 
 def _tie_rhythm(
-    events: list[LayoutEvent], construct_id: str,
+    events: list[LayoutEvent],
+    construct_id: str,
 ) -> tuple[tuple[MusicTokenKind, DurationValue | None], ...]:
     """Compare a local tie's note durations, extensions and barlines across voices."""
     return tuple(
         (item.event.kind, item.event.duration)
-        for item in events if construct_id in item.event.construct_ids
-    )
-
-
-def is_audible_replayed_tie_inside_slur(layout: LayoutPage, item: LayoutEvent) -> bool:
-    event = item.event
-    if not has_construct_role(event, "tie", "end") or not has_construct_role(
-        event, "slur", "inside"
-    ):
-        return False
-    if not after_hidden_dsb_segment_on_source_line(layout, item):
-        return False
-    return not any(
-        candidate.block in {"dsb-hidden", "dsb-hidden-tail"}
-        and candidate.voice == item.voice
-        and candidate.event.span.start.line == event.span.start.line
-        and candidate.event.kind == event.kind
-        and candidate.event.pitch == event.pitch
-        and candidate.event.octave == event.octave
-        and has_construct_role(candidate.event, "tie", "end")
-        for candidate in layout.hidden_events
+        for item in events
+        if construct_id in item.event.construct_ids
     )
 
 
@@ -193,34 +180,25 @@ def is_hidden_slur_echoed_visibly(layout: LayoutPage, item: LayoutEvent) -> bool
     ):
         return False
     source_line = event.span.start.line
-    hidden_end = max(
+    end = _hidden_end(layout, source_line)
+    if end is None:
+        return False
+    visible = min(
         (
-            candidate.event.span.end.column
-            for candidate in layout.hidden_events
-            if candidate.block in {"dsb-hidden", "dsb-hidden-tail"}
-            and candidate.event.span.start.line == source_line
+            i.event
+            for i in layout.events
+            if i.voice == item.voice
+            and i.event.span.start.line == source_line
+            and i.event.span.start.column > end
+            and _same_note(event, i.event)
         ),
+        key=lambda e: e.span.start.column,
         default=None,
     )
-    if hidden_end is None:
-        return False
-    visible_same_pitch = sorted(
-        (
-            candidate
-            for candidate in layout.events
-            if candidate.voice == item.voice
-            and candidate.event.span.start.line == source_line
-            and candidate.event.span.start.column > hidden_end
-            and candidate.event.kind == event.kind
-            and candidate.event.pitch == event.pitch
-            and candidate.event.octave == event.octave
-        ),
-        key=lambda candidate: candidate.event.span.start.column,
-    )
-    if not visible_same_pitch:
+    if visible is None:
         return False
     return not any(
-        has_construct_role(visible_same_pitch[0].event, kind, role)
+        has_construct_role(visible, kind, role)
         for kind in ("tie", "slur")
         for role in ("start", "inside", "end", "single")
     )
@@ -228,42 +206,7 @@ def is_hidden_slur_echoed_visibly(layout: LayoutPage, item: LayoutEvent) -> bool
 
 def is_dotted_overlapping_tie_continuation(item: LayoutEvent) -> bool:
     event = item.event
-    return event.duration_dots > 0 and len(
-        construct_ids_for_role(event, "tie", "inside")
-    ) >= 2
-
-
-def is_repeated_parenthesized_note(
-    item: LayoutEvent,
-    previous_musical_by_event_id: dict[int, LayoutEvent | None],
-) -> bool:
-    event = item.event
-    previous = previous_musical_by_event_id.get(id(item))
-    if previous is None or ")" not in event.code:
-        return False
-    if event.span.start.line != previous.event.span.start.line:
-        return False
-    if event.pitch != previous.event.pitch or event.octave != previous.event.octave:
-        return False
-    if not has_construct_role(event, "bracket", "inside"):
-        return False
-    return True
-
-
-def is_repeated_tuplet_close(
-    item: LayoutEvent,
-    previous_musical_by_event_id: dict[int, LayoutEvent | None],
-) -> bool:
-    event = item.event
-    previous = previous_musical_by_event_id.get(id(item))
-    if previous is None or not has_construct_role(event, "tuplet", "end"):
-        return False
-    if event.pitch != previous.event.pitch or event.octave != previous.event.octave:
-        return False
-    return bool(
-        construct_ids_for_role(event, "tuplet", "end")
-        & construct_ids_for_role(previous.event, "tuplet", "inside")
-    )
+    return event.duration_dots > 0 and len(construct_ids_for_role(event, "tie", "inside")) >= 2
 
 
 def construct_ids_for_role(event: MusicEvent, kind: str, role: str) -> set[str]:
@@ -272,39 +215,6 @@ def construct_ids_for_role(event: MusicEvent, kind: str, role: str) -> set[str]:
         for value in event.construct_roles
         if f":{kind}:" in value and value.endswith(f":{role}")
     }
-
-
-def is_same_pitch_slur_continuation(
-    item: LayoutEvent,
-    previous_musical_by_event_id: dict[int, LayoutEvent | None],
-) -> bool:
-    event = item.event
-    if event.pitch is None or event.audio in {None, "", "0"}:
-        return False
-    if not has_construct_role(event, "slur", "end"):
-        return False
-    previous = previous_musical_by_event_id.get(id(item))
-    if previous is None:
-        return False
-    return (
-        previous.event.kind == event.kind
-        and previous.event.pitch == event.pitch
-        and previous.event.octave == event.octave
-    )
-
-
-def after_hidden_dsb_segment_on_source_line(layout: LayoutPage, item: LayoutEvent) -> bool:
-    line = item.event.span.start.line
-    hidden_end = max(
-        (
-            hidden.event.span.end.column
-            for hidden in layout.hidden_events
-            if hidden.block in {"dsb-hidden", "dsb-hidden-tail"}
-            and hidden.event.span.start.line == line
-        ),
-        default=None,
-    )
-    return hidden_end is not None and item.event.span.start.column > hidden_end
 
 
 def previous_visible_musical_by_layout_event(
@@ -317,11 +227,7 @@ def previous_visible_musical_by_layout_event(
         if item.event.kind == MusicTokenKind.EXTENSION:
             previous_by_voice[item.voice] = None
             continue
-        if item.event.kind in {
-            MusicTokenKind.NOTE,
-            MusicTokenKind.REST,
-            MusicTokenKind.RHYTHM_NOTE,
-        }:
+        if item.event.kind in _PITCHES:
             previous_by_voice[item.voice] = item
     return result
 
@@ -336,11 +242,7 @@ def has_construct_role(event: MusicEvent, kind: str, role: str) -> bool:
 def event_glyph_id(layout: LayoutPage, item: LayoutEvent) -> str | None:
     event = item.event
     if item.block in {"bz", "bz-hidden"}:
-        if event.kind in {
-            MusicTokenKind.NOTE,
-            MusicTokenKind.REST,
-            MusicTokenKind.RHYTHM_NOTE,
-        }:
+        if event.kind in _PITCHES:
             pitch = event.pitch if event.pitch is not None else 0
             digit = "x" if event.kind == MusicTokenKind.RHYTHM_NOTE else str(pitch)
             return f"shuzi_{layout.metrics.note_font}_bian_{digit}"
@@ -366,7 +268,7 @@ def event_render_code(layout: LayoutPage, item: LayoutEvent) -> str:
     ):
         return ""
     code = item.event.code
-    if item.block in {"dsb-hidden", "dsb-hidden-tail"}:
+    if item.block in _DSB:
         code = code_with_hidden_annotation(layout, item, code)
         code = code_with_suppressed_hidden_slur_start(layout, item, code)
     return code
@@ -384,7 +286,7 @@ def code_with_suppressed_hidden_slur_start(
     item: LayoutEvent,
     code: str,
 ) -> str:
-    previous_item = previous_hidden_event_on_source_line(layout, item)
+    previous_item = _hidden_neighbor(layout, item, -1)
     if previous_item is None:
         return code
     if not is_suppressed_dsb_hidden_slur_rest(layout, previous_item):
@@ -399,7 +301,7 @@ def is_suppressed_dsb_hidden_slur_rest(layout: LayoutPage, item: LayoutEvent) ->
         return False
     if not item.event.code.startswith("8"):
         return False
-    next_item = next_hidden_event_on_source_line(layout, item)
+    next_item = _hidden_neighbor(layout, item, 1)
     return (
         next_item is not None
         and next_item.event.kind == MusicTokenKind.NOTE
@@ -411,38 +313,19 @@ def is_suppressed_dsb_hidden_slur_rest(layout: LayoutPage, item: LayoutEvent) ->
     )
 
 
-def previous_hidden_event_on_source_line(
-    layout: LayoutPage,
-    item: LayoutEvent,
-) -> LayoutEvent | None:
-    candidates = [
-        hidden_item
-        for hidden_item in layout.hidden_events
-        if hidden_item.block == item.block
-        and hidden_item.event.span.start.line == item.event.span.start.line
-        and hidden_item.event.span.start.offset < item.event.span.start.offset
-    ]
-    return max(
-        candidates,
-        key=lambda hidden_item: hidden_item.event.span.start.offset,
-        default=None,
-    )
+def _hidden_neighbor(layout: LayoutPage, item: LayoutEvent, direction: int) -> LayoutEvent | None:
+    start = item.event.span.start
 
+    def distance(h: LayoutEvent) -> int:
+        return direction * (h.event.span.start.offset - start.offset)
 
-def next_hidden_event_on_source_line(
-    layout: LayoutPage,
-    item: LayoutEvent,
-) -> LayoutEvent | None:
-    candidates = [
-        hidden_item
-        for hidden_item in layout.hidden_events
-        if hidden_item.block == item.block
-        and hidden_item.event.span.start.line == item.event.span.start.line
-        and hidden_item.event.span.start.offset > item.event.span.start.offset
-    ]
     return min(
-        candidates,
-        key=lambda hidden_item: hidden_item.event.span.start.offset,
+        (
+            h
+            for h in layout.hidden_events
+            if h.block == item.block and h.event.span.start.line == start.line and distance(h) > 0
+        ),
+        key=distance,
         default=None,
     )
 

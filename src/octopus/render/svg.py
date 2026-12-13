@@ -39,13 +39,10 @@ from .svg_engine.graces import (
     _grace_render_plan,
     _uses_catalog_grace_glyphs,
 )
-from .svg_engine.header import header_elements as _header_elements
-from .svg_engine.page import render_page_body_elements as _assemble_page_body_elements
+from .svg_engine.page import page_streams
 from .svg_engine.pipeline import render_svg_document as _render_svg_document
-from .svg_engine.score_stream import _score_stream_elements
 from .svg_engine.serialize import SerializationProfile
 from .svg_engine.serialize import render_svg_element as _serialize_svg_element
-from .svg_engine.types import GraceRenderPlan
 
 _wrap_html = wrap_html
 
@@ -78,9 +75,7 @@ def render_score_model_pages(
 ) -> list[str]:
     """Render only the requested pages in the caller's requested order."""
     _validate_render_options(export_mode, serialization_profile)
-    custom_elements = (
-        _safe_custom_elements if export_mode == "safe-source" else _custom_elements
-    )
+    custom_elements = _safe_custom_elements if export_mode == "safe-source" else _custom_elements
     rendered: list[str] = []
     for page_index in page_indices:
         if type(page_index) is not int or not 0 <= page_index < len(model.pages):
@@ -163,16 +158,9 @@ def render_page_body_elements(
         raise ValueError("browser-dom requires serialized pages; use render_score_model()")
     layout = layout_page(model, page_index)
     grace_plan = _grace_render_plan(model, layout, page_index)
-    custom_elements = (
-        _safe_custom_elements if export_mode == "safe-source" else _custom_elements
-    )
-    return _render_page_body_elements(
-        model,
-        layout,
-        page_index,
-        grace_plan,
-        custom_elements=custom_elements,
-    )
+    custom_elements = _safe_custom_elements if export_mode == "safe-source" else _custom_elements
+    body, _ = page_streams(model, layout, page_index, grace_plan, custom_elements=custom_elements)
+    return body
 
 
 def _render_page(
@@ -185,16 +173,8 @@ def _render_page(
 ) -> str:
     metrics = layout.metrics
     grace_plan = _grace_render_plan(model, layout, page_index)
-    body_elements = _render_page_body_elements(
+    body_elements, defs_body_elements = page_streams(
         model, layout, page_index, grace_plan, custom_elements=custom_elements
-    )
-    defs_body_elements = _render_page_body_elements(
-        model,
-        layout,
-        page_index,
-        grace_plan,
-        custom_elements=custom_elements,
-        score_stream_elements=_score_stream_elements_for_defs,
     )
     background, *score_elements = body_elements
     definitions = _render_defs(
@@ -226,35 +206,6 @@ def _validate_render_options(
         raise ValueError(f"Unknown serialization profile: {serialization_profile!r}")
 
 
-def _render_page_body_elements(
-    model: ScoreModel,
-    layout: LayoutPage,
-    page_index: int,
-    grace_plan: GraceRenderPlan,
-    *,
-    score_stream_elements: Callable[
-        [LayoutPage, GraceRenderPlan], list[SvgElement]
-    ] = _score_stream_elements,
-    custom_elements: Callable[[ScoreModel, int], list[SvgElement]] = _custom_elements,
-) -> list[SvgElement]:
-    return _assemble_page_body_elements(
-        model,
-        layout,
-        page_index,
-        grace_plan,
-        header_elements=_header_elements,
-        score_stream_elements=score_stream_elements,
-        custom_elements=custom_elements,
-    )
-
-
-def _score_stream_elements_for_defs(
-    layout: LayoutPage,
-    grace_plan: GraceRenderPlan,
-) -> list[SvgElement]:
-    return _score_stream_elements(layout, grace_plan, accessory_order="legacy")
-
-
 def _render_defs(
     body_elements: list[SvgElement],
     extra_defs: tuple[str, ...] = (),
@@ -272,8 +223,7 @@ def _render_defs(
             if re.fullmatch(r"shuzi_[abc]_(?:bian_)?(?:[0-9]|x)", glyph_id):
                 without_id = xml.replace(f'id="{glyph_id}"', "", 1)
                 available_defs[glyph_id] = (
-                    f'<g id="{glyph_id}" transform="scale({scale_text})">'
-                    f"{without_id}</g>"
+                    f'<g id="{glyph_id}" transform="scale({scale_text})">{without_id}</g>'
                 )
     # Semantic placeholders intentionally draw no ink but still need valid use targets.
     available_defs.update(
@@ -373,9 +323,7 @@ def render_jps(
                         "schema_version": 2,
                         "owner": "render_jps",
                         "files": sorted(current),
-                        "hashes": {
-                            name: sha256_file(staging / name) for name in sorted(current)
-                        },
+                        "hashes": {name: sha256_file(staging / name) for name in sorted(current)},
                     },
                     indent=2,
                 )

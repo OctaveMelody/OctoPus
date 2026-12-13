@@ -20,45 +20,32 @@ from .primitives import attrs as _attrs
 from .primitives import text_element as _text_element
 from .primitives import use_element as _use_element
 
-
-def _mark_elements(layout: LayoutPage) -> list[SvgElement]:
-    elements: list[SvgElement] = []
-    for mark in layout.marks:
-        if mark.placement == "ending-label":
-            continue
-        if _inline_time_signature(mark) is not None:
-            continue
-        if _is_standalone_glyph_decoration_mark(mark):
-            continue
-        elements.extend(_mark_element(mark))
-    return elements
+_Host = tuple[int, int, int]
 
 
-def _standalone_decoration_marks_by_host(
+def _meter_marks(layout: LayoutPage) -> dict[_Host, LayoutMark]:
+    return {
+        (m.host.voice, m.host.line, m.host.slot): m
+        for m in layout.marks
+        if _inline_time_signature(m) is not None
+    }
+
+
+def _marks_by_host(
     layout: LayoutPage,
-) -> dict[tuple[int, int, int], tuple[LayoutMark, ...]]:
-    grouped: dict[tuple[int, int, int], list[LayoutMark]] = {}
+) -> tuple[dict[_Host, list[SvgElement]], dict[_Host, list[SvgElement]]]:
+    decorations: dict[_Host, list[SvgElement]] = {}
+    local: dict[_Host, list[SvgElement]] = {}
     for mark in layout.marks:
         if _is_standalone_glyph_decoration_mark(mark):
-            grouped.setdefault((mark.host.voice, mark.host.line, mark.host.slot), []).append(mark)
-    return {host_key: tuple(items) for host_key, items in grouped.items()}
-
-
-def _mark_elements_by_host(
-    layout: LayoutPage,
-) -> dict[tuple[int, int, int], tuple[SvgElement, ...]]:
-    grouped: dict[tuple[int, int, int], list[SvgElement]] = {}
-    for mark in layout.marks:
-        if mark.placement == "ending-label":
+            group = decorations
+        elif mark.placement == "ending-label" or _inline_time_signature(mark) is not None:
             continue
-        if _inline_time_signature(mark) is not None:
-            continue
-        if _is_standalone_glyph_decoration_mark(mark):
-            continue
-        grouped.setdefault((mark.host.voice, mark.host.line, mark.host.slot), []).extend(
-            _mark_element(mark)
-        )
-    return {host_key: tuple(items) for host_key, items in grouped.items()}
+        else:
+            group = local
+        h = mark.host
+        group.setdefault((h.voice, h.line, h.slot), []).extend(_mark_element(mark))
+    return decorations, local
 
 
 def _inline_time_signature_x(mark: LayoutMark, layout: LayoutPage) -> float:
@@ -97,34 +84,28 @@ def _inline_time_signature_x(mark: LayoutMark, layout: LayoutPage) -> float:
 
 
 def _next_row_event(layout: LayoutPage, host: LayoutEvent) -> LayoutEvent | None:
-    row = [
-        item
-        for item in layout.events
-        if item.page_index == host.page_index and item.line == host.line
-    ]
-    for item in sorted(row, key=lambda candidate: candidate.x):
-        if (
-            item is not host
-            and item.x > host.x + GEOMETRY_EPSILON
-            and item.event.kind
+    return min(
+        (
+            i
+            for i in layout.events
+            if i.page_index == host.page_index
+            and i.line == host.line
+            and i.x > host.x + GEOMETRY_EPSILON
+            and i.event.kind
             in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE, MusicTokenKind.REST}
-        ):
-            return item
-    return None
+        ),
+        key=lambda i: i.x,
+        default=None,
+    )
 
 
 def _is_standalone_glyph_decoration_mark(mark: LayoutMark) -> bool:
-    if (
-        mark.event.kind == MusicTokenKind.DECORATION
-        and bool(mark.event.decorations)
-        and mark.event.decorations[0] == "ykh"
-    ):
-        return True
-    return (
-        mark.event.kind == MusicTokenKind.DECORATION
-        and bool(mark.event.decorations)
-        and get_decoration_glyph(mark.event.decorations[0]) is not None
-        and not is_dynamic_decoration(mark.event.decorations[0])
+    e = mark.event
+    if e.kind != MusicTokenKind.DECORATION or not e.decorations:
+        return False
+    first = e.decorations[0]
+    return first == "ykh" or (
+        get_decoration_glyph(first) is not None and not is_dynamic_decoration(first)
     )
 
 
@@ -138,52 +119,26 @@ def _inline_time_signature_elements(
     numerator, denominator = signature
     x = _inline_time_signature_x(mark, layout)
     y = mark.host.y
-    elements: list[RenderElement] = []
-    for digit in numerator:
-        elements.append(
-            RenderElement(
-                glyph_id=f"linshi_paihao_shuzi_{digit}",
-                code=None,
-                time=None,
-                audio=None,
-                x=x,
-                y=float(int(y - 10)),
-                notepos=None,
-                source_event_index=mark.host.event.index,
-                layer="inline-time-signature",
-                construct_ids=mark.event.construct_ids,
-            )
-        )
-    elements.append(
-        RenderElement(
-            glyph_id="linshi_paihao_fenxian",
+
+    def glyph(name: str, dy: int) -> RenderElement:
+        return RenderElement(
+            glyph_id="linshi_paihao_" + name,
             code=None,
             time=None,
             audio=None,
             x=x,
-            y=float(int(y)),
+            y=float(int(y + dy)),
             notepos=None,
             source_event_index=mark.host.event.index,
             layer="inline-time-signature",
             construct_ids=mark.event.construct_ids,
         )
-    )
-    for digit in denominator:
-        elements.append(
-            RenderElement(
-                glyph_id=f"linshi_paihao_shuzi_{digit}",
-                code=None,
-                time=None,
-                audio=None,
-                x=x,
-                y=float(int(y + 10)),
-                notepos=None,
-                source_event_index=mark.host.event.index,
-                layer="inline-time-signature",
-                construct_ids=mark.event.construct_ids,
-            )
-        )
-    return elements
+
+    return [
+        *(glyph("shuzi_" + d, -10) for d in numerator),
+        glyph("fenxian", 0),
+        *(glyph("shuzi_" + d, 10) for d in denominator),
+    ]
 
 
 def score_text_attrs(dy: float) -> tuple[tuple[str, str], ...]:
@@ -215,86 +170,59 @@ def score_text_clearance_levels(event: MusicEvent) -> int:
     """
 
     participates_in_upper_span = any(
-        any(part in {"tie", "slur"} for part in role.split(":"))
-        for role in event.construct_roles
+        any(part in {"tie", "slur"} for part in role.split(":")) for role in event.construct_roles
     )
     return max(event.octave, 0) + int(participates_in_upper_span)
 
 
 def _mark_element(mark: LayoutMark) -> list[SvgElement]:
-    event = mark.event
-    if event.kind == MusicTokenKind.DECORATION and event.decorations == ("sbf",):
+    event, host = mark.event, mark.host
+    decoration = (
+        event.decorations[0]
+        if event.kind == MusicTokenKind.DECORATION and event.decorations
+        else None
+    )
+    if decoration == "sbf" and len(event.decorations) == 1:
         return []
-    if (event.kind == MusicTokenKind.DECORATION and event.decorations
-            and event.decorations[0] in {"fine", "dc"}
-            and mark.host.event.kind != MusicTokenKind.BARLINE):
+    if decoration in {"fine", "dc"} and host.event.kind != MusicTokenKind.BARLINE:
         return []
-    x = mark.host.x
-    # Above-note labels use the reference's 24px optical clearance from the
-    # host baseline on every page profile; the host row already carries the
-    # page-specific vertical spacing.
-    y = mark.host.y - 24
-    if mark.placement == "ending-label":
-        text = event.value or event.raw.strip('"')
-        return [
-            _text_element(
-                x=_format_reference_number(x + 10),
-                y=_format_reference_number(mark.host.y - 9),
-                text=text,
-                layer="mark",
-                source_event_index=event.index,
-                construct_ids=event.construct_ids,
-                extra_attrs=_attrs(
-                    ("text-anchor", "start"),
-                    ("font-size", "12"),
-                    ("data-construct", "ending-label"),
-                ),
+    ending = mark.placement == "ending-label"
+    if decoration and not ending:
+        hook = decoration == "ykh"
+        glyph = "kuohu_you" if hook else get_decoration_glyph(decoration)
+        if glyph:
+            placement = decoration_placement(
+                host.event,
+                decoration,
+                decorations=tuple(dict.fromkeys((*host.event.decorations, *event.decorations))),
+                starts_upper_span=mark.starts_upper_span,
             )
-        ]
-    if event.kind == MusicTokenKind.DECORATION and event.decorations:
-        decoration = event.decorations[0]
-        host_decorations = tuple(
-            dict.fromkeys((*mark.host.event.decorations, *event.decorations))
-        )
-        placement = decoration_placement(
-            mark.host.event,
-            decoration,
-            decorations=host_decorations,
-            starts_upper_span=mark.starts_upper_span,
-        )
-        if event.decorations[0] == "ykh":
             return [
                 _use_element(
-                    "kuohu_you",
-                    x=_format_reference_number(mark.host.x),
-                    y=int(mark.host.y) + placement.y_offset,
+                    glyph,
+                    x=_format_reference_number(host.x if hook else host.x + placement.x_offset),
+                    y=int(host.y) + placement.y_offset,
                     layer="decoration",
                     source_event_index=event.index,
+                    construct_ids=() if hook else event.construct_ids,
                 )
             ]
-        glyph_id = get_decoration_glyph(event.decorations[0])
-        if glyph_id:
-            return [
-                _use_element(
-                    glyph_id,
-                    x=_format_reference_number(x + placement.x_offset),
-                    y=int(mark.host.y) + placement.y_offset,
-                    layer="decoration",
-                    source_event_index=event.index,
-                    construct_ids=event.construct_ids,
-                )
-            ]
-    text = event.value or event.raw.strip('"')
-    clearance = score_text_clearance_levels(mark.host.event)
+    # Ending labels sit by the bar. Ordinary annotations clear the upper note lane.
+    if ending:
+        attrs = _attrs(
+            ("text-anchor", "start"), ("font-size", "12"), ("data-construct", "ending-label")
+        )
+    else:
+        attrs = score_text_attrs(4.026 - 8 * score_text_clearance_levels(host.event))
     return [
         _text_element(
-            x=_format_reference_number(x - 6),
-            y=_format_reference_number(y),
-            text=text,
+            x=_format_reference_number(host.x + (10 if ending else -6)),
+            y=_format_reference_number(host.y - (9 if ending else 24)),
+            text=event.value or event.raw.strip('"'),
             layer="mark",
             source_event_index=event.index,
             construct_ids=event.construct_ids,
-            extra_attrs=score_text_attrs(4.026 - 8 * clearance),
+            extra_attrs=attrs,
         )
     ]
 
@@ -304,9 +232,8 @@ __all__ = [
     "_inline_time_signature_elements",
     "_is_standalone_glyph_decoration_mark",
     "_mark_element",
-    "_mark_elements",
-    "_mark_elements_by_host",
+    "_marks_by_host",
     "score_text_attrs",
     "score_text_clearance_levels",
-    "_standalone_decoration_marks_by_host",
+    "_meter_marks",
 ]

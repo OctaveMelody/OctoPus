@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Literal
-
 from octopus.render.core.elements import SvgElement
 from octopus.render.core.layout_types import LayoutEvent, LayoutPage
 
@@ -23,41 +21,28 @@ from .construct_stream import (
     _late_ending_construct_elements,
 )
 from .duration_lines import hairpin_line_elements as _hairpin_line_elements
-from .event_stream import _event_item_elements, _previous_visible_musical_by_layout_event
+from .event_policy import previous_visible_musical_by_layout_event
+from .event_stream import _event_item_elements
 from .graces import _grace_elements_by_host
 from .lyrics import lyrics_by_host as _lyrics_by_host
-from .marks import (
-    _inline_time_signature,
-    _mark_element,
-    _mark_elements_by_host,
-    _standalone_decoration_marks_by_host,
-)
+from .marks import _marks_by_host, _meter_marks
 from .types import GraceRenderPlan
 
-_HIDDEN_VISUAL_ACCESSORY_BLOCKS = frozenset(
-    {"bz-hidden", "dsb-hidden", "dsb-hidden-tail"}
-)
+_HIDDEN_VISUAL_ACCESSORY_BLOCKS = frozenset({"bz-hidden", "dsb-hidden", "dsb-hidden-tail"})
 
 
 def _score_stream_elements(
     layout: LayoutPage,
     grace_plan: GraceRenderPlan,
-    *,
-    accessory_order: Literal["legacy", "visual"] = "visual",
-) -> list[SvgElement]:
+) -> tuple[list[SvgElement], list[SvgElement]]:
+    """Render once. Definitions visit visible accessory groups before hidden ones."""
     elements: list[SvgElement] = []
     lyrics_by_host = _lyrics_by_host(layout)
-    decoration_marks_by_host = _standalone_decoration_marks_by_host(layout)
-    local_marks_by_host = _mark_elements_by_host(layout)
+    decoration_marks_by_host, local_marks_by_host = _marks_by_host(layout)
     graces_by_host = _grace_elements_by_host(grace_plan)
     block_constructs_after_event = _block_construct_elements_by_event(layout)
-    previous_musical_by_event_id = _previous_visible_musical_by_layout_event(layout)
-    marks_by_host = {
-        (mark.host.voice, mark.host.line, mark.host.slot): mark
-        for mark in layout.marks
-        if _inline_time_signature(mark) is not None
-    }
-    emitted_lyric_hosts: set[tuple[int, int, int]] = set()
+    previous = previous_visible_musical_by_layout_event(layout)
+    meters = _meter_marks(layout)
     hidden_by_line: dict[int, list[LayoutEvent]] = {}
     for item in layout.hidden_events:
         if item.block not in {"bz-hidden", "dsb-hidden", "dsb-hidden-tail"}:
@@ -68,9 +53,7 @@ def _score_stream_elements(
     emitted_hidden_event_ids: set[int] = set()
 
     def emit_event(item: LayoutEvent) -> None:
-        elements.extend(
-            _event_item_elements(layout, item, marks_by_host, previous_musical_by_event_id)
-        )
+        elements.extend(_event_item_elements(layout, item, meters, previous))
         elements.extend(block_constructs_after_event.get(id(item), ()))
 
     def emit_hidden_events(hidden_items: list[LayoutEvent]) -> None:
@@ -98,9 +81,7 @@ def _score_stream_elements(
         )
         emit_hidden_events(ready_hidden)
         emit_event(item)
-        if host_key not in emitted_lyric_hosts:
-            elements.extend(lyrics_by_host.get(host_key, ()))
-            emitted_lyric_hosts.add(host_key)
+        elements.extend(lyrics_by_host.pop(host_key, ()))
     emit_hidden_events(
         [item for item in layout.hidden_events if id(item) not in emitted_hidden_event_ids]
     )
@@ -117,33 +98,37 @@ def _score_stream_elements(
     visual_items.extend(
         entry for entry in hidden_items if entry[0].block not in _HIDDEN_VISUAL_ACCESSORY_BLOCKS
     )
-    accessory_items = visible_items + hidden_items if accessory_order == "legacy" else visual_items
-
-    for item, is_hidden, _index in accessory_items:
-        host_key = (item.voice, item.line, item.slot)
-        elements.extend(event_pitch_accessory_item_elements(item, item.event))
-        elements.extend(event_decoration_item_elements(item, item.event, phase="opening"))
-        elements.extend(event_augmentation_dot_item_elements(item, item.event))
-        if not is_hidden:
-            for mark in decoration_marks_by_host.get(host_key, ()):
-                elements.extend(_mark_element(mark))
-        elements.extend(event_decoration_item_elements(item, item.event, phase="deferred"))
-        elements.extend(event_deferred_accidental_item_elements(item, item.event))
-        if not is_hidden:
-            elements.extend(graces_by_host.get(host_key, ()))
-    elements.extend(_late_construct_elements(layout))
+    # Use occurrence indices so repeated notes keep distinct accessory groups.
+    prefix = elements.copy()
+    groups: dict[tuple[bool, int], list[SvgElement]] = {}
+    for item, hidden, index in visual_items:
+        host = (item.voice, item.line, item.slot)
+        group = event_pitch_accessory_item_elements(item, item.event)
+        group.extend(event_decoration_item_elements(item, item.event, phase="opening"))
+        group.extend(event_augmentation_dot_item_elements(item, item.event))
+        if not hidden:
+            group.extend(decoration_marks_by_host.get(host, ()))
+        group.extend(event_decoration_item_elements(item, item.event, phase="deferred"))
+        group.extend(event_deferred_accidental_item_elements(item, item.event))
+        if not hidden:
+            group.extend(graces_by_host.get(host, ()))
+        groups[hidden, index] = group
+        elements.extend(group)
+    for _, hidden, index in visible_items + hidden_items:
+        prefix.extend(groups[hidden, index])
+    suffix = _late_construct_elements(layout)
     for item, _is_hidden, _index in visual_items:
         host_key = (item.voice, item.line, item.slot)
         if not _is_hidden:
-            elements.extend(local_marks_by_host.get(host_key, ()))
-        elements.extend(event_dynamic_decoration_item_elements(item, item.event))
-    elements.extend(_late_ending_construct_elements(layout))
+            suffix.extend(local_marks_by_host.get(host_key, ()))
+        suffix.extend(event_dynamic_decoration_item_elements(item, item.event))
+    suffix.extend(_late_ending_construct_elements(layout))
     # Hairpins close the body: the reference emits every wedge after all late
     # dynamics, marks, and ending fragments (verified on CITL p2, Edelweiss
     # All p1 and Hulunbuir p4 — the last hairpin line is the final body
     # element before the custom group).
-    elements.extend(_hairpin_line_elements(layout))
-    return elements
+    suffix.extend(_hairpin_line_elements(layout))
+    return elements + suffix, prefix + suffix
 
 
 def _hidden_stream_sort_key(item: LayoutEvent) -> tuple[int, float, float, int]:
@@ -159,34 +144,23 @@ def _extend_ready_bz_hidden_group(
 ) -> list[LayoutEvent]:
     """Keep a ready BZ musical segment contiguous before its visible twin."""
 
-    ready_bz = [
-        item
-        for item in ready_hidden
-        if item.block == "bz-hidden" and item.event.kind != MusicTokenKind.BARLINE
-    ]
-    if not ready_bz:
+    def musical(item: LayoutEvent) -> bool:
+        return item.block == "bz-hidden" and item.event.kind != MusicTokenKind.BARLINE
+
+    if not any(musical(i) and id(i) in emitted_hidden_event_ids for i in line_events):
         return ready_hidden
-    has_emitted_bz_segment = any(
-        item.block == "bz-hidden"
-        and item.event.kind != MusicTokenKind.BARLINE
-        and id(item) in emitted_hidden_event_ids
-        for item in line_events
-    )
-    if not has_emitted_bz_segment:
-        return ready_hidden
-    first_ready_index = min(line_events.index(item) for item in ready_bz)
-    extended = list(ready_hidden)
-    ready_ids = {id(item) for item in extended}
-    for hidden_item in line_events[first_ready_index + 1 :]:
-        if hidden_item.block != "bz-hidden":
-            break
-        if hidden_item.event.kind == MusicTokenKind.BARLINE:
-            break
-        hidden_id = id(hidden_item)
-        if hidden_id not in emitted_hidden_event_ids and hidden_id not in ready_ids:
-            extended.append(hidden_item)
-            ready_ids.add(hidden_id)
-    return extended
+    ready = {id(i) for i in ready_hidden}
+    extending = False
+    for item in line_events:
+        if not musical(item):
+            if extending:
+                break
+        elif id(item) in ready:
+            extending = True
+        elif extending and id(item) not in emitted_hidden_event_ids:
+            ready_hidden.append(item)
+            ready.add(id(item))
+    return ready_hidden
 
 
 def _accessory_stream_sort_key(
