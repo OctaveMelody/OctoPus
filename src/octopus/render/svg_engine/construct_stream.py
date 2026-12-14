@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from decimal import Decimal
 from fractions import Fraction
 
 from octopus.render.core.elements import SvgElement, _format_reference_number
@@ -20,19 +19,13 @@ from ..core.source_timing import duration_fraction, project_source_onset, source
 from .construct_emission import late_construct_emission_plan
 from .constructs import _block_brace, _construct_element, _ending_label_element, _line_element
 from .event_policy import dsb_close_barline as _dsb_close_barline
+from .header import _dy
 from .nested_slurs import resolve_nested_slur_lanes
 from .primitives import text_element as _text_element
 from .primitives import use_element as _use_element
 
 _DSB_CLOSE_BRACE_BARLINE_CLEARANCE = 8.0
 _RenderedConstruct = tuple[LayoutConstruct, list[SvgElement]]
-
-
-def _construct_elements(layout: LayoutPage) -> list[SvgElement]:
-    elements: list[SvgElement] = []
-    for construct in layout.constructs:
-        elements.extend(_construct_element(construct, layout.metrics))
-    return elements
 
 
 def _early_construct_elements(layout: LayoutPage) -> list[SvgElement]:
@@ -109,10 +102,16 @@ def _source_voice_replay_topology_is_eligible(
     """Return whether a late slur has the verified page-local topology."""
     start, end = construct.start, construct.end
     if construct.kind == "tuplet":
-        if not _construct_elements_are_tuplet(elements):
+        if not (
+            len(elements) == 2 and elements[0].tag == "path" and elements[1].tag == "use"
+            and _href(elements[1]).startswith("#lianyin_shuzi_")
+        ):
             return False
     elif construct.kind == "slur" and construct.source_kind in {"tie", "slur"}:
-        if not _construct_elements_are_replayable_slurs(elements):
+        if not (
+            _construct_elements_are_slur_paths(elements)
+            or _construct_elements_are_endpoint_slurs(elements)
+        ):
             return False
     else:
         return False
@@ -145,45 +144,22 @@ def _construct_elements_are_slur_paths(elements: list[SvgElement]) -> bool:
     )
 
 
-def _construct_elements_are_tuplet(elements: list[SvgElement]) -> bool:
-    """Return whether the elements form a visible tuplet arc and label."""
-    if len(elements) != 2 or elements[0].tag != "path" or elements[1].tag != "use":
-        return False
-    href = dict(elements[1].attrs).get("href") or dict(elements[1].attrs).get("xlink:href")
-    return href is not None and href.startswith("#lianyin_shuzi_")
-
-
-def _construct_elements_are_replayable_slurs(elements: list[SvgElement]) -> bool:
-    """Return whether a construct is an ordinary path or endpoint slur stream."""
-    return _construct_elements_are_slur_paths(elements) or _construct_elements_are_endpoint_slurs(
-        elements
-    )
+def _href(element: SvgElement) -> str:
+    attrs = dict(element.attrs)
+    return attrs.get("href") or attrs.get("xlink:href", "")
 
 
 def _construct_elements_are_endpoint_slurs(elements: list[SvgElement]) -> bool:
-    """Return whether elements form one complete renderer endpoint-slur stream."""
-    glyphs = [
-        (
-            dict(element.attrs).get("href", "")
-            or dict(element.attrs).get("xlink:href", "")
-        ).removeprefix("#")
-        for element in elements
-        if element.tag == "use"
-    ]
-    if not all(element.tag in {"use", "line"} for element in elements):
+    """Recognize a single cap, a horizontal line, or a complete pair of endpoints."""
+    if any(e.tag not in {"use", "line"} for e in elements):
         return False
-    if len(elements) == 1:
-        attributes = dict(elements[0].attrs)
-        if elements[0].tag == "use":
-            return glyphs[0] in {"lianyinxian_zuo", "lianyinxian_you"}
-        return elements[0].tag == "line" and attributes.get("stroke-width") == "1.2"
-    if len(elements) == 2:
-        return len(glyphs) == 1 and glyphs[0] in {"lianyinxian_zuo", "lianyinxian_you"}
-    return (
-        len(elements) in {3, 4}
-        and len(glyphs) == 2
-        and set(glyphs) == {"lianyinxian_zuo", "lianyinxian_you"}
-    )
+    caps = {"lianyinxian_zuo", "lianyinxian_you"}
+    glyphs = [_href(e).removeprefix("#") for e in elements if e.tag == "use"]
+    if len(elements) == 1 and not glyphs:
+        return dict(elements[0].attrs).get("stroke-width") == "1.2"
+    if len(elements) <= 2:
+        return len(glyphs) == 1 and glyphs[0] in caps
+    return len(elements) in (3, 4) and len(glyphs) == 2 and set(glyphs) == caps
 
 
 def _late_ending_construct_elements(layout: LayoutPage) -> list[SvgElement]:
@@ -403,7 +379,7 @@ def _voice_caption_elements(layout: LayoutPage) -> list[SvgElement]:
                 text=caption.text,
                 layer="construct",
                 extra_attrs=(
-                    ("dy", _caption_dy(layout.metrics.lyric_size)),
+                    ("dy", _dy(0.3355, layout.metrics.lyric_size)),
                     ("text-anchor", "end"),
                     ("fill", "#101010"),
                     ("font-size", str(layout.metrics.lyric_size)),
@@ -413,9 +389,6 @@ def _voice_caption_elements(layout: LayoutPage) -> list[SvgElement]:
         )
     return elements
 
-def _caption_dy(font_size: int) -> str:
-    text = format(Decimal("0.3355") * font_size, "f")
-    return text.rstrip("0").rstrip(".") if "." in text else text
 
 def _voice_brace_elements(brace: LayoutVoiceBrace) -> list[SvgElement]:
     elements = [

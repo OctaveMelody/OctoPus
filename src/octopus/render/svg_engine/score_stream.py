@@ -23,7 +23,6 @@ from .construct_stream import (
 from .duration_lines import hairpin_line_elements as _hairpin_line_elements
 from .event_policy import previous_visible_musical_by_layout_event
 from .event_stream import _event_item_elements
-from .graces import _grace_elements_by_host
 from .lyrics import lyrics_by_host as _lyrics_by_host
 from .marks import _marks_by_host, _meter_marks
 from .types import GraceRenderPlan
@@ -39,13 +38,12 @@ def _score_stream_elements(
     elements: list[SvgElement] = []
     lyrics_by_host = _lyrics_by_host(layout)
     decoration_marks_by_host, local_marks_by_host = _marks_by_host(layout)
-    graces_by_host = _grace_elements_by_host(grace_plan)
     block_constructs_after_event = _block_construct_elements_by_event(layout)
     previous = previous_visible_musical_by_layout_event(layout)
     meters = _meter_marks(layout)
     hidden_by_line: dict[int, list[LayoutEvent]] = {}
     for item in layout.hidden_events:
-        if item.block not in {"bz-hidden", "dsb-hidden", "dsb-hidden-tail"}:
+        if item.block not in _HIDDEN_VISUAL_ACCESSORY_BLOCKS:
             continue
         hidden_by_line.setdefault(item.line, []).append(item)
     for line_events in hidden_by_line.values():
@@ -98,9 +96,10 @@ def _score_stream_elements(
     visual_items.extend(
         entry for entry in hidden_items if entry[0].block not in _HIDDEN_VISUAL_ACCESSORY_BLOCKS
     )
-    # Use occurrence indices so repeated notes keep distinct accessory groups.
+    # Keep definitions in occurrence order even when visual order interleaves rows.
     prefix = elements.copy()
     groups: dict[tuple[bool, int], list[SvgElement]] = {}
+    late_marks: list[SvgElement] = []
     for item, hidden, index in visual_items:
         host = (item.voice, item.line, item.slot)
         group = event_pitch_accessory_item_elements(item, item.event)
@@ -111,22 +110,17 @@ def _score_stream_elements(
         group.extend(event_decoration_item_elements(item, item.event, phase="deferred"))
         group.extend(event_deferred_accidental_item_elements(item, item.event))
         if not hidden:
-            group.extend(graces_by_host.get(host, ()))
+            group.extend(grace_plan.by_host.get(host, ()))
+            late_marks.extend(local_marks_by_host.get(host, ()))
+        late_marks.extend(event_dynamic_decoration_item_elements(item, item.event))
         groups[hidden, index] = group
         elements.extend(group)
     for _, hidden, index in visible_items + hidden_items:
         prefix.extend(groups[hidden, index])
     suffix = _late_construct_elements(layout)
-    for item, _is_hidden, _index in visual_items:
-        host_key = (item.voice, item.line, item.slot)
-        if not _is_hidden:
-            suffix.extend(local_marks_by_host.get(host_key, ()))
-        suffix.extend(event_dynamic_decoration_item_elements(item, item.event))
+    suffix.extend(late_marks)
     suffix.extend(_late_ending_construct_elements(layout))
-    # Hairpins close the body: the reference emits every wedge after all late
-    # dynamics, marks, and ending fragments (verified on CITL p2, Edelweiss
-    # All p1 and Hulunbuir p4 — the last hairpin line is the final body
-    # element before the custom group).
+    # Hairpins follow dynamics, marks and ending fragments.
     suffix.extend(_hairpin_line_elements(layout))
     return elements + suffix, prefix + suffix
 

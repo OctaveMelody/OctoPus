@@ -66,121 +66,62 @@ def decoration_placement(
     decorations: tuple[str, ...] = (),
     starts_upper_span: bool = False,
 ) -> DecorationPlacement:
-    """Resolve one decoration's host-relative SVG placement.
-
-    This is shared by inline note decorations, late dynamics, and standalone
-    decoration marks.  The reference uses a small set of semantic lanes:
-    dynamics sit three pixels above the host, while octave/span clearance
-    moves them another eight pixels per occupied lane.
-    """
-
+    """Clear the upper octave stack, opening curves and any ornaments above the host."""
+    clearance = max((_ORNAMENT_CLEARANCE.get(m, 0) for m in decorations), default=0)
     if is_dynamic_decoration(decoration):
-        ornament_clearance = max(
-            (_ORNAMENT_CLEARANCE.get(mark, 0) for mark in decorations), default=0
-        )
         if event.raw.endswith(">"):
-            return DecorationPlacement(x_offset=-25.0, y_offset=-18 - ornament_clearance)
-        return DecorationPlacement(
-            y_offset=-3
-            - ornament_clearance
-            - 8
-            * upper_clearance_levels(
-                event,
-                starts_upper_span=starts_upper_span,
-            )
-        )
-    positive_octaves = max(event.octave, 0)
-    if decoration == "hx":
-        return DecorationPlacement(x_offset=20.0, y_offset=-8 * positive_octaves)
-    if decoration in {"sby", "sby+", "xby", "xby+", "cy", "cy+", "zy", "dy", "hx"}:
-        return DecorationPlacement(y_offset=-8 * positive_octaves)
+            return DecorationPlacement(-25.0, -18 - clearance)
+        levels = upper_clearance_levels(event, starts_upper_span=starts_upper_span)
+        return DecorationPlacement(y_offset=-3 - clearance - 8 * levels)
+    y = -8 * max(event.octave, 0)
     if decoration == "yc":
-        stacked_offset = max((_ORNAMENT_CLEARANCE.get(mark, 0) for mark in decorations), default=0)
-        return DecorationPlacement(y_offset=-8 * positive_octaves - stacked_offset)
+        return DecorationPlacement(y_offset=y - clearance)
+    if decoration in _ORNAMENT_CLEARANCE:
+        return DecorationPlacement(20.0 if decoration == "hx" else 0.0, y)
     return DecorationPlacement()
 
 
-def event_pitch_accessory_item_elements(
-    item: LayoutEvent,
-    event: MusicEvent,
-) -> list[SvgElement]:
-    """Build octave and accidental elements emitted before the event glyph."""
-
-    elements: list[SvgElement] = []
-    # The reference renders the octave dot of a ``4`` two-and-a-half pixels to
-    # the right of the note anchor while every other digit keeps the dot on the
-    # anchor (census 2026-08-23: all 200 reference dots on ``4'``/``4,`` sit at
-    # note_x + 2.5 px; all 4,685 dots on other digits sit at note_x exactly).
-    x = item.x + (2.5 if (event.code or "").startswith("4") else 0.0)
-    y = int(item.y) + (2 if item.block in {"bz", "bz-hidden"} else 0)
-
-    # Upper dots step up by eight. Lower dots clear the beams and step down by six.
-    high = event.octave > 0
-    if not high:
-        y += 1 + 4 * event.duration_slashes
-    for offset in range(abs(event.octave)):
-        elements.append(
-            use_element(
-                "yingao_gao" if high else "yingao_di",
-                x=_format_reference_number(x),
-                y=y + (-8 if high else 6) * offset,
-                layer="accessory",
-                source_event_index=event.index,
-            )
-        )
-    if "ykh" in event.decorations:
-        return elements
-    accidental_element = _accidental_item_element(item, event)
-    if accidental_element is not None:
-        elements.append(accidental_element)
-    return elements
-
-
-def event_deferred_accidental_item_elements(
-    item: LayoutEvent,
-    event: MusicEvent,
-) -> list[SvgElement]:
-    """Build the accidental deferred after a right-hook decoration."""
-
-    if "ykh" not in event.decorations or not event.accidental:
-        return []
-    accidental_element = _accidental_item_element(item, event)
-    return [accidental_element] if accidental_element is not None else []
-
-
-def _accidental_item_element(item: LayoutEvent, event: MusicEvent) -> SvgElement | None:
-    """Build one note accidental at the host note's SVG coordinate."""
-
-    if not event.accidental:
-        return None
-    accidental = get_accidental_glyph(event.accidental)
-    if accidental is None:
-        return None
+def _accessory(
+    event: MusicEvent, glyph: str, x: float, y: int, *, dot: bool = False
+) -> SvgElement:
     return use_element(
-        accidental,
-        x=_format_reference_number(item.x),
-        y=int(item.y),
-        layer="accessory",
+        glyph, x=_format_reference_number(x), y=y, layer="accessory",
         source_event_index=event.index,
+        extra_attrs=(("data-construct", "augmentation-dot"),) if dot else (),
     )
 
 
-def event_augmentation_dot_item_elements(
-    item: LayoutEvent,
-    event: MusicEvent,
-) -> list[SvgElement]:
-    """Build duration-dot elements in source decoration order."""
+def event_pitch_accessory_item_elements(item: LayoutEvent, event: MusicEvent) -> list[SvgElement]:
+    """Place octave dots before the accidental, except for a deferred right hook."""
+    # The shape of digit 4 shifts the dot 2.5 pixels right of the note anchor.
+    x = item.x + (2.5 if (event.code or "").startswith("4") else 0.0)
+    y = int(item.y) + (2 if item.block in {"bz", "bz-hidden"} else 0)
+    if event.octave > 0:
+        glyph, step = "yingao_gao", -8
+    else:
+        glyph, step = "yingao_di", 6
+        y += 1 + 4 * event.duration_slashes
+    dots = [_accessory(event, glyph, x, y + i * step) for i in range(abs(event.octave))]
+    return dots + _accidental(item, event, deferred=False)
 
+
+def event_deferred_accidental_item_elements(
+    item: LayoutEvent, event: MusicEvent
+) -> list[SvgElement]:
+    return _accidental(item, event, deferred=True)
+
+
+def _accidental(item: LayoutEvent, event: MusicEvent, *, deferred: bool) -> list[SvgElement]:
+    if not event.accidental or ("ykh" in event.decorations) != deferred:
+        return []
+    glyph = get_accidental_glyph(event.accidental)
+    return [] if glyph is None else [_accessory(event, glyph, item.x, int(item.y))]
+
+
+def event_augmentation_dot_item_elements(item: LayoutEvent, event: MusicEvent) -> list[SvgElement]:
     return [
-        use_element(
-            "fudian",
-            x=_format_reference_number(item.x + offset * 6),
-            y=int(item.y),
-            layer="accessory",
-            source_event_index=event.index,
-            extra_attrs=(("data-construct", "augmentation-dot"),),
-        )
-        for offset in range(event.duration_dots)
+        _accessory(event, "fudian", item.x + i * 6, int(item.y), dot=True)
+        for i in range(event.duration_dots)
     ]
 
 
@@ -231,24 +172,12 @@ def event_dynamic_decoration_item_elements(
     item: LayoutEvent,
     event: MusicEvent,
 ) -> list[SvgElement]:
-    """Build late dynamic markings such as ``mp`` and ``rit``.
-
-    A hairpin attached to the same note occupies the mark's lane, so the
-    reference slides the dynamic twenty-five pixels left and seven more up
-    (Looking-Back - Choir p2/p3: all three corpus ``&mf>`` notes place their
-    ``mf`` at note_x - 25 / row_y - 18 instead of the plain lane).
-    """
-
-    elements: list[SvgElement] = []
-    for decoration in event.decorations:
-        # The reference reads note-attached &fine as its leading &f dynamic.
-        dynamic = (
-            "f" if decoration == "fine" and event.kind != MusicTokenKind.BARLINE else decoration
-        )
-        if not is_dynamic_decoration(dynamic):
-            continue
-        if element := _decoration_element(item, event, dynamic):
-            elements.append(element)
+    """Keep source order. A note-attached fine mark supplies its leading f dynamic."""
+    elements = []
+    for mark in event.decorations:
+        dynamic = "f" if mark == "fine" and event.kind != MusicTokenKind.BARLINE else mark
+        if is_dynamic_decoration(dynamic) and (use := _decoration_element(item, event, dynamic)):
+            elements.append(use)
     return elements
 
 

@@ -5,14 +5,14 @@ from __future__ import annotations
 import html
 import re
 from itertools import groupby
+from types import MappingProxyType
 
-from octopus.normalization.types import MusicEvent, ScoreModel
 from octopus.render.core.elements import SvgElement, _format_reference_number
-from octopus.render.core.layout_types import LayoutGrace, LayoutPage
+from octopus.render.core.layout_types import LayoutPage
 
 from ...parser.ast import MusicTokenKind
 from .primitives import use_element as _use_element
-from .types import GraceGlyphNote, GraceRenderItem, GraceRenderPlan
+from .types import GraceGlyphNote, GraceRenderPlan
 
 
 def parse_catalog_grace_notes(raw: str) -> tuple[GraceGlyphNote, ...]:
@@ -24,6 +24,13 @@ def parse_catalog_grace_notes(raw: str) -> tuple[GraceGlyphNote, ...]:
     )
 
 
+def _use(glyph: str, x: float, y: float) -> str:
+    return (
+        f'<use x="{format_grace_number(x)}" y="{format_grace_number(y)}" '
+        f'xlink:href="#{glyph}" xmlns:xlink="http://www.w3.org/1999/xlink" ></use>'
+    )
+
+
 def generated_grace_glyph(
     glyph_id: str,
     children: tuple[GraceGlyphNote, ...],
@@ -32,41 +39,28 @@ def generated_grace_glyph(
 ) -> str:
     """Serialize one generated grace glyph definition."""
 
-    parts: list[str] = [f'<g id="{html.escape(glyph_id)}">']
-    if children:
-        max_beam_count = max(1, max((child.duration_slashes + 1 for child in children), default=1))
-        for beam_index in range(1, max_beam_count + 1):
-            parts.extend(generated_grace_beam_lines(children, beam_index))
-        for index, child in enumerate(children):
-            x = index * 7
-            parts.extend(generated_grace_octave_uses(x, child.octave, child.duration_slashes))
-            parts.append(
-                f'<use x="{format_grace_number(x)}" y="-17" '
-                f'xlink:href="#yiyin_shuzi_{child.pitch}" '
-                'xmlns:xlink="http://www.w3.org/1999/xlink" ></use>'
-            )
-    connector_x = {1: -0.5, 2: 3, 3: 6.5}.get(len(children), max(len(children) - 1, 0) * 3.5)
-    connector_y = -17 if not children else -15
-    if len(children) == 1:
-        child = children[0]
-        if child.octave < 0:
-            lower_y = grace_lower_octave_y(child.duration_slashes)
-            connector_y = lower_y + (abs(child.octave) - 1) * 3
-            if abs(child.octave) == 1:
-                connector_y -= 1
-        else:
-            connector_y = -17 + child.duration_slashes * 2
-    elif any(child.octave < 0 for child in children):
-        connector_y = -11
-    elif not any(child.duration_slashes for child in children):
-        connector_y = -17
-    parts.append(
-        f'<use x="{format_grace_number(connector_x)}" '
-        f'y="{format_grace_number(connector_y)}" '
-        f'xlink:href="#{connector_glyph}" '
-        'xmlns:xlink="http://www.w3.org/1999/xlink" ></use>'
-    )
-    parts.append("</g>")
+    parts = [f'<g id="{html.escape(glyph_id)}">']
+    beams = max((c.duration_slashes + 1 for c in children), default=0)
+    for level in range(1, beams + 1):
+        parts.extend(generated_grace_beam_lines(children, level))
+    for index, child in enumerate(children):
+        x = index * 7
+        parts.extend(generated_grace_octave_uses(x, child.octave, child.duration_slashes))
+        parts.append(_use(f"yiyin_shuzi_{child.pitch}", x, -17))
+
+    count = len(children)
+    cx = {1: -0.5, 2: 3, 3: 6.5}.get(count, max(count - 1, 0) * 3.5)
+    if count == 1:
+        note = children[0]
+        low = -note.octave
+        cy = -17 + 2 * note.duration_slashes
+        if low > 0:
+            cy = grace_lower_octave_y(note.duration_slashes) + 3 * (low - 1) - int(low == 1)
+    elif any(c.octave < 0 for c in children):
+        cy = -11
+    else:
+        cy = -15 if beams > 1 else -17
+    parts.extend((_use(connector_glyph, cx, cy), "</g>"))
     return "".join(parts)
 
 
@@ -96,12 +90,7 @@ def generated_grace_beam_line(start_index: int, end_index: int, beam_index: int)
 def generated_grace_octave_uses(x: int, octave: int, duration_slashes: int) -> list[str]:
     glyph_id = "yiyin_yingao_gao" if octave > 0 else "yiyin_yingao_di"
     y = -18 if octave > 0 else grace_lower_octave_y(duration_slashes)
-    return [
-        f'<use x="{format_grace_number(x)}" '
-        f'y="{format_grace_number(y + step * (-4 if octave > 0 else 3))}" '
-        f'xlink:href="#{glyph_id}" xmlns:xlink="http://www.w3.org/1999/xlink" ></use>'
-        for step in range(abs(octave))
-    ]
+    return [_use(glyph_id, x, y + i * (-4 if octave > 0 else 3)) for i in range(abs(octave))]
 
 
 def grace_lower_octave_y(duration_slashes: int) -> int:
@@ -132,83 +121,44 @@ def _grace_catalog() -> dict[str, str]:
 
 
 _SIMPLE_GRACE_GLYPHS = _grace_catalog()
-_generated_grace_glyph_impl = generated_grace_glyph
-_parse_catalog_grace_notes_impl = parse_catalog_grace_notes
 
 
-def _grace_elements(plan: GraceRenderPlan) -> list[SvgElement]:
-    return [element for elements in _grace_elements_by_host(plan).values() for element in elements]
-
-
-def _grace_elements_by_host(
-    plan: GraceRenderPlan,
-) -> dict[tuple[int, int, int], tuple[SvgElement, ...]]:
-    grouped: dict[tuple[int, int, int], list[SvgElement]] = {}
-    for item in plan.items:
-        grace = item.grace
-        host_key = (grace.host.voice, grace.host.line, grace.host.slot)
-        if item.uses_catalog_glyph:
-            x = (
-                grace.host.x + 15
-                if grace.raw.startswith("[h")
-                else grace.host.x - 5 - 7 * item.child_count
-            )
-        else:
-            x = grace.host.x - (5 + 7 * item.child_count)
-        y = grace.host.y
-        grouped.setdefault(host_key, []).append(
-            _use_element(
-                item.glyph_id,
-                x=_format_reference_number(x),
-                y=_format_reference_number(y),
-                layer="grace",
-                source_event_index=grace.host.event.index,
-                construct_ids=grace.host.event.construct_ids,
-                extra_attrs=(("data-construct", "grace"),),
-            )
-        )
-    return {host_key: tuple(items) for host_key, items in grouped.items()}
-
-
-def _grace_group_glyph_id(raw: str) -> str | None:
-    return _SIMPLE_GRACE_GLYPHS.get(raw)
-
-
-def _grace_render_plan(
-    model: ScoreModel,
-    layout: LayoutPage,
-    page_index: int,
-) -> GraceRenderPlan:
-    if _uses_catalog_grace_glyphs(layout):
-        items = tuple(
-            GraceRenderItem(grace, glyph_id, _grace_note_count(grace), uses_catalog_glyph=True)
-            for grace in layout.graces
-            if (glyph_id := _grace_group_glyph_id(grace.raw)) is not None
-        )
-        return GraceRenderPlan(items)
-    return _normal_grace_render_plan(layout, page_index)
-
-
-def _normal_grace_render_plan(layout: LayoutPage, page_index: int) -> GraceRenderPlan:
-    items: list[GraceRenderItem] = []
-    defs: list[str] = []
+def _grace_render_plan(layout: LayoutPage, page_index: int) -> GraceRenderPlan:
+    """Build generated definitions and their host references in one source-order pass."""
+    catalog = _uses_catalog_grace_glyphs(layout)
+    groups: dict[tuple[int, int, int], list[SvgElement]] = {}
+    defs: dict[str, str] = {}
     for index, grace in enumerate(layout.graces):
+        host = grace.host
         children = tuple(
-            GraceGlyphNote(child.pitch, child.octave, child.duration_slashes)
-            for child in _valid_grace_children(grace)
-            if child.pitch is not None
+            GraceGlyphNote(c.pitch, c.octave, c.duration_slashes)
+            for c in grace.children if c.pitch is not None and c.pitch not in (8, 9)
         )
-        if not children:
+        if catalog:
+            glyph = _SIMPLE_GRACE_GLYPHS[grace.raw]
+            count = max(len(children), 1)
+            x = host.x + 15 if grace.raw.startswith("[h") else host.x - 5 - 7 * count
+        elif children:
+            glyph = f"qy{index}_{page_index}"
+            x = host.x - (5 + 7 * len(children))
+            defs[glyph] = generated_grace_glyph(glyph, children)
+        else:
             continue
-        glyph_id = f"qy{index}_{page_index}"
-        items.append(GraceRenderItem(grace, glyph_id, max(len(children), 1)))
-        defs.append(_generated_grace_glyph_impl(glyph_id, children))
-    return GraceRenderPlan(tuple(items), tuple(defs))
+        element = _use_element(
+            glyph, x=_format_reference_number(x), y=_format_reference_number(host.y),
+            layer="grace", source_event_index=host.event.index,
+            construct_ids=host.event.construct_ids, extra_attrs=(("data-construct", "grace"),),
+        )
+        groups.setdefault((host.voice, host.line, host.slot), []).append(element)
+    hosts = MappingProxyType({key: tuple(group) for key, group in groups.items()})
+    return GraceRenderPlan(hosts, MappingProxyType(defs), catalog)
 
 
 def _uses_catalog_grace_glyphs(layout: LayoutPage) -> bool:
     """Recognize a complete homogeneous grace sample row from its structure."""
 
+    if not layout.graces:
+        return False
     musical_host_keys = {
         (item.voice, item.line, item.slot)
         for item in layout.events
@@ -224,8 +174,7 @@ def _uses_catalog_grace_glyphs(layout: LayoutPage) -> bool:
     raw_values = tuple(grace.raw for grace in layout.graces)
     hosts = tuple((grace.host.voice, grace.host.line, grace.host.slot) for grace in layout.graces)
     if (
-        not raw_values
-        or set(hosts) != musical_host_keys
+        set(hosts) != musical_host_keys
         or len(set(raw_values)) != len(raw_values)
         or not all(raw in _SIMPLE_GRACE_GLYPHS for raw in raw_values)
     ):
@@ -241,19 +190,11 @@ def _uses_catalog_grace_glyphs(layout: LayoutPage) -> bool:
     return coverage == required_coverage
 
 
-def _valid_grace_children(grace: LayoutGrace) -> tuple[MusicEvent, ...]:
-    return tuple(child for child in grace.children if child.pitch not in {None, 8, 9})
-
-
-def _grace_note_count(grace: LayoutGrace) -> int:
-    return max(len(_valid_grace_children(grace)), 1)
-
-
 def _catalog_grace_defs_by_id() -> dict[str, str]:
     return {
-        glyph_id: _generated_grace_glyph_impl(
+        glyph_id: generated_grace_glyph(
             glyph_id,
-            _parse_catalog_grace_notes_impl(raw),
+            parse_catalog_grace_notes(raw),
             connector_glyph="yiyinxian_hou" if raw.startswith("[h") else "yiyinxian_qian",
         )
         for raw, glyph_id in _SIMPLE_GRACE_GLYPHS.items()

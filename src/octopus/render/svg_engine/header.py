@@ -61,33 +61,15 @@ def _header_text(
 def header_elements(layout: LayoutPage) -> list[SvgElement]:
     header, m = layout.header, layout.metrics
     center = f"{m.width / 2:.0f}"
-    elements = []
-    if header.title:
-        elements.append(
-            _header_text(
-                header.title,
-                center,
-                m.title_y,
-                m.title_size,
-                m.title_font,
-                0.8355,
-                "middle",
-                bold=True,
-            )
-        )
-    if header.subtitle:
-        y = m.title_y + 56 + m.header_content_offset_y
-        elements.append(
-            _header_text(
-                header.subtitle,
-                center,
-                y,
-                m.subtitle_size,
-                m.subtitle_font or m.title_font,
-                0.8355,
-                "middle",
-            )
-        )
+    subtitles_y = m.title_y + 56 + m.header_content_offset_y
+    lines = (
+        (header.title, m.title_y, m.title_size, m.title_font, True),
+        (header.subtitle, subtitles_y, m.subtitle_size, m.subtitle_font or m.title_font, False),
+    )
+    elements = [
+        _header_text(text, center, y, size, font, 0.8355, "middle", bold=bold)
+        for text, y, size, font, bold in lines if text
+    ]
     if header.key or header.time_sig:
         elements.extend(key_sig_elements(layout, header.key, header.time_sig))
     if header.tempo:
@@ -107,37 +89,23 @@ def header_elements(layout: LayoutPage) -> list[SvgElement]:
 
 def key_sig_elements(layout: LayoutPage, key: str, time_sig: str) -> list[SvgElement]:
     metrics = layout.metrics
-    elements: list[SvgElement] = []
-    x = metrics.margin_left
-    y = metrics.key_y
     key_glyphs = get_key_glyphs(key)
-    for g in key_glyphs:
-        attrs = (("code", key), ("data-diaohao", "true")) if "data-diaohao" in g else ()
-        elements.append(
-            _use_element(
-                g["glyph"],
-                x=x + g.get("offset_x", 0),
-                y=y,
-                layer="header",
-                synthetic=True,
-                extra_attrs=attrs,
-            )
-        )
-    if time_sig:
-        # Start the meter ten pixels beyond the last key glyph.
-        x += max((g.get("offset_x", 0) for g in key_glyphs), default=40) + 10
-        for g in get_time_signature_glyphs(time_sig, metrics.note_font):
-            dy = -12 if g.get("is_numerator") else 12 if g.get("is_denominator") else 0
-            elements.append(
-                _use_element(
-                    g["glyph"],
-                    x=x + g.get("offset_x", 0),
-                    y=y + dy,
-                    layer="header",
-                    synthetic=True,
-                    extra_attrs=(("fill", "#414141"),) if dy > 0 else (),
-                )
-            )
+    # Start the meter ten pixels beyond the last key glyph.
+    dx = max((g.get("offset_x", 0) for g in key_glyphs), default=40) + 10
+    elements = []
+    meters = get_time_signature_glyphs(time_sig, metrics.note_font) if time_sig else []
+    for index, g in enumerate(key_glyphs + meters):
+        dy = -12 if g.get("is_numerator") else 12 if g.get("is_denominator") else 0
+        attrs: tuple[tuple[str, str], ...] = ()
+        if "data-diaohao" in g:
+            attrs = (("code", key), ("data-diaohao", "true"))
+        elif dy > 0:
+            attrs = (("fill", "#414141"),)
+        x = metrics.margin_left + (dx if index >= len(key_glyphs) else 0)
+        elements.append(_use_element(
+            g["glyph"], x=x + g["offset_x"], y=metrics.key_y + dy, layer="header",
+            synthetic=True, extra_attrs=attrs,
+        ))
     return elements
 
 

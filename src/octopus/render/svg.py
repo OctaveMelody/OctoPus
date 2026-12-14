@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import html
 import json
-import re
 import shutil
 import tempfile
 from collections.abc import Callable, Iterable
@@ -12,7 +10,6 @@ from pathlib import Path
 
 from octopus.normalization.types import ScoreModel
 from octopus.render.core.elements import RenderElement, SvgElement
-from octopus.render.core.glyphs import load_all_glyphs
 from octopus.render.core.layout_types import (  # noqa: F401 - compatibility re-export
     DEFAULT_NOTE_SIZE,
     LayoutLyric,
@@ -29,16 +26,12 @@ from .output import (
 )
 from .svg_engine.custom import custom_elements as _custom_elements
 from .svg_engine.custom import safe_custom_elements as _safe_custom_elements
-from .svg_engine.defs import render_defs as _assemble_defs
+from .svg_engine.defs import render_defs as _render_defs
 from .svg_engine.document import wrap_html
 from .svg_engine.event_stream import (
     _render_event_elements,
 )
-from .svg_engine.graces import (
-    _catalog_grace_defs_by_id,
-    _grace_render_plan,
-    _uses_catalog_grace_glyphs,
-)
+from .svg_engine.graces import _grace_render_plan
 from .svg_engine.page import page_streams
 from .svg_engine.pipeline import render_svg_document as _render_svg_document
 from .svg_engine.serialize import SerializationProfile
@@ -47,10 +40,6 @@ from .svg_engine.serialize import render_svg_element as _serialize_svg_element
 _wrap_html = wrap_html
 
 _RENDER_MANIFEST_NAME = ".octopus_render_manifest.json"
-
-_GLYPH_REF_RE = re.compile(r'(?:xlink:)?href="#([^"]+)"')
-_GRACE_COMPOSITE_RE = re.compile(r"[qh]y\d+_\d+")
-
 
 def render_score_model(
     model: ScoreModel,
@@ -157,7 +146,7 @@ def render_page_body_elements(
     if export_mode == "browser-dom":
         raise ValueError("browser-dom requires serialized pages; use render_score_model()")
     layout = layout_page(model, page_index)
-    grace_plan = _grace_render_plan(model, layout, page_index)
+    grace_plan = _grace_render_plan(layout, page_index)
     custom_elements = _safe_custom_elements if export_mode == "safe-source" else _custom_elements
     body, _ = page_streams(model, layout, page_index, grace_plan, custom_elements=custom_elements)
     return body
@@ -172,7 +161,7 @@ def _render_page(
     serialization_profile: SerializationProfile,
 ) -> str:
     metrics = layout.metrics
-    grace_plan = _grace_render_plan(model, layout, page_index)
+    grace_plan = _grace_render_plan(layout, page_index)
     body_elements, defs_body_elements = page_streams(
         model, layout, page_index, grace_plan, custom_elements=custom_elements
     )
@@ -181,7 +170,7 @@ def _render_page(
         _defs_body_elements_with_glyph_precedence(defs_body_elements),
         grace_plan.defs,
         note_size=metrics.note_size,
-        include_catalog_graces=_uses_catalog_grace_glyphs(layout),
+        include_catalog_graces=grace_plan.catalog,
         compact_profile=serialization_profile == "compact",
     )
     return _render_svg_document(
@@ -206,46 +195,6 @@ def _validate_render_options(
         raise ValueError(f"Unknown serialization profile: {serialization_profile!r}")
 
 
-def _render_defs(
-    body_elements: list[SvgElement],
-    extra_defs: tuple[str, ...] = (),
-    *,
-    note_size: int,
-    include_catalog_graces: bool = True,
-    compact_profile: bool = False,
-) -> str:
-    available_defs = {glyph_id: xml.rstrip() for glyph_id, xml in load_all_glyphs().items()}
-    # Default uses the original glyph definitions and their existing transforms.
-    if note_size != DEFAULT_NOTE_SIZE:
-        scale = note_size / DEFAULT_NOTE_SIZE
-        scale_text = f"{scale:.6g}"
-        for glyph_id, xml in available_defs.items():
-            if re.fullmatch(r"shuzi_[abc]_(?:bian_)?(?:[0-9]|x)", glyph_id):
-                without_id = xml.replace(f'id="{glyph_id}"', "", 1)
-                available_defs[glyph_id] = (
-                    f'<g id="{glyph_id}" transform="scale({scale_text})">{without_id}</g>'
-                )
-    # Semantic placeholders intentionally draw no ink but still need valid use targets.
-    available_defs.update(
-        {
-            "shuzi_b_": '<g id="shuzi_b_"></g>',
-            "xiaojiexian_none": '<g id="xiaojiexian_none"></g>',
-        }
-    )
-    if include_catalog_graces:
-        available_defs.update(_catalog_grace_defs_by_id())
-    return _assemble_defs(
-        body_elements,
-        extra_defs,
-        available_defs=available_defs,
-        extra_defs_by_id=_extra_defs_by_id,
-        glyph_refs=_glyph_refs,
-        grace_composite_re=_GRACE_COMPOSITE_RE,
-        include_catalog_graces=include_catalog_graces,
-        compact_profile=compact_profile,
-    )
-
-
 def _defs_body_elements_with_glyph_precedence(
     body_elements: list[SvgElement],
 ) -> list[SvgElement]:
@@ -266,19 +215,6 @@ def _defs_body_elements_with_glyph_precedence(
     before_index = result.index(anchor)
     result.insert(before_index, preferred)
     return result
-
-
-def _extra_defs_by_id(defs: tuple[str, ...]) -> dict[str, str]:
-    result: dict[str, str] = {}
-    for xml in defs:
-        match = re.search(r'\bid="([^"]+)"', xml)
-        if match is not None:
-            result[html.unescape(match.group(1))] = xml.rstrip()
-    return result
-
-
-def _glyph_refs(xml: str) -> tuple[str, ...]:
-    return tuple(html.unescape(match) for match in _GLYPH_REF_RE.findall(xml))
 
 
 _render_svg_element = _serialize_svg_element

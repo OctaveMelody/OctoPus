@@ -243,19 +243,13 @@ def get_key_glyphs(key_value: str) -> list[dict[str, Any]]:
         letter = key_value[1:].upper()
     else:
         letter = key_value[0].upper()
-    if accidental == "$":
-        items.append({"glyph": "bianyinfu_jiang", "offset_x": 45})
-    elif accidental == "#":
-        items.append({"glyph": "bianyinfu_sheng", "offset_x": 45})
+    if accidental:
+        items.append({"glyph": ACCIDENTAL_GLYPH_MAP[accidental], "offset_x": 45})
     if letter:
-        gid = f"diaohao_zimu_{letter.lower()}"
-        items.append(
-            {
-                "glyph": gid,
-                "offset_x": 45 if accidental else 40,
-                "data-diaohao": True,
-            }
-        )
+        items.append({
+            "glyph": f"diaohao_zimu_{letter.lower()}", "offset_x": 45 if accidental else 40,
+            "data-diaohao": True,
+        })
     return items
 
 
@@ -267,20 +261,13 @@ def get_time_signature_glyphs(time_sig: str, font_style: str = "b") -> list[dict
             continue
         offset_base = meter_index * 27
         items.append({"glyph": "paihao_xian", "offset_x": offset_base})
-        num = parts[0]
-        den = parts[1]
-        for index, digit in enumerate(num):
-            d = digit.strip()
-            if d.isdigit():
-                gid = f"shuzi_{font_style}_bian_{d}"
-                offset = offset_base + 10 + (index - (len(num) - 1) / 2) * 9
-                offset = int(offset) if offset.is_integer() else offset
-                items.append({"glyph": gid, "offset_x": offset, "is_numerator": True})
-        for index, digit in enumerate(den):
-            d = digit.strip()
-            if d.isdigit():
-                gid = f"shuzi_{font_style}_bian_{d}"
-                offset = offset_base + 10 + (index - (len(den) - 1) / 2) * 9
-                offset = int(offset) if offset.is_integer() else offset
-                items.append({"glyph": gid, "offset_x": offset, "is_denominator": True})
+        for digits, flag in zip(parts, ("is_numerator", "is_denominator"), strict=True):
+            for i, digit in enumerate(digits):
+                if digit.isdigit():
+                    x = offset_base + 10 + (i - (len(digits) - 1) / 2) * 9
+                    items.append({
+                        "glyph": f"shuzi_{font_style}_bian_{digit}",
+                        "offset_x": int(x) if x.is_integer() else x,
+                        flag: True,
+                    })
     return items
