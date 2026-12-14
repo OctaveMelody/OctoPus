@@ -6,89 +6,55 @@ from collections.abc import Mapping, Sequence
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
+from ..rows.row_signatures import row_lyric_profiles
+from ..shared_measure.slicing import row_barline_indices
+
+_Lyrics = Mapping[tuple[int, int], Sequence[str]]
+
+
+def _lyricless_measures(row: Sequence[LayoutEvent], lyrics: _Lyrics) -> list[list[LayoutEvent]]:
+    if (
+        not row
+        or "zkh" not in row[0].event.decorations
+        or any(map(any, row_lyric_profiles(row, lyrics)))
+    ):
+        return []
+    return split_measures(row)
+
+
+def _alternating_count(measures: list[list[LayoutEvent]]) -> int:
+    held = [MusicTokenKind.NOTE, *([MusicTokenKind.EXTENSION] * 3), MusicTokenKind.BARLINE]
+    if len(measures) < 5:
+        return 0
+    positions = [i for i, m in enumerate(measures) if [e.event.kind for e in m] == held]
+    return len(positions) if positions == list(range(0, len(measures), 2)) else 0
 
 
 def uses_lyricless_intrinsic_entry_grid(
-    row: Sequence[LayoutEvent],
-    lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
+    row: Sequence[LayoutEvent], lyric_text_by_event: _Lyrics
 ) -> bool:
-    if (
-        not row
-        or "zkh" not in row[0].event.decorations
-        or any(
-            text
-            for item in row
-            for text in lyric_text_by_event.get(
-                (item.event.span.start.line, item.event.index),
-                (),
-            )
-        )
-    ):
-        return False
-    measures = split_measures(row)
-    measure_lengths = tuple(len(measure) for measure in measures)
-    uses_repeat_pickup = (
-        measure_lengths == (2, 5, 5, 5, 5)
-        and len(row) > 1
-        and row[1].event.code == "|z"
-    )
-    if uses_repeat_pickup:
-        return True
+    measures = _lyricless_measures(row, lyric_text_by_event)
+    lengths = tuple(map(len, measures))
 
-    def rhythm_signature(measure: Sequence[LayoutEvent]) -> tuple[tuple[object, ...], ...]:
-        return tuple(
-            (
-                item.event.kind,
-                item.event.duration_dots,
-                item.event.duration_slashes,
-                item.event.code.count("("),
-                item.event.code.count(")"),
-            )
-            for item in measure
-        )
+    def rhythm(measure: list[LayoutEvent]) -> list[tuple[object, ...]]:
+        return [
+            (e.kind, e.duration_dots, e.duration_slashes, e.code.count("("), e.code.count(")"))
+            for e in (i.event for i in measure)
+        ]
 
     return (
-        measure_lengths == (10, 7, 10, 7)
-        and rhythm_signature(measures[0]) == rhythm_signature(measures[2])
-    ) or lyricless_alternating_extension_reserve_count(row, lyric_text_by_event) > 0
+        lengths == (2, 5, 5, 5, 5)
+        and row[1].event.code == "|z"
+        or lengths == (10, 7, 10, 7)
+        and rhythm(measures[0]) == rhythm(measures[2])
+        or _alternating_count(measures) > 0
+    )
 
 
 def lyricless_alternating_extension_reserve_count(
-    row: Sequence[LayoutEvent],
-    lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
+    row: Sequence[LayoutEvent], lyric_text_by_event: _Lyrics
 ) -> int:
-    if (
-        not row
-        or "zkh" not in row[0].event.decorations
-        or any(
-            text
-            for item in row
-            for text in lyric_text_by_event.get(
-                (item.event.span.start.line, item.event.index),
-                (),
-            )
-        )
-    ):
-        return 0
-    measures = split_measures(row)
-    triple_extension_positions = tuple(
-        index
-        for index, measure in enumerate(measures)
-        if tuple(item.event.kind for item in measure)
-        == (
-            MusicTokenKind.NOTE,
-            MusicTokenKind.EXTENSION,
-            MusicTokenKind.EXTENSION,
-            MusicTokenKind.EXTENSION,
-            MusicTokenKind.BARLINE,
-        )
-    )
-    expected_positions = tuple(range(0, len(measures), 2))
-    return (
-        len(triple_extension_positions)
-        if len(measures) >= 5 and triple_extension_positions == expected_positions
-        else 0
-    )
+    return _alternating_count(_lyricless_measures(row, lyric_text_by_event))
 
 
 def uses_parallel_second_ending_continuation_grid(
@@ -105,25 +71,13 @@ def uses_parallel_second_ending_continuation_grid(
         or any(not row[0].event.code.startswith("|n") for row in rows)
     ):
         return False
-    bar_indices = [
-        tuple(index for index, item in enumerate(row) if item.event.kind == MusicTokenKind.BARLINE)
-        for row in rows
-    ]
+    bars = row_barline_indices(rows[0])
+    if len(bars) != 9 or any(row_barline_indices(row) != bars for row in rows[1:]):
+        return False
     anchor_positions = {
-        index
-        for row in rows
-        for index, item in enumerate(row[:-1])
-        if "&dsb_a" in item.event.code
+        index for row in rows for index, item in enumerate(row[:-1]) if "&dsb_a" in item.event.code
     }
-    return (
-        len(bar_indices[0]) == 9
-        and len(set(bar_indices)) == 1
-        and len(anchor_positions) == 1
-        and all(
-            row[next(iter(anchor_positions))].event.kind == MusicTokenKind.BARLINE
-            for row in rows
-        )
-    )
+    return len(anchor_positions) == 1 and anchor_positions.issubset(bars)
 
 
 def uses_parallel_first_ending_bilingual_grid(
@@ -141,11 +95,8 @@ def uses_parallel_first_ending_bilingual_grid(
         or any("['1'" in item.event.code for row in (rows[1], rows[3]) for item in row)
     ):
         return False
-    bar_indices = {
-        tuple(index for index, item in enumerate(row) if item.event.kind == MusicTokenKind.BARLINE)
-        for row in rows
-    }
-    return len(bar_indices) == 1 and len(next(iter(bar_indices))) == 8
+    bars = row_barline_indices(rows[0])
+    return len(bars) == 8 and all(row_barline_indices(row) == bars for row in rows[1:])
 
 
 YKH_CLOSER_SYLLABIC_MIN_REST_DASHES = 4
@@ -168,9 +119,7 @@ def uses_ykh_closer_syllabic_grid(row: Sequence[LayoutEvent]) -> bool:
     if not row or not any("ykh" in item.event.decorations for item in row):
         return False
     rest_dashes = sum(
-        1
-        for item in row
-        if item.event.kind == MusicTokenKind.EXTENSION and item.event.code == "-"
+        1 for item in row if item.event.kind == MusicTokenKind.EXTENSION and item.event.code == "-"
     )
     return rest_dashes >= YKH_CLOSER_SYLLABIC_MIN_REST_DASHES
 

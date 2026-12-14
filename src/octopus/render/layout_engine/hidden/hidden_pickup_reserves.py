@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from fractions import Fraction
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
 from ..dotted.dotted_policy_types import SourceIntervalRetention
+from ..dotted.dotted_reserves import _bracket, _ending_cadence, _ending_sentinel
 from ..keys import resolve_source_event_key_indices, source_event_key
 from ..profiles import LegacyIntrinsicProfile
 from ..reserves.interval_reserves import (
@@ -23,9 +23,7 @@ from ..reserves.reserve_classifiers import (
 )
 from ..rows.row_signatures import has_single_verse, row_lyric_profiles
 from ..signatures import (
-    construct_role_signature,
     measure_durations,
-    terminal_signature,
 )
 from ..streams import first_meter
 from .hidden_streams import event_duration_fraction
@@ -44,55 +42,23 @@ def leading_first_ending_hidden_sentinel_release(
         or len(row) < 3
         or len({item.event.span.start.line for item in row}) != 1
         or row[0].event.kind != MusicTokenKind.BARLINE
-        or not any(
-            ":bracket:" in role and role.endswith(":start")
-            for role in row[0].event.construct_roles
-        )
-        or measure_durations(row) != (Fraction(),) + (Fraction(2),) * 12
+        or not _bracket(row[0], "start")
+        or measure_durations(row) != (0,) + (2,) * 12
         or row[-1].event.code != "|"
-        or terminal_signature(row)
-        != (
-            (MusicTokenKind.NOTE, Fraction(1), 0, 0, 0, 0),
-            (MusicTokenKind.NOTE, Fraction(3, 4), 1, 1, 0, 0),
-            (MusicTokenKind.NOTE, Fraction(1, 4), 0, 2, 0, 0),
-        )
+        or not _ending_cadence(row)
+        or not has_single_verse(row_lyric_profiles(row, lyric_text_by_event))
     ):
         return None
-
-    if not has_single_verse(row_lyric_profiles(row, lyric_text_by_event)):
-        return None
-
-    bracket_end_indices = tuple(
-        index
-        for index, item in enumerate(row[:-1])
-        if any(
-            ":bracket:" in role and role.endswith(":end")
-            for role in item.event.construct_roles
-        )
-    )
-    candidates = tuple(
-        index
-        for index, item in enumerate(row[1:-1], start=1)
-        if (
-            item.event.kind == MusicTokenKind.HIDDEN_REST
-            and event_duration_fraction(item.event) == 0
-            and any(
-                ":bracket:" in role and role.endswith(":inside")
-                for role in item.event.construct_roles
-            )
-            and "tie:end" in construct_role_signature(row[index - 1])
-            and row[index + 1].event.kind == MusicTokenKind.NOTE
-            and "zkh" in row[index + 1].event.decorations
-        )
-    )
+    ends = [i for i, item in enumerate(row[:-1]) if _bracket(item, "end")]
+    index = _ending_sentinel(row)
     if (
-        len(bracket_end_indices) != 1
-        or len(candidates) != 1
-        or candidates[0] >= bracket_end_indices[0]
-        or sum(item.event.kind == MusicTokenKind.HIDDEN_REST for item in row) != 1
+        len(ends) != 1
+        or index is None
+        or index >= ends[0]
+        or sum(i.event.kind == MusicTokenKind.HIDDEN_REST for i in row) != 1
     ):
         return None
-    return SourceIntervalRetention(source_event_key(row[candidates[0]]), 36.0, 27.0)
+    return SourceIntervalRetention(source_event_key(row[index]), 36.0, 27.0)
 
 
 def leading_first_ending_hidden_sentinel_release_index(
@@ -150,8 +116,7 @@ def repeated_hidden_pickup_releases(
     # Rest-led decorated notes already retain the plain 25.2 bar step in the
     # base width model; these retentions pin that value against drift.
     return tuple(
-        SourceIntervalRetention(source_event_key(row[index]), 25.2, 25.2)
-        for index in candidates
+        SourceIntervalRetention(source_event_key(row[index]), 25.2, 25.2) for index in candidates
     )
 
 

@@ -8,6 +8,7 @@ from fractions import Fraction
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction
+from ..signatures import measure_durations
 
 
 def row_lyric_profiles(
@@ -69,21 +70,14 @@ def shared_measure_durations_match(
     *,
     ignore_dsb_placeholders: bool = False,
 ) -> bool:
-    durations_by_row: list[list[Fraction]] = []
-    for row in rows:
-        durations: list[Fraction] = []
-        current = Fraction()
-        for item in row:
-            if ignore_dsb_placeholders and item.block == "dsb-placeholder":
-                continue
-            if item.event.kind == MusicTokenKind.BARLINE:
-                durations.append(current)
-                current = Fraction()
-            else:
-                current += event_duration_fraction(item.event)
-        durations_by_row.append(durations)
-    return bool(durations_by_row) and all(
-        durations == durations_by_row[0] for durations in durations_by_row[1:]
+    return (
+        len(
+            {
+                measure_durations(row, ignore_dsb_placeholders=ignore_dsb_placeholders)
+                for row in rows
+            }
+        )
+        == 1
     )
 
 

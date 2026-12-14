@@ -4,17 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from fractions import Fraction
 
-from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..keys import SourceEventKey, source_event_key
 from ..rows.row_signatures import row_lyric_profiles
 from ..signatures import (
     construct_role_signature,
-    event_signature,
 )
-from .dotted_reserves import _dotted_eighths, _three_bars
+from .dotted_reserves import _at_dotted_onsets, _dotted_eighths, _three_bars
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,9 +54,7 @@ def lyricless_dotted_terminal_transfer(
     pairs = (3, 6, 14, 17, 19, 28, 34)
     roles = [(i, construct_role_signature(e)) for i, e in enumerate(row) if e.event.construct_roles]
     expected = [
-        (i + offset, (role,))
-        for i in pairs
-        for offset, role in enumerate(("tie:start", "tie:end"))
+        (i + offset, (role,)) for i in pairs for offset, role in enumerate(("tie:start", "tie:end"))
     ]
     if roles != expected:
         return None
@@ -85,42 +80,9 @@ def dotted_lyric_terminal_release_indices(
     if max(map(len, lyric_profiles), default=0) != 1:
         return ()
 
-    note = MusicTokenKind.NOTE
-    barline = MusicTokenKind.BARLINE
-    expected_signature = (
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(3, 4), 1, 1, 1, 0),
-        (note, Fraction(1, 2), 0, 1, 0, 1),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(3, 4), 1, 1, 0, 0),
-        (note, Fraction(1, 3), 0, 1, 1, 0),
-        (note, Fraction(1, 3), 0, 1, 0, 0),
-        (note, Fraction(1, 3), 0, 1, 0, 1),
-        (barline, Fraction(), 0, 0, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(3, 4), 1, 1, 1, 0),
-        (note, Fraction(1), 0, 0, 0, 1),
-        (MusicTokenKind.EXTENSION, Fraction(1), 0, 0, 0, 0),
-        (MusicTokenKind.REST, Fraction(1, 2), 0, 1, 0, 0),
-        (note, Fraction(1, 2), 0, 1, 0, 0),
-        (barline, Fraction(), 0, 0, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(3, 4), 1, 1, 1, 0),
-        (note, Fraction(1, 2), 0, 1, 0, 1),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 2), 0, 1, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 1, 0),
-        (note, Fraction(1), 0, 0, 0, 1),
-        (barline, Fraction(), 0, 0, 0, 0),
-    )
-    if tuple(event_signature(item) for item in row) != expected_signature:
+    owners = _dotted_eighths(row)
+    if not _at_dotted_onsets(row, owners, (0, 2, 4, 8)):
         return ()
-
-    owners = (1, 6, 12, 19)
     return owners if all(any(lyric_profiles[i]) for i in owners) else ()
 
 

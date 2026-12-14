@@ -47,35 +47,20 @@ class DottedTemporaryMeterReserve:
             raise ValueError("temporary-meter dotted final denominator must be 864.6")
         if abs(self.denominator_change - 1.8) > GEOMETRY_EPSILON:
             raise ValueError("temporary-meter dotted denominator change must be 1.8")
-        expected_retentions = ((52.2, 43.2),)
-        actual_retentions = tuple(
-            (item.expected_width, item.retained_width) for item in self.retentions
-        )
-        if any(
-            abs(actual - expected) > GEOMETRY_EPSILON
-            for actual_pair, expected_pair in zip(
-                actual_retentions, expected_retentions, strict=True
-            )
-            for actual, expected in zip(actual_pair, expected_pair, strict=True)
+        retention = self.retentions[0]
+        if (
+            abs(retention.expected_width - 52.2) > GEOMETRY_EPSILON
+            or abs(retention.retained_width - 43.2) > GEOMETRY_EPSILON
         ):
-            raise ValueError(
-                "temporary-meter dotted retention must measure 52.2 to 43.2"
-            )
-        expected_additions = ((27.0, 36.0), (23.4, 25.2))
-        actual_additions = tuple(
-            (item.expected_width, item.adjusted_width) for item in self.additions
-        )
-        if any(
-            abs(actual - expected) > GEOMETRY_EPSILON
-            for actual_pair, expected_pair in zip(
-                actual_additions, expected_additions, strict=True
-            )
-            for actual, expected in zip(actual_pair, expected_pair, strict=True)
-        ):
-            raise ValueError(
-                "temporary-meter dotted additions must measure 27.0 to 36.0 and "
-                "23.4 to 25.2"
-            )
+            raise ValueError("temporary-meter dotted retention must measure 52.2 to 43.2")
+        for item, (before, after) in zip(self.additions, ((27.0, 36.0), (23.4, 25.2)), strict=True):
+            if (
+                abs(item.expected_width - before) > GEOMETRY_EPSILON
+                or abs(item.adjusted_width - after) > GEOMETRY_EPSILON
+            ):
+                raise ValueError(
+                    "temporary-meter dotted additions must measure 27.0 to 36.0 and 23.4 to 25.2"
+                )
 
     @property
     def denominator_change(self) -> float:
@@ -90,13 +75,6 @@ def dotted_temporary_meter_reserve(
 ) -> DottedTemporaryMeterReserve | None:
     """Admit the unique 4/4 row with an internal 2/4 meter transition."""
 
-    meter_markers = tuple(
-        marker
-        for item in row
-        for marker in ("'p:2/4'", "'p:4/4'")
-        if marker in item.event.code
-    )
-    marker_count = sum(item.event.code.count("'p:") for item in row)
     if (
         first_meter(time_sig) != (4, 4)
         or len(row) != 34
@@ -107,17 +85,15 @@ def dotted_temporary_meter_reserve(
         != (8, 13, 23, 33)
         or measure_durations(row) != (Fraction(4), Fraction(2), Fraction(4), Fraction(4))
         or row[-1].event.code != "|"
-        or meter_markers != ("'p:2/4'", "'p:4/4'")
-        or marker_count != 2
+        or sum(i.event.code.count("'p:") for i in row) != 2
         or row[8].event.code != "|'p:2/4'"
         or row[13].event.code != "|z'p:4/4'"
     ):
         return None
 
     lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)
-    if (
-        not any(text for texts in lyric_profiles for text in texts)
-        or any(len(texts) > 2 for texts in lyric_profiles)
+    if not any(text for texts in lyric_profiles for text in texts) or any(
+        len(texts) > 2 for texts in lyric_profiles
     ):
         return None
 
@@ -165,21 +141,15 @@ def restored_meter_borrowed_cursor_indices(
         or tuple(event_duration_fraction(item.event) for item in row[:3])
         != (Fraction(1, 4), Fraction(3, 4), Fraction(1, 2))
         or not any(
-            ":tie:" in role and role.endswith(":start")
-            for role in row[1].event.construct_roles
+            ":tie:" in role and role.endswith(":start") for role in row[1].event.construct_roles
         )
         or not any(
-            ":tie:" in role and role.endswith(":end")
-            for role in row[2].event.construct_roles
+            ":tie:" in role and role.endswith(":end") for role in row[2].event.construct_roles
         )
     ):
         return frozenset()
-    temporary = tuple(
-        index for index, item in enumerate(row) if "'p:2/4'" in item.event.code
-    )
-    restored = tuple(
-        index for index, item in enumerate(row) if "'p:4/4'" in item.event.code
-    )
+    temporary = tuple(index for index, item in enumerate(row) if "'p:2/4'" in item.event.code)
+    restored = tuple(index for index, item in enumerate(row) if "'p:4/4'" in item.event.code)
     if len(temporary) != 1 or len(restored) != 1 or temporary[0] >= restored[0]:
         return frozenset()
     onset = Fraction()

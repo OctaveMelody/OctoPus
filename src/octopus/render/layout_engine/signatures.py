@@ -27,12 +27,16 @@ class NormalizedEventSignature:
     construct_roles: tuple[str, ...]
 
 
-def measure_durations(row: Sequence[LayoutEvent]) -> tuple[Fraction, ...]:
+def measure_durations(
+    row: Sequence[LayoutEvent], *, ignore_dsb_placeholders: bool = False
+) -> tuple[Fraction, ...]:
     """Return exact accumulated durations for each completed measure."""
 
     durations: list[Fraction] = []
     elapsed = Fraction()
     for item in row:
+        if ignore_dsb_placeholders and item.block == "dsb-placeholder":
+            continue
         if item.event.kind == MusicTokenKind.BARLINE:
             durations.append(elapsed)
             elapsed = Fraction()
@@ -44,11 +48,14 @@ def measure_durations(row: Sequence[LayoutEvent]) -> tuple[Fraction, ...]:
 def terminal_signature(row: Sequence[LayoutEvent]) -> tuple[tuple[object, ...], ...]:
     """Return the exact event-shape signature after the final completed barline."""
 
-    final_start = max(
-        index
-        for index, item in enumerate(row[:-1])
-        if item.event.kind == MusicTokenKind.BARLINE
-    ) + 1
+    final_start = (
+        max(
+            index
+            for index, item in enumerate(row[:-1])
+            if item.event.kind == MusicTokenKind.BARLINE
+        )
+        + 1
+    )
     return tuple(event_signature(item) for item in row[final_start:-1])
 
 
@@ -125,9 +132,7 @@ def compatibility_event_signature(item: LayoutEvent) -> tuple[object, ...]:
         event.duration_slashes,
         event.duration_dots,
         event.dotted,
-        None
-        if duration is None
-        else (duration.numerator, duration.denominator, duration.text),
+        None if duration is None else (duration.numerator, duration.denominator, duration.text),
         event.decorations,
         event.attached_to_previous,
         construct_role_signature(item),
