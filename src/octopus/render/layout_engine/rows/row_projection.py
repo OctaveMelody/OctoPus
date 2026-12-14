@@ -10,6 +10,7 @@ from ..beat_grid_engine.analysis import analyze_line_with_lyric_text
 from ..beat_grid_engine.lyrics import lyric_overflow
 from ..beat_grid_engine.natural import compression_scale, natural_layout
 from ..shared_measure.slicing import row_barline_indices
+from ..streams import split_events_into_measures as split_row_into_measures
 from ..visibility import is_synthetic_hidden_rest_placeholder
 
 # REF-derived cumulative x offsets for the catalog-grace template rows: the engraver
@@ -256,19 +257,6 @@ def apply_catalog_grace_row_template(
         # Distinct from the generic ordinary fallback so the joint legacy
         # cell pass (legacy_cell_projection) leaves template rows alone.
         item.projection_kind = "catalog_grace"
-
-
-def split_row_into_measures(row: list[LayoutEvent]) -> list[list[LayoutEvent]]:
-    measures: list[list[LayoutEvent]] = []
-    current: list[LayoutEvent] = []
-    for event in row:
-        current.append(event)
-        if event.event.kind == MusicTokenKind.BARLINE:
-            measures.append(current)
-            current = []
-    if current:
-        measures.append(current)
-    return measures
 
 
 def justify_measure_by_duration(

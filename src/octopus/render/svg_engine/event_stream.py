@@ -5,6 +5,7 @@ from __future__ import annotations
 from ...parser.ast import MusicTokenKind
 from ..core.elements import RenderElement
 from ..core.layout_types import LayoutEvent, LayoutMark, LayoutPage
+from ..layout_engine.visibility import is_visible_event
 from . import event_policy as policy
 from .marks import _inline_time_signature_elements, _meter_marks
 
@@ -25,22 +26,10 @@ def _event_item_elements(
     marks_by_host: dict[tuple[int, int, int], LayoutMark],
     previous_musical_by_event_id: dict[int, LayoutEvent | None],
 ) -> list[RenderElement]:
-    event = item.event
-    if policy.is_suppressed_dsb_hidden_slur_rest(layout, item):
+    if not is_visible_event(item.event) or policy.is_suppressed_dsb_hidden_slur_rest(layout, item):
         return []
-    if event.kind not in {
-        MusicTokenKind.NOTE,
-        MusicTokenKind.REST,
-        MusicTokenKind.RHYTHM_NOTE,
-        MusicTokenKind.HIDDEN_REST,
-        MusicTokenKind.BARLINE,
-        MusicTokenKind.EXTENSION,
-    }:
-        return []
-    elements: list[RenderElement] = []
     element = _render_event_element(layout, item, previous_musical_by_event_id)
-    if element is not None:
-        elements.append(element)
+    elements = [element] if element is not None else []
     if item.block == "bz" and item.block_index > 0 and item.block_index % 2 == 0:
         elements.append(_render_bz_placeholder_element(item))
     mark = marks_by_host.get((item.voice, item.line, item.slot))
@@ -74,14 +63,9 @@ def _should_suppress_hidden_extension_glyph(
     latest = -1
     for candidate in layout.hidden_events:
         offset = candidate.event.span.start.offset
-        if (
-            candidate.event.index < 0
-            or not 0 <= offset < event.span.start.offset
-            or offset < latest
-        ):
-            continue
-        previous = candidate if offset > latest else None
-        latest = offset
+        if candidate.event.index >= 0 and max(0, latest) <= offset < event.span.start.offset:
+            previous = candidate if offset > latest else None
+            latest = offset
     if previous is None:
         return False
     block_construct_ids = {
@@ -169,26 +153,18 @@ def _visible_tail_for_hidden_block_endpoint(
 ) -> LayoutEvent | None:
     if not policy.is_hidden_block_endpoint_barline(layout, hidden_endpoint):
         return None
-    hidden_construct_ids = set(hidden_endpoint.event.construct_ids)
-    hidden_barline_count = sum(
-        1
-        for item in layout.hidden_events
-        if item.block in {"dsb-hidden", "dsb-hidden-tail"}
+    ids = set(hidden_endpoint.event.construct_ids)
+    if sum(
+        item.block in {"dsb-hidden", "dsb-hidden-tail"}
         and item.event.kind == MusicTokenKind.BARLINE
-        and hidden_construct_ids.intersection(item.event.construct_ids)
-    )
-    if hidden_barline_count != 1:
+        and not ids.isdisjoint(item.event.construct_ids)
+        for item in layout.hidden_events
+    ) != 1:
         return None
-    return next(
-        (
-            item
-            for item in layout.events
-            if item.event.kind == MusicTokenKind.BARLINE
-            and item.line == hidden_endpoint.line
-            and item.slot == hidden_endpoint.stream_slot
-        ),
-        None,
-    )
+    return next((
+        item for item in layout.events if item.event.kind == MusicTokenKind.BARLINE
+        and item.line == hidden_endpoint.line and item.slot == hidden_endpoint.stream_slot
+    ), None)
 
 
 __all__ = [

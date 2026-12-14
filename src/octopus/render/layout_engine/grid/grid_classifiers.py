@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..signatures import grid_event_signature
+from ..streams import split_events_into_measures
 
 
 def uses_shifted_voice_measure_grid(rows: Sequence[Sequence[LayoutEvent]]) -> bool:
@@ -15,22 +16,15 @@ def uses_shifted_voice_measure_grid(rows: Sequence[Sequence[LayoutEvent]]) -> bo
     if len(rows) != 2:
         return False
 
-    signatures: list[list[tuple[object, ...]]] = []
-    for row in rows:
-        measures: list[tuple[object, ...]] = []
-        current: list[object] = []
-        for item in row:
-            if item.event.kind == MusicTokenKind.BARLINE:
-                measures.append(tuple(current))
-                current = []
-            else:
-                current.append(grid_event_signature(item))
-        signatures.append(measures)
-    return (
-        len(signatures[0]) >= 8
-        and len(signatures[1]) >= 8
-        and signatures[0][:3] == signatures[1][1:4]
-    )
+    def signatures(row: Sequence[LayoutEvent]) -> list[tuple[object, ...]]:
+        return [
+            tuple(grid_event_signature(item) for item in measure[:-1])
+            for measure in split_events_into_measures(row)
+            if measure[-1].event.kind == MusicTokenKind.BARLINE
+        ]
+
+    first, second = map(signatures, rows)
+    return min(len(first), len(second)) >= 8 and first[:3] == second[1:4]
 
 
 __all__ = ["uses_shifted_voice_measure_grid"]

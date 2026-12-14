@@ -10,7 +10,7 @@ from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ...core.layout_widths import REST_WIDTH
 from ..beat_grid_engine.analysis import singleton_exact_beat_columns
-from ..streams import first_meter, meter_beat_duration
+from ..streams import first_meter, meter_beat_duration, split_events_into_measures
 from ..visibility import (
     is_bz_placeholder_event as _is_bz_placeholder_event,
 )
@@ -225,17 +225,11 @@ def _source_measures(
     voice: VoiceModel,
     source_line: int,
 ) -> list[tuple[_Events, MusicEvent]]:
-    measures: list[tuple[_Events, MusicEvent]] = []
-    current: list[MusicEvent] = []
-    for event in voice.events:
-        if event.span.start.line != source_line:
-            continue
-        if event.kind == MusicTokenKind.BARLINE:
-            measures.append((tuple(current), event))
-            current = []
-        else:
-            current.append(event)
-    return measures
+    row = [event for event in voice.events if event.span.start.line == source_line]
+    return [
+        (tuple(measure[:-1]), measure[-1]) for measure in split_events_into_measures(row)
+        if measure[-1].kind == MusicTokenKind.BARLINE
+    ]
 
 
 def _measure_duration(events: _Events) -> Fraction:

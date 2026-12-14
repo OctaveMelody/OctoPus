@@ -173,21 +173,12 @@ def _target_measures(
         (i for i in laid_out if i.event.span.start.offset >= block.source_span.end.offset),
         key=lambda item: (item.line, item.x, item.slot),
     )
-    result: list[list[LayoutEvent]] = []
-    current: list[LayoutEvent] = []
-    for index, item in enumerate(events):
-        if item.event.kind == MusicTokenKind.BARLINE and item.event.index < 0:
-            # A generated physical-row ending is not a source measure boundary.
-            if index == len(events) - 1:
-                current.append(item)
-            continue
-        current.append(item)
-        if item.event.kind == MusicTokenKind.BARLINE:
-            result.append(current)
-            current = []
-    if current:
-        result.append(current)
-    return result
+    # Only the final generated row end can serve as a source boundary.
+    return split_events_into_measures([
+        item for i, item in enumerate(events)
+        if i + 1 == len(events) or item.event.index >= 0
+        or item.event.kind != MusicTokenKind.BARLINE
+    ])
 
 
 def _duration_positions(

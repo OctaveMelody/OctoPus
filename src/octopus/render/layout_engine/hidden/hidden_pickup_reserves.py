@@ -61,26 +61,6 @@ def leading_first_ending_hidden_sentinel_release(
     return SourceIntervalRetention(source_event_key(row[index]), 36.0, 27.0)
 
 
-def leading_first_ending_hidden_sentinel_release_index(
-    row: Sequence[LayoutEvent],
-    lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
-    *,
-    time_sig: str,
-) -> int | None:
-    """Resolve the leading sentinel owner for projection float correction."""
-
-    release = leading_first_ending_hidden_sentinel_release(
-        row,
-        lyric_text_by_event,
-        time_sig=time_sig,
-    )
-    return (
-        resolve_source_event_key_indices(row, (release.event_key,))[0]
-        if release is not None
-        else None
-    )
-
-
 def repeated_hidden_pickup_releases(
     row: Sequence[LayoutEvent],
     lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
@@ -129,15 +109,9 @@ def apply_hidden_pickup_reserves(
 ) -> LegacyIntrinsicProfile:
     """Apply all admitted hidden-pickup releases with width invariants."""
 
-    releases = repeated_hidden_pickup_releases(
-        row,
-        lyric_text_by_event,
-        time_sig=time_sig,
-    )
+    releases = repeated_hidden_pickup_releases(row, lyric_text_by_event, time_sig=time_sig)
     leading_release = leading_first_ending_hidden_sentinel_release(
-        row,
-        lyric_text_by_event,
-        time_sig=time_sig,
+        row, lyric_text_by_event, time_sig=time_sig
     )
     if leading_release is not None:
         releases = (leading_release, *releases)
@@ -209,6 +183,5 @@ __all__ = [
     "apply_decorated_prebar_reserves",
     "apply_hidden_pickup_reserves",
     "leading_first_ending_hidden_sentinel_release",
-    "leading_first_ending_hidden_sentinel_release_index",
     "repeated_hidden_pickup_releases",
 ]

@@ -8,6 +8,7 @@ from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..rows.row_signatures import row_lyric_profiles
 from ..shared_measure.slicing import row_barline_indices
+from ..streams import split_events_into_measures as split_measures
 
 _Lyrics = Mapping[tuple[int, int], Sequence[str]]
 
@@ -122,19 +123,6 @@ def uses_ykh_closer_syllabic_grid(row: Sequence[LayoutEvent]) -> bool:
         1 for item in row if item.event.kind == MusicTokenKind.EXTENSION and item.event.code == "-"
     )
     return rest_dashes >= YKH_CLOSER_SYLLABIC_MIN_REST_DASHES
-
-
-def split_measures(row: Sequence[LayoutEvent]) -> list[list[LayoutEvent]]:
-    measures: list[list[LayoutEvent]] = []
-    current: list[LayoutEvent] = []
-    for item in row:
-        current.append(item)
-        if item.event.kind == MusicTokenKind.BARLINE:
-            measures.append(current)
-            current = []
-    if current:
-        measures.append(current)
-    return measures
 
 
 __all__ = [

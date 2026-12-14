@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from fractions import Fraction
 
 from octopus.normalization.types import MusicEvent
+from octopus.render.core.layout_types import LayoutEvent
 
 from ...parser.ast import MusicTokenKind
 
@@ -12,10 +14,7 @@ from ...parser.ast import MusicTokenKind
 def duration_bucket(onset: Fraction, beat_unit: Fraction) -> int:
     """Map an exact onset to its containing stream beat."""
 
-    if beat_unit <= 0:
-        return onset.numerator // onset.denominator
-    bucket = onset / beat_unit
-    return bucket.numerator // bucket.denominator
+    return onset // beat_unit if beat_unit > 0 else onset // 1
 
 
 def first_meter(time_sig: str) -> tuple[int, int] | None:
@@ -44,25 +43,11 @@ def full_measure_beats(time_sig: str) -> Fraction | None:
 
 
 def meter_beat_duration(time_sig: str) -> Fraction:
-    """Return the beat duration in quarter-note units for a time signature.
-
-    Compound eighth-note meters (6/8, 9/8, ...) use a dotted-quarter beat;
-    every other meter uses a quarter-note beat.
-    """
-
-    meter = first_meter(time_sig)
-    if meter is None:
-        return Fraction(1, 1)
-    numerator, denominator = meter
-    if denominator == 8 and numerator % 3 == 0 and numerator > 3:
-        return Fraction(3, 2)
-    return Fraction(1, 1)
+    """Compound eighth-note meters group by dotted quarters."""
+    return Fraction(3, 2) if uses_compound_meter(time_sig) else Fraction(1)
 
 
-def dsb_stream_beat_unit(time_sig: str) -> Fraction:
-    """Return the beat unit used to align hidden DSB streams."""
-
-    return meter_beat_duration(time_sig)
+dsb_stream_beat_unit = meter_beat_duration
 
 
 def uses_compound_meter(time_sig: str) -> bool:
@@ -75,18 +60,17 @@ def uses_compound_meter(time_sig: str) -> bool:
     return denominator == 8 and numerator > 3 and numerator % 3 == 0
 
 
-def split_events_into_measures(events: list[MusicEvent]) -> list[list[MusicEvent]]:
-    """Split source events at barlines while retaining each barline."""
-
-    measures: list[list[MusicEvent]] = []
-    current: list[MusicEvent] = []
-    for event in events:
-        current.append(event)
+def split_events_into_measures[T: (MusicEvent, LayoutEvent)](events: Sequence[T]) -> list[list[T]]:
+    """Include each closing bar and keep a final incomplete measure."""
+    measures: list[list[T]] = []
+    start = 0
+    for i, item in enumerate(events, 1):
+        event = item.event if isinstance(item, LayoutEvent) else item
         if event.kind == MusicTokenKind.BARLINE:
-            measures.append(current)
-            current = []
-    if current:
-        measures.append(current)
+            measures.append(list(events[start:i]))
+            start = i
+    if start < len(events):
+        measures.append(list(events[start:]))
     return measures
 
 

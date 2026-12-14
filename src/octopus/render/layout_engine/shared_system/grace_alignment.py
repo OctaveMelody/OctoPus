@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from fractions import Fraction
 
 from ....parser.ast import MusicTokenKind
-from ...core.layout_types import LayoutEvent
-from ..hidden.hidden_streams import event_duration_fraction
+from ..rows.row_signatures import row_event_onsets
 from .models import SharedProjectionPlan
 
 
@@ -24,7 +22,7 @@ def align_host_local_grace_measure_onsets(plan: SharedProjectionPlan) -> None:
         )
         if host_row is None:
             continue
-        host_onsets = _row_onsets(host_row)
+        host_onsets = row_event_onsets(host_row)
         measure_start = max(
             (
                 onset
@@ -42,7 +40,7 @@ def align_host_local_grace_measure_onsets(plan: SharedProjectionPlan) -> None:
         for row in plan.request.rows:
             if row is host_row:
                 continue
-            for item, onset in zip(row, _row_onsets(row), strict=True):
+            for item, onset in zip(row, row_event_onsets(row), strict=True):
                 host = host_by_onset.get(onset)
                 if (
                     item.event.kind != MusicTokenKind.BARLINE
@@ -51,16 +49,6 @@ def align_host_local_grace_measure_onsets(plan: SharedProjectionPlan) -> None:
                 ):
                     item.x = host.x
                     item.style_x = host.x
-
-
-def _row_onsets(row: Sequence[LayoutEvent]) -> tuple[Fraction, ...]:
-    onset = Fraction()
-    onsets: list[Fraction] = []
-    for item in row:
-        onsets.append(onset)
-        if item.event.kind != MusicTokenKind.BARLINE:
-            onset += event_duration_fraction(item.event)
-    return tuple(onsets)
 
 
 __all__ = ["align_host_local_grace_measure_onsets"]

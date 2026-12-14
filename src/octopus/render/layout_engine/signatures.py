@@ -116,35 +116,6 @@ def construct_role_signature(item: LayoutEvent) -> tuple[str, ...]:
     return tuple(_normalized_construct_role(role) for role in item.event.construct_roles)
 
 
-def compatibility_event_signature(item: LayoutEvent) -> tuple[object, ...]:
-    """Return raw normalized/source fields for exact compatibility classifiers."""
-
-    event = item.event
-    duration = event.duration
-    return (
-        event.kind,
-        event.code,
-        event.source_code,
-        event.render_code,
-        event.pitch,
-        event.accidental,
-        event.octave,
-        event.duration_slashes,
-        event.duration_dots,
-        event.dotted,
-        None if duration is None else (duration.numerator, duration.denominator, duration.text),
-        event.decorations,
-        event.attached_to_previous,
-        construct_role_signature(item),
-    )
-
-
-def semantic_event_signature(item: LayoutEvent) -> tuple[object, ...]:
-    """Backward-compatible alias for the measured compatibility signature."""
-
-    return compatibility_event_signature(item)
-
-
 def measure_duration_boundaries(row: Sequence[LayoutEvent]) -> tuple[Fraction, ...] | None:
     grid = measure_grid_from_durations(
         0,
@@ -159,13 +130,11 @@ def measure_duration_boundaries(row: Sequence[LayoutEvent]) -> tuple[Fraction, .
 
 __all__ = [
     "NormalizedEventSignature",
-    "compatibility_event_signature",
     "construct_role_signature",
     "event_signature",
     "grid_event_signature",
     "measure_duration_boundaries",
     "measure_durations",
-    "semantic_event_signature",
     "normalized_grid_event_signature",
     "terminal_signature",
 ]

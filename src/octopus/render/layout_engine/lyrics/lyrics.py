@@ -19,6 +19,7 @@ from octopus.render.layout_engine.annotation_placement import (
     fixup_annotation_x as _fixup_annotation_x,
 )
 
+from .lyric_selection import _source_rows
 from .lyrics_placement import (
     _append_empty_lyric_placeholders,
     _floating_punctuation_x,
@@ -39,10 +40,10 @@ def _layout_lyrics(
     associations: dict[int, list[LyricLineModel]],
 ) -> None:
     source_voice_owner_by_line = _single_voice_owner_by_line(system)
-    by_source_line: dict[int, list[LayoutEvent]] = {}
-    for event in layout.events:
-        if system_line_start <= event.line < system_line_start + system_rows:
-            by_source_line.setdefault(event.event.span.start.line, []).append(event)
+    by_source_line = _source_rows([
+        item for item in layout.events
+        if system_line_start <= item.line < system_line_start + system_rows
+    ])
     for source_line, lyrics in associations.items():
         line_events = by_source_line.get(source_line, [])
         # Start at the bottom row, then use only this verse's visible lyric hosts.
@@ -84,46 +85,26 @@ def _legacy_lyric_text_by_event(
     gaps: dict[tuple[int, int], int] | None = None,
     source_voice_owner_by_line: dict[int, int] | None = None,
 ) -> dict[tuple[int, int], tuple[str, ...]]:
-    """Map music events to their rendered lyric text.
-
-    ``append_floating_punctuation`` keeps the legacy behaviour of folding a
-    punctuation mark that renders as its own element (no ``~`` join) into the
-    previous event's stored text — dotted-reserve and cross-row-hook
-    predicates rely on seeing it there.  The shared-grid path passes
-    ``False``: the reference counts only the syllable's first rendered
-    element for spacing, so a floating mark must not inflate the grid's
-    lyric overflow (oracle-verified 2026-08-23).
-    """
+    """Intrinsic spacing counts floating punctuation. Shared-grid spacing omits it."""
     scratch = LayoutPage(metrics=metrics, header=header)
     event_by_address = {item.address.notepos: item for item in events}
+    rows = _source_rows(_lyric_consumable_events(events))
     for source_line, lyric_lines in lyrics_by_music_line.items():
-        source_events = _lyric_consumable_events(
-            [item for item in events if item.event.span.start.line == source_line]
-        )
+        hosts = rows.get(source_line, [])
+        owner = (source_voice_owner_by_line or {}).get(source_line)
         for verse, lyric_line in enumerate(lyric_lines, start=1):
             start = len(scratch.lyrics)
             _layout_lyric_line(
-                scratch,
-                lyric_line,
-                0.0,
-                verse,
-                source_events,
-                record_skips=True,
-                source_voice_owner=(source_voice_owner_by_line or {}).get(source_line),
+                scratch, lyric_line, 0.0, verse, hosts, record_skips=True, source_voice_owner=owner,
             )
-
             if gaps is not None:
                 _record_lyric_gaps(lyric_line, scratch.lyrics[start:], event_by_address, gaps)
 
-    uses_compact_latin_bilingual_profile = (
-        metrics.note_start_x == 53.0
-        and metrics.lyric_size == 16
+    compact = (
+        metrics.note_start_x == 53.0 and metrics.lyric_size == 16
         and any(len(lines) >= 2 for lines in lyrics_by_music_line.values())
-        and all(
-            unicodedata.east_asian_width(character) not in {"W", "F"}
-            for lyric in scratch.lyrics
-            for character in lyric.text
-        )
+        and all(unicodedata.east_asian_width(c) not in {"W", "F"}
+                for lyric in scratch.lyrics for c in lyric.text)
     )
     result: dict[tuple[int, int], list[str]] = {}
     previous_key: tuple[int, int] | None = None
@@ -138,48 +119,33 @@ def _legacy_lyric_text_by_event(
             continue
         event = event_by_address[lyric.cipos].event
         key = (event.span.start.line, event.index)
-        if uses_compact_latin_bilingual_profile and lyric.profile_continuation:
+        if compact and lyric.profile_continuation:
             continue
         result.setdefault(key, []).append(lyric.text)
         previous_key = key
-    if not uses_compact_latin_bilingual_profile:
+    if not compact:
         return {key: tuple(texts) for key, texts in result.items()}
 
-    event_position_by_key = {
-        (item.event.span.start.line, item.event.index): position
-        for position, item in enumerate(events)
+    # The last occurrence owns the following extension, including repeated synthetic keys.
+    followed = {
+        (item.event.span.start.line, item.event.index):
+        i + 1 < len(events) and events[i + 1].event.kind == MusicTokenKind.EXTENSION
+        for i, item in enumerate(events)
     }
-    normalized: dict[tuple[int, int], tuple[str, ...]] = {}
-    for key, texts in result.items():
-        stripped = [text.rstrip(",.!?;:") for text in texts]
-        position = event_position_by_key[key]
-        next_is_extension = (
-            position + 1 < len(events)
-            and events[position + 1].event.kind == MusicTokenKind.EXTENSION
-        )
-        preserve_last_punctuation = (
-            next_is_extension
-            and len(texts) >= 2
-            and texts[-1].endswith((",", ".", "!", "?", ";", ":"))
-            and _compact_latin_clearance_units(stripped[-1])
-            >= _compact_latin_clearance_units(stripped[0])
-        )
-        if preserve_last_punctuation:
-            stripped[-1] = texts[-1]
-        normalized[key] = tuple(
-            _normalize_compact_latin_clearance_text(text, original=texts[index])
-            for index, text in enumerate(stripped)
-        )
-    return normalized
+    return {key: _compact_texts(texts, followed[key]) for key, texts in result.items()}
 
 
-def _compact_latin_clearance_units(text: str) -> int:
-    return sum(1 if character.isascii() else 2 for character in text)
+def _compact_texts(texts: list[str], extension: bool) -> tuple[str, ...]:
+    def widen(text: str) -> str:
+        return "".join(c if c.isascii() else "xx" for c in text)
 
-
-def _normalize_compact_latin_clearance_text(text: str, *, original: str) -> str:
-    normalized = "".join(character if character.isascii() else "xx" for character in text)
-    return normalized.ljust(3) if len(original) >= 3 and len(normalized) < 3 else normalized
+    stripped = [widen(text.rstrip(",.!?;:")) for text in texts]
+    if extension and len(texts) >= 2 and len(stripped[-1]) >= len(stripped[0]):
+        stripped[-1] = widen(texts[-1])
+    return tuple(
+        text.ljust(3) if len(original) >= 3 else text
+        for text, original in zip(stripped, texts, strict=True)
+    )
 
 
 def _record_lyric_gaps(

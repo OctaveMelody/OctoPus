@@ -155,14 +155,11 @@ def _tie_rhythm(
 
 
 def is_hidden_internal_tie_end(layout: LayoutPage, item: LayoutEvent) -> bool:
-    if not has_construct_role(item.event, "tie", "end"):
-        return False
-    if not (
-        has_construct_role(item.event, "slur", "inside")
-        or has_construct_role(item.event, "bracket", "inside")
+    tie_ids = construct_ids_for_role(item.event, "tie", "end")
+    if not tie_ids or not any(
+        has_construct_role(item.event, kind, "inside") for kind in ("slur", "bracket")
     ):
         return False
-    tie_ids = construct_ids_for_role(item.event, "tie", "end")
     return any(
         candidate.block == item.block
         and bool(tie_ids & construct_ids_for_role(candidate.event, "tie", "start"))
@@ -195,9 +192,7 @@ def is_hidden_slur_echoed_visibly(layout: LayoutPage, item: LayoutEvent) -> bool
         key=lambda e: e.span.start.column,
         default=None,
     )
-    if visible is None:
-        return False
-    return not any(
+    return visible is not None and not any(
         has_construct_role(visible, kind, role)
         for kind in ("tie", "slur")
         for role in ("start", "inside", "end", "single")
@@ -233,10 +228,7 @@ def previous_visible_musical_by_layout_event(
 
 
 def has_construct_role(event: MusicEvent, kind: str, role: str) -> bool:
-    return any(
-        part.endswith(f":{kind}:{role}") or f":{kind}:" in part and part.endswith(f":{role}")
-        for part in event.construct_roles
-    )
+    return any(f":{kind}:" in part and part.endswith(f":{role}") for part in event.construct_roles)
 
 
 def event_glyph_id(layout: LayoutPage, item: LayoutEvent) -> str | None:
@@ -262,38 +254,22 @@ def event_glyph_id(layout: LayoutPage, item: LayoutEvent) -> str | None:
 
 
 def event_render_code(layout: LayoutPage, item: LayoutEvent) -> str:
-    if (
-        item.block in {"bz", "bz-tail", "dsb", "dsb-tail"}
-        and item.event.kind == MusicTokenKind.BARLINE
-    ):
+    if item.event.kind == MusicTokenKind.BARLINE and item.block in {
+        "bz", "bz-tail", "dsb", "dsb-tail",
+    }:
         return ""
     code = item.event.code
-    if item.block in _DSB:
-        code = code_with_hidden_annotation(layout, item, code)
-        code = code_with_suppressed_hidden_slur_start(layout, item, code)
-    return code
-
-
-def code_with_hidden_annotation(layout: LayoutPage, item: LayoutEvent, code: str) -> str:
+    if item.block not in _DSB:
+        return code
     for mark in layout.marks:
         if mark.host == item and mark.event.kind == MusicTokenKind.ANNOTATION:
-            return f"{code}{mark.event.raw}"
+            code += mark.event.raw
+            break
+    if "(" not in code:
+        previous = _hidden_neighbor(layout, item, -1)
+        if previous and is_suppressed_dsb_hidden_slur_rest(layout, previous):
+            return f"{code[:1]}({code[1:]}"
     return code
-
-
-def code_with_suppressed_hidden_slur_start(
-    layout: LayoutPage,
-    item: LayoutEvent,
-    code: str,
-) -> str:
-    previous_item = _hidden_neighbor(layout, item, -1)
-    if previous_item is None:
-        return code
-    if not is_suppressed_dsb_hidden_slur_rest(layout, previous_item):
-        return code
-    if "(" in code:
-        return code
-    return f"{code[:1]}({code[1:]}"
 
 
 def is_suppressed_dsb_hidden_slur_rest(layout: LayoutPage, item: LayoutEvent) -> bool:

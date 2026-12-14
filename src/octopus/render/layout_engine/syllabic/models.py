@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from fractions import Fraction
 
 from ...core.layout_types import LayoutEvent, PageMetrics
 from ..profiles import LegacyIntrinsicProfile
@@ -40,10 +39,6 @@ class SyllabicProfileState:
     compound_tied_dotted_closers: tuple[int, ...]
     uses_compound_half_beat_spanning_hook: bool
     uses_leading_hook_dsb_tail_grid: bool
-    subdivided_tie_release_index: int | None
-    dual_verse_middle_bar_reserve_index: int | None
-    dotted_lyric_terminal_release_indices: tuple[int, ...] | None
-    leading_first_ending_sentinel_release_index: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,31 +49,9 @@ class SyllabicGraceState:
     dsb_anchor_positions: frozenset[int]
     fixed_lyric_connector_positions: frozenset[int]
     width_by_position: dict[int, float]
-    expiry_by_position: dict[int, Fraction]
-    replacement_by_position: dict[int, int]
-    rhythmic_onsets: tuple[Fraction, ...]
+    released_widths: tuple[float, ...]
+    active_widths: tuple[float, ...]
     fixed_width: float
-    row_lyric_verse_count: int
-
-    def cursor_width(self, index: int, row_length: int) -> float:
-        return sum(
-            width
-            for position, width in self.width_by_position.items()
-            if position <= index
-            and not (
-                position in self.expiry_by_position
-                and self.rhythmic_onsets[index] >= self.expiry_by_position[position]
-            )
-            and self.replacement_by_position.get(position, row_length) > index
-        )
-
-
-@dataclass(frozen=True)
-class SyllabicGraceReserveState:
-    intrinsic_width: float
-    leading_accidental_reserve: float
-    dotted_hook_positions: frozenset[int]
-    dsb_anchor_positions: frozenset[int]
 
 
 @dataclass(frozen=True, slots=True)

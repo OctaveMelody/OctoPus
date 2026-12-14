@@ -8,7 +8,7 @@ from fractions import Fraction
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction
-from ..signatures import measure_durations
+from ..signatures import event_signature, measure_durations
 
 
 def row_lyric_profiles(
@@ -43,42 +43,19 @@ def row_event_onsets(row: Sequence[LayoutEvent]) -> tuple[Fraction, ...]:
 
 
 def shared_row_rhythm_signature(row: Sequence[LayoutEvent]) -> tuple[object, ...]:
+    pitched = {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE, MusicTokenKind.EXTENSION}
     return tuple(
-        (
-            (
-                "pitched-or-extension"
-                if item.event.kind
-                in {
-                    MusicTokenKind.NOTE,
-                    MusicTokenKind.RHYTHM_NOTE,
-                    MusicTokenKind.EXTENSION,
-                }
-                else item.event.kind
-            ),
-            event_duration_fraction(item.event),
-            item.event.duration_dots,
-            item.event.duration_slashes,
-            item.event.code.count("("),
-            item.event.code.count(")"),
-        )
-        for item in row
+        ("pitched-or-extension", *signature[1:]) if signature[0] in pitched else signature
+        for signature in map(event_signature, row)
     )
 
 
 def shared_measure_durations_match(
-    rows: Sequence[Sequence[LayoutEvent]],
-    *,
-    ignore_dsb_placeholders: bool = False,
+    rows: Sequence[Sequence[LayoutEvent]], *, ignore_dsb_placeholders: bool = False,
 ) -> bool:
-    return (
-        len(
-            {
-                measure_durations(row, ignore_dsb_placeholders=ignore_dsb_placeholders)
-                for row in rows
-            }
-        )
-        == 1
-    )
+    return len({
+        measure_durations(row, ignore_dsb_placeholders=ignore_dsb_placeholders) for row in rows
+    }) == 1
 
 
 __all__ = [

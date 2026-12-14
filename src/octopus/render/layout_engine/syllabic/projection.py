@@ -12,11 +12,10 @@ from .models import SyllabicProjectionPlan
 def project_syllabic_row(plan: SyllabicProjectionPlan) -> None:
     row = plan.request.row
     cursor = row[0].x
-    expired: set[int] = set()
     for index, item in enumerate(row[1:-1], start=1):
         # A local correction moves the glyph, never the next event's cursor.
         if plan.iterative:
-            cursor = _advance_cursor(plan, cursor, expired, index)
+            cursor = _advance_cursor(plan, cursor, index)
             item.x = cursor
         else:
             item.x = _prefix_position(plan, index)
@@ -29,7 +28,7 @@ def project_syllabic_row(plan: SyllabicProjectionPlan) -> None:
 
 
 def _advance_cursor(
-    plan: SyllabicProjectionPlan, cursor: float, expired: set[int], index: int
+    plan: SyllabicProjectionPlan, cursor: float, index: int
 ) -> float:
     grace = plan.grace
     cursor += plan.profile.interval_widths[index - 1] * plan.scale
@@ -42,40 +41,20 @@ def _advance_cursor(
     if index in plan.bz_overlay_positions:
         cursor -= BZ_OVERLAY_CLEARANCE * plan.scale
     cursor += grace.width_by_position.get(index, 0.0)
-    newly_expired = {
-        position
-        for position in grace.width_by_position
-        if position not in expired
-        and (
-            position in grace.expiry_by_position
-            and grace.rhythmic_onsets[index] >= grace.expiry_by_position[position]
-            or grace.replacement_by_position.get(position) == index
-        )
-    }
-    cursor -= sum(grace.width_by_position[position] for position in newly_expired)
-    expired.update(newly_expired)
+    cursor -= grace.released_widths[index]
     return cursor
 
 
 def _prefix_position(plan: SyllabicProjectionPlan, index: int) -> float:
     request, grace = plan.request, plan.grace
     prefix_width = fsum(plan.profile.interval_widths[:index])
-    grace_width = grace.cursor_width(index, len(request.row))
-    connector_width = (
-        9.0
-        * plan.scale
-        * sum(position < index for position in grace.fixed_lyric_connector_positions)
-    )
-    dotted_width = (
-        9.0 * plan.scale * sum(position <= index for position in grace.dotted_hook_positions)
-    )
-    dsb_width = (
-        14.4 * plan.scale * sum(position <= index for position in grace.dsb_anchor_positions)
-    )
-    bz_width = (
-        BZ_OVERLAY_CLEARANCE
-        * plan.scale
-        * sum(position <= index for position in plan.bz_overlay_positions)
+    grace_width = grace.active_widths[index]
+    step = 9.0 * plan.scale
+    connector_width = step * sum(i < index for i in grace.fixed_lyric_connector_positions)
+    dotted_width = step * sum(i <= index for i in grace.dotted_hook_positions)
+    dsb_width = 14.4 * plan.scale * sum(i <= index for i in grace.dsb_anchor_positions)
+    bz_width = BZ_OVERLAY_CLEARANCE * plan.scale * sum(
+        i <= index for i in plan.bz_overlay_positions
     )
     scaled_prefix = (
         (plan.leading_width + prefix_width) * plan.distributed_width / grace.intrinsic_width

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unicodedata
 from collections.abc import Mapping, Sequence
+from itertools import groupby
 
 from octopus.normalization.types import LyricLineModel, MusicEvent
 from octopus.parser.ast import LyricTokenKind, MusicTokenKind
@@ -11,19 +12,7 @@ from octopus.render.core.layout_types import LayoutEvent
 
 
 def source_line_groups(events: Sequence[MusicEvent]) -> list[list[MusicEvent]]:
-    groups: list[list[MusicEvent]] = []
-    current: list[MusicEvent] = []
-    current_line: int | None = None
-    for event in events:
-        event_line = event.span.start.line
-        if current and current_line != event_line:
-            groups.append(current)
-            current = []
-        current.append(event)
-        current_line = event_line
-    if current:
-        groups.append(current)
-    return groups
+    return [list(group) for _, group in groupby(events, key=lambda e: e.span.start.line)]
 
 
 def associate_lyrics(
@@ -35,26 +24,16 @@ def associate_lyrics(
     result: dict[int, list[LyricLineModel]] = {}
     music_lines = sorted(set(music_line_numbers))
 
-    # A voice may be declared after its lyric line in the source (the common
-    # Q2-Q4 shape in the choir corpus).  Callers opt into this source-topology
-    # rule only when the lyrics are already owned by that explicit voice.  The
-    # default remains preceding-only for system-wide and legacy associations.
+    # Only lyrics owned by an explicit voice may precede its first music line.
     if allow_leading and len(music_lines) == 1:
-        result[music_lines[0]] = list(lyrics)
-        return result
-
+        return {music_lines[0]: list(lyrics)}
     for lyric in lyrics:
-        preceding = [line for line in music_lines if line < lyric.span.start.line]
-        if preceding:
-            result.setdefault(preceding[-1], []).append(lyric)
-            continue
-        # Preserve the preceding-line rule whenever possible.  If a lyric
-        # precedes every music line, attach it to the nearest following line
-        # rather than silently dropping it; this handles source blocks where
-        # lyric declarations are emitted before a repeated/multi-line voice.
-        following = [line for line in music_lines if line > lyric.span.start.line]
-        if allow_leading and following:
-            result.setdefault(following[0], []).append(lyric)
+        line = lyric.span.start.line
+        owner = next((n for n in reversed(music_lines) if n < line), None)
+        if owner is None and allow_leading:
+            owner = next((n for n in music_lines if n > line), None)
+        if owner is not None:
+            result.setdefault(owner, []).append(lyric)
     return result
 
 

@@ -18,19 +18,10 @@ from ....parser.ast import MusicTokenKind
 from ..rows.row_signatures import row_event_onsets, row_lyric_profiles
 from ..shared_measure.slicing import row_barline_indices
 from .models import (
-    SyllabicGraceReserveState,
     SyllabicGraceState,
     SyllabicProfileState,
     SyllabicRowRequest,
 )
-
-
-def build_syllabic_grace_state(
-    request: SyllabicRowRequest,
-    profile_state: SyllabicProfileState,
-) -> SyllabicGraceState | None:
-    reserve_state = _build_grace_reserve_state(request, profile_state)
-    return _build_grace_timeline_state(request, profile_state, reserve_state)
 
 
 def uses_hidden_rest_led_internal_zkh_reserve_release(
@@ -62,189 +53,119 @@ def uses_hidden_rest_led_internal_zkh_reserve_release(
     )
 
 
-def _build_grace_reserve_state(
-    request: SyllabicRowRequest,
-    profile_state: SyllabicProfileState,
-) -> SyllabicGraceReserveState:
-    """Compute grace-note reserve positions for one row.
-
-    Detects the REF-decoded grace shapes (compound half-beat spanning hooks,
-    leading-hook DSB tails, repeated-extension hook openers via the ``zkh``
-    decoration signature) and records where leading/dotted/DSB-anchor reserves must
-    be inserted so grace notes land on their reference columns."""
-    row = request.row
-    lyric_text_by_event = request.lyric_text_by_event
-    grace_host_indices = request.grace_host_indices
-    grace_raw_by_host = request.grace_raw_by_host
-    intrinsic_width = profile_state.intrinsic_width
-    uses_compound_half_beat_spanning_hook = profile_state.uses_compound_half_beat_spanning_hook
-    uses_leading_hook_dsb_tail_grid = profile_state.uses_leading_hook_dsb_tail_grid
-    uses_repeated_extension_hook_opener = (
-        "zkh" in row[0].event.decorations
-        and len(row) >= 6
-        and len(row) % 3 == 0
-        and all(
-            tuple(item.event.kind for item in row[index : index + 3])
-            == (
-                MusicTokenKind.NOTE,
-                MusicTokenKind.EXTENSION,
-                MusicTokenKind.BARLINE,
-            )
-            for index in range(0, len(row), 3)
-        )
-    )
-    high_double_hook_reserve = (
-        (9.0 if any("ykh" in item.event.code for item in row[1:]) else 18.0)
-        if "zkh" in row[0].event.decorations
-        and row[0].event.duration_slashes == 2
-        and row[0].event.octave > 1
-        else 0.0
-    )
-    uses_leading_accidental_double_extension_grid = (
-        row[0].event.accidental is not None
-        and row[0].event.code.count("(") == 0
-        and row[0].event.duration_slashes == 1
-        and len(row) >= 4
-        and row[-3].event.kind == MusicTokenKind.EXTENSION
-        and row[-2].event.kind == MusicTokenKind.EXTENSION
-        and row[-1].event.kind == MusicTokenKind.BARLINE
-    )
-    leading_accidental_reserve = 2.0 * 3.6 if uses_leading_accidental_double_extension_grid else 0.0
-    if uses_repeated_extension_hook_opener or uses_compound_half_beat_spanning_hook:
-        intrinsic_width += 9.0
-    intrinsic_width += high_double_hook_reserve
-    if uses_leading_accidental_double_extension_grid:
-        intrinsic_width += leading_accidental_reserve + 9.0
-    if uses_leading_hook_dsb_tail_grid:
-        intrinsic_width += 9.0
-    uses_lyricless_full_row_hook = (
-        "zkh" in row[0].event.decorations
-        and "ykh" in row[-2].event.decorations
-        and row[0].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-        and row[1].event.kind == MusicTokenKind.BARLINE
-        and row[-1].event.code == "|w"
-        and not any(text for texts in lyric_text_by_event.values() for text in texts)
-    )
-    if uses_lyricless_full_row_hook:
-        intrinsic_width += 9.0
-    uses_dotted_leading_hook = (
-        row[0].event.duration_dots
-        and "zkh" in row[0].event.decorations
-        and any("ykh" in item.event.decorations for item in row[1:-2])
-    )
-    if uses_dotted_leading_hook:
-        intrinsic_width += 9.0
-    hook_closing_hidden_positions = tuple(
-        index
-        for index, item in enumerate(row[1:-1], start=1)
-        if item.event.kind == MusicTokenKind.HIDDEN_REST and "ykh" in item.event.decorations
-    )
-    uses_tied_hidden_hook_closing_run = (
-        row[-1].event.code == "|y]"
-        and bool(hook_closing_hidden_positions)
-        and any(
-            item.event.duration_dots and "~" in item.event.code
-            for item in row[: hook_closing_hidden_positions[0]]
-        )
-        and any(
-            item.event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-            for item in row[hook_closing_hidden_positions[-1] + 1 : -1]
-        )
-    )
-    hidden_hook_closing_reserve_positions = frozenset(
-        {hook_closing_hidden_positions[0]} if uses_tied_hidden_hook_closing_run else ()
-    )
-    # A tied zkh note continues into the following note, so the hook's
-    # opening gap is absorbed by the tie and no pre-reserve is added.  The
-    # corpus census of every dotted-hook reserve site (seven rows) shows the
-    # +9 present for all untied openers and absent for the single tied one
-    # (Horizon p1 row `6,/&zkh~`, which otherwise over-advances by 9 units).
-    dotted_hook_reserve_positions = (
-        frozenset(
-            index
-            for index, item in enumerate(row[:-1])
-            if index > 0
-            and "zkh" in item.event.decorations
-            and not uses_hidden_rest_led_internal_zkh_reserve_release(row, index)
-            and (item.event.duration_dots or row[0].event.code.startswith("|n["))
-        )
-        | hidden_hook_closing_reserve_positions
-    )
-    intrinsic_width += 9.0 * len(dotted_hook_reserve_positions)
-    dsb_anchor_reserve_positions = frozenset(
-        index + 1
-        for index, item in enumerate(row[:-1])
-        if "&dsb_a" in item.event.code
-        and "&bz" not in item.event.code
-        and (row[-1].event.code == "|j" or uses_leading_hook_dsb_tail_grid)
-        and (
-            row[-2].event.kind in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
-            or uses_leading_hook_dsb_tail_grid
-            and row[-2].event.kind == MusicTokenKind.EXTENSION
-        )
-    )
-    intrinsic_width += 14.4 * len(dsb_anchor_reserve_positions)
-    if any(
-        sum(char in "1234567" for char in raw) == 1 for raw in (grace_raw_by_host or {}).values()
-    ) and not any(text for texts in lyric_text_by_event.values() for text in texts):
-        intrinsic_width += 9.0
-    if row[0].event.index in grace_host_indices and row[0].event.duration_dots:
-        intrinsic_width -= 9.0
-    return SyllabicGraceReserveState(
-        intrinsic_width=intrinsic_width,
-        leading_accidental_reserve=leading_accidental_reserve,
-        dotted_hook_positions=frozenset(dotted_hook_reserve_positions),
-        dsb_anchor_positions=frozenset(dsb_anchor_reserve_positions),
-    )
-
-
-def _build_grace_timeline_state(
-    request: SyllabicRowRequest,
-    profile_state: SyllabicProfileState,
-    reserve_state: SyllabicGraceReserveState,
+def build_syllabic_grace_state(
+    request: SyllabicRowRequest, profile_state: SyllabicProfileState,
 ) -> SyllabicGraceState | None:
-    """Lay grace notes onto the row timeline using the reserve state.
-
-    Walks the row with the intrinsic cursor, applying compound-meter and dotted
-    closer adjustments plus every reserve position from the reserve state; returns
-    None when the row has no positive intrinsic width (nothing to place)."""
+    """Reserve natural row space, then schedule fixed grace widths at exact onsets."""
     row = request.row
-    intrinsic_width = reserve_state.intrinsic_width
-    if intrinsic_width <= 0:
+    events = [item.event for item in row]
+    first, penultimate, last = events[0], events[-2], events[-1]
+    width = profile_state.intrinsic_width
+    tail_grid = profile_state.uses_leading_hook_dsb_tail_grid
+    opens = "zkh" in first.decorations
+    lyricless = not any(map(any, request.lyric_text_by_event.values()))
+    note, dash, bar = MusicTokenKind.NOTE, MusicTokenKind.EXTENSION, MusicTokenKind.BARLINE
+    pitched = {note, MusicTokenKind.RHYTHM_NOTE}
+    if profile_state.uses_compound_half_beat_spanning_hook or (
+        opens and len(row) >= 6 and len(row) % 3 == 0
+        and all(e.kind == (note, dash, bar)[i % 3] for i, e in enumerate(events))
+    ):
+        width += 9.0
+    if opens and first.duration_slashes == 2 and first.octave > 1:
+        width += 9.0 if any("ykh" in e.code for e in events[1:]) else 18.0
+    accidental = 0.0
+    if (
+        first.accidental is not None and "(" not in first.code and first.duration_slashes == 1
+        and len(row) >= 4 and [e.kind for e in events[-3:]] == [dash, dash, bar]
+    ):
+        accidental = 7.2
+        width += accidental + 9.0
+    if tail_grid:
+        width += 9.0
+    if (
+        opens and lyricless and "ykh" in penultimate.decorations
+        and first.kind in pitched and events[1].kind == bar and last.code == "|w"
+    ):
+        width += 9.0
+    if opens and first.duration_dots and any("ykh" in e.decorations for e in events[1:-2]):
+        width += 9.0
+
+    # A tied hidden closer can share a reserve with a dotted hook at the same index.
+    hooks = {
+        i for i, e in enumerate(events[1:-1], 1)
+        if "zkh" in e.decorations and (e.duration_dots or first.code.startswith("|n["))
+        and not uses_hidden_rest_led_internal_zkh_reserve_release(row, i)
+    }
+    hidden = [
+        i for i, e in enumerate(events[1:-1], 1)
+        if e.kind == MusicTokenKind.HIDDEN_REST and "ykh" in e.decorations
+    ]
+    if (
+        last.code == "|y]" and hidden
+        and any(e.duration_dots and "~" in e.code for e in events[:hidden[0]])
+        and any(e.kind in pitched for e in events[hidden[-1] + 1:-1])
+    ):
+        hooks.add(hidden[0])
+    width += 9.0 * len(hooks)
+    anchors: set[int] = set()
+    if (last.code == "|j" or tail_grid) and (
+        penultimate.kind in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
+        or tail_grid and penultimate.kind == dash
+    ):
+        anchors = {
+            i + 1 for i, e in enumerate(events[:-1]) if "&dsb_a" in e.code and "&bz" not in e.code
+        }
+    width += 14.4 * len(anchors)
+    counts = {
+        host: sum(ch in "1234567" for ch in raw) for host, raw in request.grace_raw_by_host.items()
+    }
+    if lyricless and 1 in counts.values():
+        width += 9.0
+    if first.index in request.grace_host_indices and first.duration_dots:
+        width -= 9.0
+    if width <= 0:
         return None
     raw_graces = {
         i: request.grace_raw_by_host.get(item.event.index, "")
         for i, item in enumerate(row[:-1])
         if item.event.index in request.grace_host_indices
     }
-    widths = {i: 7.0 * sum(ch in "1234567" for ch in raw) for i, raw in raw_graces.items()}
-    onsets = row_event_onsets(row)
-    compound_beat = Fraction(3, 2)
-    expiry = {
-        i: (onsets[i] // compound_beat + 1) * compound_beat
-        for i in widths
-        if profile_state.uses_compound_meter and "~" in row[i].event.code
-    }
+    widths = {i: 7.0 * counts.get(events[i].index, 0) for i in raw_graces}
     verse_count = max(map(len, row_lyric_profiles(row, request.lyric_text_by_event)), default=0)
-    replacements = _grace_replacements(row, raw_graces, verse_count)
+    stops = _grace_replacements(row, raw_graces, verse_count)
+    if widths and profile_state.uses_compound_meter:
+        onsets = row_event_onsets(row)
+        beat = Fraction(3, 2)
+        for i in widths:
+            if "~" in events[i].code:
+                stop = bisect_left(onsets, (onsets[i] // beat + 1) * beat)
+                stops[i] = min(stops.get(i, len(row)), stop)
+
+    # Both projection formulas release a grace exactly once at the earlier boundary.
+    released = [0.0] * (len(row) + 1)
+    for i, stop in stops.items():
+        released[stop] += widths[i]
+    active: list[float] = []
+    total = 0.0
+    for i in range(len(row)):
+        total += widths.get(i, 0.0) - released[i]
+        active.append(total)
     connectors = _fixed_lyric_connector_positions(row, request.lyric_text_by_event)
     if profile_state.uses_compound_meter and len(row) - 2 in connectors:
         if len(connectors) == 1 and not profile_state.compound_tied_dotted_closers:
-            intrinsic_width += 9.0
+            width += 9.0
         else:
             connectors = frozenset()
     return SyllabicGraceState(
-        intrinsic_width=intrinsic_width,
-        leading_accidental_reserve=reserve_state.leading_accidental_reserve,
-        dotted_hook_positions=reserve_state.dotted_hook_positions,
-        dsb_anchor_positions=reserve_state.dsb_anchor_positions,
+        intrinsic_width=width,
+        leading_accidental_reserve=accidental,
+        dotted_hook_positions=frozenset(hooks),
+        dsb_anchor_positions=frozenset(anchors),
         fixed_lyric_connector_positions=connectors,
         width_by_position=widths,
-        expiry_by_position=expiry,
-        replacement_by_position=replacements,
-        rhythmic_onsets=onsets,
+        released_widths=tuple(released),
+        active_widths=tuple(active),
         fixed_width=sum(widths.values()),
-        row_lyric_verse_count=verse_count,
     )
 
 
