@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from octopus.render.core.layout_types import LayoutEvent, PageMetrics
 from octopus.render.layout_engine.grid.beat_grid import (
+    SharedGridProjection,
     SharedGridRow,
     compression_scale,
-    four_voice_majority_beat_shape,
     project_shared_grid,
 )
 from octopus.render.layout_engine.grid.shared_grid_policies import (
-    uses_four_voice_majority_beat_grid,
+    majority_partition,
 )
 
 from .alternating_dsb_shadow_grid import (
@@ -21,7 +21,12 @@ from .dsb_shadow_grid import (
     build_coherent_mixed_dsb_shadow_grid,
     build_complete_midrow_dsb_shadow_grid,
 )
-from .models import LyricTextByVoice, SharedProjectionPlan, SharedProjectionRequest
+from .models import (
+    DsbShadowGridProjection,
+    LyricTextByVoice,
+    SharedProjectionPlan,
+    SharedProjectionRequest,
+)
 
 
 def build_grid_owned_projection_plan(
@@ -40,20 +45,9 @@ def build_grid_owned_projection_plan(
             lyric_text_by_voice.get(row[0].voice, {}),
         )
         for row in rows
-        if row
-    )
-    if len(grid_rows) != len(rows):
-        return None
-    majority_beat_shape = (
-        four_voice_majority_beat_shape(
-            tuple(tuple(item.event for item in row) for row in rows)
-        )
-        if uses_four_voice_majority_beat_grid(rows, lyric_text_by_voice)
-        else None
     )
     projection = project_shared_grid(
-        grid_rows,
-        majority_beat_shape=majority_beat_shape,
+        grid_rows, majority_beat_shape=majority_partition(rows, lyric_text_by_voice)
     )
     if not projection.barline_x_offsets:
         return None
@@ -70,24 +64,7 @@ def build_grid_owned_projection_plan(
         right - left - projection.grace_reservation_total,
         float(projection.natural_width),
     )
-    request = _grid_projection_request(
-        rows=rows,
-        metrics=metrics,
-        left=left,
-        lyric_text_by_voice=lyric_text_by_voice,
-    )
-    return SharedProjectionPlan(
-        request=request,
-        reconciled_widths=[],
-        grace_timeline=(),
-        profile_denominators=(),
-        right=right,
-        scale=scale,
-        shared_anchor_offset=0.0,
-        uses_measure_origin_spacing=False,
-        grid_projection=projection,
-        grid_owned=True,
-    )
+    return _grid_plan(rows, metrics, left, right, scale, lyric_text_by_voice, projection)
 
 
 def build_dsb_shadow_grid_projection_plan(
@@ -125,45 +102,56 @@ def build_dsb_shadow_grid_projection_plan(
     scale = (right - left + 14.0) / float(denominator)
     if scale >= 20.0 / 13.0:
         return None
-    request = _grid_projection_request(
-        rows=rows,
-        metrics=metrics,
-        left=left,
-        lyric_text_by_voice=lyric_text_by_voice,
-    )
-    return SharedProjectionPlan(
-        request=request,
-        reconciled_widths=[],
-        grace_timeline=(),
-        profile_denominators=(float(denominator),) * len(rows),
-        right=right,
-        scale=scale,
-        shared_anchor_offset=0.0,
-        uses_measure_origin_spacing=False,
-        grid_projection=shadow_grid.projection,
-        grid_owned=True,
-        dsb_shadow_grid=shadow_grid,
+    return _grid_plan(
+        rows,
+        metrics,
+        left,
+        right,
+        scale,
+        lyric_text_by_voice,
+        shadow_grid.projection,
+        shadow=shadow_grid,
+        denominators=(float(denominator),) * len(rows),
     )
 
 
-def _grid_projection_request(
-    *,
+def _grid_plan(
     rows: list[list[LayoutEvent]],
     metrics: PageMetrics,
     left: float,
-    lyric_text_by_voice: LyricTextByVoice,
-) -> SharedProjectionRequest:
-    return SharedProjectionRequest(
+    right: float,
+    scale: float,
+    lyrics: LyricTextByVoice,
+    projection: SharedGridProjection,
+    *,
+    shadow: DsbShadowGridProjection | None = None,
+    denominators: tuple[float, ...] = (),
+) -> SharedProjectionPlan:
+    """Both projections carry event keys. Each caller owns its own scale and admission."""
+    request = SharedProjectionRequest(
         rows=rows,
         profiles=[],
         reconciled_widths=[],
         metrics=metrics,
         left=left,
         origin_offset=left - metrics.note_start_x,
-        lyric_text_by_voice=lyric_text_by_voice,
+        lyric_text_by_voice=lyrics,
         shared_grace_raw={},
         skip_indices_by_row=[frozenset() for _ in rows],
         shared_leading_accidental_reserve=0.0,
+    )
+    return SharedProjectionPlan(
+        request=request,
+        reconciled_widths=[],
+        grace_timeline=(),
+        profile_denominators=denominators,
+        right=right,
+        scale=scale,
+        shared_anchor_offset=0.0,
+        uses_measure_origin_spacing=False,
+        grid_projection=projection,
+        grid_owned=True,
+        dsb_shadow_grid=shadow,
     )
 
 

@@ -12,8 +12,7 @@ from ..rows.row_signatures import (
     row_event_has_lyric as _row_event_has_lyric,
 )
 from ..shared_measure.slicing import measure_barline_indices
-from .five_measure_union import apply_five_measure_dual_lyric_union
-from .immediate_tied_response import apply_immediate_dotted_tie_response_reserves
+from .five_measure_union import apply_five_measure_lyrics
 from .models import LyricTextByVoice
 
 
@@ -70,19 +69,9 @@ def apply_phrase_pattern_policies(
                     profiles[voice] = _apply_tie(row, widths, lyrics, profiles[voice])
                 reconciled_widths[voice] = tuple(widths)
 
-    profiles, reconciled_widths = apply_immediate_dotted_tie_response_reserves(
-        rows,
-        profiles,
-        reconciled_widths,
-        lyric_text_by_voice=lyric_text_by_voice,
+    profiles, reconciled_widths = apply_five_measure_lyrics(
+        rows, profiles, reconciled_widths, lyric_text_by_voice
     )
-    reconciled_widths = apply_five_measure_dual_lyric_union(
-        rows,
-        profiles,
-        reconciled_widths,
-        lyric_text_by_voice=lyric_text_by_voice,
-    )
-
     return SharedPhrasePatternState(
         profiles=profiles,
         reconciled_widths=reconciled_widths,
@@ -134,10 +123,11 @@ def _apply_extension(row: list[LayoutEvent], bars: list[int], widths: list[float
 
 def _call_indices(row: list[LayoutEvent], bars: list[int]) -> list[int]:
     return [
-        end - 5 for end in bars
+        end - 5
+        for end in bars
         if end >= 5
-        and [item.event.pitch for item in row[end - 5:end]] == [2, 2, 1, 2, 6]
-        and [item.event.duration_slashes for item in row[end - 5:end]] == [1, 0, 1, 0, 0]
+        and [item.event.pitch for item in row[end - 5 : end]] == [2, 2, 1, 2, 6]
+        and [item.event.duration_slashes for item in row[end - 5 : end]] == [1, 0, 1, 0, 0]
     ]
 
 
@@ -175,8 +165,10 @@ def _apply_call(
                 widths[closing - 1] -= 27.0
         if (
             i + 1 < len(widths)
-            and event.duration_dots and event.duration_slashes == 1
-            and not following.duration_slashes and last.kind == Kind.BARLINE
+            and event.duration_dots
+            and event.duration_slashes == 1
+            and not following.duration_slashes
+            and last.kind == Kind.BARLINE
             and widths[i + 1] >= 9.0
         ):
             widths[i] += 9.0
@@ -215,11 +207,13 @@ def _apply_tie(
             elif "(" in event.code and last.kind == Kind.BARLINE and widths[i + 1] < 43.0:
                 widths[i + 1] += 27.0
             elif (
-                last.kind != Kind.EXTENSION and "(" not in last.code
+                last.kind != Kind.EXTENSION
+                and "(" not in last.code
                 and (
                     ")" in row[i - 1].event.code
                     or row[i - 1].event.kind == Kind.BARLINE
-                    and i >= 2 and ")" in row[i - 2].event.code
+                    and i >= 2
+                    and ")" in row[i - 2].event.code
                 )
             ):
                 widths[i] += 18.0
@@ -234,8 +228,10 @@ def _apply_tie(
         if (
             i + 3 < len(row)
             and (event.kind == Kind.EXTENSION or ")" in event.code)
-            and following.duration_dots and following.duration_slashes == 1
-            and last.duration_slashes == 2 and "(" in row[i + 3].event.code
+            and following.duration_dots
+            and following.duration_slashes == 1
+            and last.duration_slashes == 2
+            and "(" in row[i + 3].event.code
             and i + 3 < len(widths)
         ):
             widths[i] -= 18.0
@@ -243,7 +239,8 @@ def _apply_tie(
             widths[i + 2] += 9.0
             widths[i + 3] += 18.0
         if (
-            event.kind in _RESTS and following.kind in _RESTS
+            event.kind in _RESTS
+            and following.kind in _RESTS
             and _row_event_has_lyric(row, i + 2, lyrics)
         ):
             widths[i] += 18.0

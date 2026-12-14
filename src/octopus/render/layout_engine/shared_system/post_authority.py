@@ -63,9 +63,7 @@ def apply_post_authority_reserves(
     raw_profiles = list(raw.profiles)
     if (
         classification.uses_primary_compound_beat_grid
-        and not uses_two_voice_four_measure_compound_event_swap_grid(
-            rows, visible_lyric_rows
-        )
+        and not uses_two_voice_four_measure_compound_event_swap_grid(rows, visible_lyric_rows)
     ):
         reconciled_widths = _align_sparse_compound_measure_onsets(
             rows,
@@ -86,15 +84,18 @@ def apply_post_authority_reserves(
         and len(visible_lyric_profile_indices) == 1
         and not uses_single_lyric_rhythm_grid
     ):
-        reconciled_widths = _reconcile_single_lyric_authority_grid(
-            rows,
-            raw_profiles,
-            lyric_profile_index=visible_lyric_profile_indices[0],
-            lyric_text_by_event=lyric_text_by_voice.get(
-                rows[visible_lyric_profile_indices[0]][0].voice,
-                {},
-            ),
-        ) or reconciled_widths
+        reconciled_widths = (
+            _reconcile_single_lyric_authority_grid(
+                rows,
+                raw_profiles,
+                lyric_profile_index=visible_lyric_profile_indices[0],
+                lyric_text_by_event=lyric_text_by_voice.get(
+                    rows[visible_lyric_profile_indices[0]][0].voice,
+                    {},
+                ),
+            )
+            or reconciled_widths
+        )
 
     aligned_bar_slots = {tuple(row_barline_indices(row)) for row in rows}
     uses_single_lyric_aligned_slot_grid = (
@@ -131,18 +132,17 @@ def apply_post_authority_reserves(
 
         def ascii_profile(compact: bool) -> LegacyIntrinsicProfile:
             return _legacy_intrinsic_profile(
-                authority_row, metrics=metrics, left=left, lyric_text_by_event=authority_lyrics,
+                authority_row,
+                metrics=metrics,
+                left=left,
+                lyric_text_by_event=authority_lyrics,
                 compact_latin_bilingual=compact,
             )
 
         compact_profile = ascii_profile(True)
         full_profile = ascii_profile(False)
         authority_widths = list(compact_profile.interval_widths)
-        first_bar_index = next(
-            index
-            for index, item in enumerate(authority_row)
-            if item.event.kind == MusicTokenKind.BARLINE
-        )
+        first_bar_index = row_barline_indices(authority_row)[0]
         for index, item in enumerate(authority_row[: len(authority_widths)]):
             if index + 1 == first_bar_index:
                 authority_widths[index] = max(
@@ -161,9 +161,9 @@ def apply_post_authority_reserves(
             authority_widths[-1] = min(authority_widths[-1], 18.0)
             denominator_adjustment -= compact_profile.terminal_width
         reconciled_widths = [tuple(authority_widths)] * len(rows)
-        profiles = _share_terminal(profiles, replace(
-            compact_profile, denominator_adjustment=denominator_adjustment
-        ))
+        profiles = _share_terminal(
+            profiles, replace(compact_profile, denominator_adjustment=denominator_adjustment)
+        )
     if classification.uses_multi_voice_ascii_mixed_rhythm_grid:
         source = raw_profiles[classification.multi_voice_ascii_authority_indices[0]]
         reconciled_widths = [source.interval_widths] * len(rows)
@@ -179,30 +179,24 @@ def apply_post_authority_reserves(
                 raw.policy.uses_compound_aligned_two_voice_lyric_grid
             ),
         )
-        adjusted_profiles = [
+        parenthesized = (
+            _uses_single_lyric_compound_grid(rows, visible_lyric_rows)
+            and len(metrics.time_sig.split()) > 1
+            and not uses_compound_dual_verse_lyric_profile_grid
+        )
+        adjusted = [
             _redistribute_compound_dotted_pair_reserves(
                 row,
-                replace(profile, interval_widths=row_interval_widths),
-                preserve_terminal_tied_subdivision_reserve=(
-                    uses_compound_tied_grace_expiry
-                ),
-                allow_terminal_parenthesized_transfer=(
-                    _uses_single_lyric_compound_grid(rows, visible_lyric_rows)
-                    and len(metrics.time_sig.split()) > 1
-                    and not uses_compound_dual_verse_lyric_profile_grid
-                ),
+                replace(profile, interval_widths=widths),
+                preserve_terminal_tied_subdivision_reserve=uses_compound_tied_grace_expiry,
+                allow_terminal_parenthesized_transfer=parenthesized,
             )
-            for row, profile, row_interval_widths in zip(
-                rows,
-                profiles,
-                reconciled_widths,
-                strict=True,
-            )
+            for row, profile, widths in zip(rows, profiles, reconciled_widths, strict=True)
         ]
-        reconciled_widths = [profile.interval_widths for profile in adjusted_profiles]
+        reconciled_widths = [p.interval_widths for p in adjusted]
         profiles = [
-            replace(profile, terminal_width=adjusted.terminal_width)
-            for profile, adjusted in zip(profiles, adjusted_profiles, strict=True)
+            replace(p, terminal_width=a.terminal_width)
+            for p, a in zip(profiles, adjusted, strict=True)
         ]
     reconciled_widths, profiles = _apply_dsb_ghost_substep_reserves(
         rows,
@@ -218,7 +212,9 @@ def _share_terminal(
     """Share terminal geometry without replacing individual raw widths."""
     return [
         replace(
-            profile, terminal_width=source.terminal_width, final_bar_width=source.final_bar_width,
+            profile,
+            terminal_width=source.terminal_width,
+            final_bar_width=source.final_bar_width,
             denominator_adjustment=source.denominator_adjustment,
         )
         for profile in profiles
@@ -230,17 +226,7 @@ def _apply_dsb_ghost_substep_reserves(
     profiles: list[LegacyIntrinsicProfile],
     reconciled_widths: list[tuple[float, ...]],
 ) -> tuple[list[tuple[float, ...]], list[LegacyIntrinsicProfile]]:
-    """Clamp the step into a DSB-closing empty placeholder to one substep.
-
-    Oracle-verified on Hulunbuir p3 (both mid-row-DSB systems, both files):
-    the reference sits the synthetic closing ghost exactly 18 natural units
-    after the fragment's last note instead of carrying that note's base step
-    plus accidental reserve.  The suppressed width is carried to the row's
-    denominator adjustment so the system total — and therefore every other
-    column and the scale — is preserved; only the closing cluster moves.
-    Rows whose grid policy already owns this clamp (the dual-verse ascii
-    branch above) see delta zero and are untouched.
-    """
+    """Cap the DSB ghost step at 18 and carry its excess to preserve scale (Hulunbuir p3)."""
     for row_index, row in enumerate(rows):
         widths = list(reconciled_widths[row_index])
         carry = 0.0
@@ -259,8 +245,7 @@ def _apply_dsb_ghost_substep_reserves(
             reconciled_widths[row_index] = tuple(widths)
             profiles[row_index] = replace(
                 profiles[row_index],
-                denominator_adjustment=profiles[row_index].denominator_adjustment
-                + carry,
+                denominator_adjustment=profiles[row_index].denominator_adjustment + carry,
             )
     return reconciled_widths, profiles
 
@@ -293,8 +278,7 @@ def _apply_aligned_tie_reserves(
 
 def _event_starts_construct(item: LayoutEvent, construct: str) -> bool:
     return any(
-        f":{construct}:" in role and role.endswith(":start")
-        for role in item.event.construct_roles
+        f":{construct}:" in role and role.endswith(":start") for role in item.event.construct_roles
     )
 
 
@@ -321,75 +305,46 @@ def _redistribute_compound_dotted_pair_reserves(
     preserve_terminal_tied_subdivision_reserve: bool = False,
     allow_terminal_parenthesized_transfer: bool = False,
 ) -> LegacyIntrinsicProfile:
-    """Move 27.0 units from a wide dotted-pair successor cell to its opener.
+    """Move a wide dotted successor's reserve to its opener, including the terminal."""
+    widths = [*profile.interval_widths, profile.terminal_width]
+    terminal = len(widths) - 1
 
-    For each adjacent pair of three-half-beat (3/2) events followed by a
-    barline, when the successor gap is at least 45.0 wider than the opener's,
-    the opener gains 27.0 and the successor (or the terminal width, when the
-    pair ends the row) loses it — the reference keeps dotted pairs visually
-    tight in compound-aligned two-voice lyric grids.
-    """
-    interval_widths = list(profile.interval_widths)
-    terminal_width = profile.terminal_width
-    for index, item in enumerate(row[:-2]):
-        following = row[index + 1]
+    def dotted_pair(i: int) -> bool:
+        return all(event_duration_fraction(e.event) == Fraction(3, 2) for e in row[i : i + 2])
+
+    for i in range(min(terminal, len(row) - 2)):
         if (
-            event_duration_fraction(item.event) != Fraction(3, 2)
-            or event_duration_fraction(following.event) != Fraction(3, 2)
-            or row[index + 2].event.kind != MusicTokenKind.BARLINE
-            or index >= len(interval_widths)
+            row[i + 2].event.kind == MusicTokenKind.BARLINE
+            and dotted_pair(i)
+            and widths[i + 1] - widths[i] >= 45.0
         ):
-            continue
-        opening_width = interval_widths[index]
-        if index + 1 < len(interval_widths):
-            if interval_widths[index + 1] - opening_width < 45.0:
-                continue
-            interval_widths[index] += 27.0
-            interval_widths[index + 1] -= 27.0
-        elif terminal_width - opening_width >= 45.0:
-            interval_widths[index] += 27.0
-            terminal_width -= 27.0
-    # A tied whole beat followed by two half-beat subdivisions leaves the
-    # reference renderer's final reserve on the terminal side when the second
-    # subdivision is not itself tied.  Keep this structural transfer confined
-    # to a terminal measure so ordinary compound rows retain their profile.
-    terminal_index = len(row) - 5
+            widths[i] += 27.0
+            widths[i + 1] -= 27.0
+
+    subdivision = len(row) - 4
     if (
         not preserve_terminal_tied_subdivision_reserve
-        and
-        terminal_index + 1 < len(interval_widths)
+        and subdivision < terminal
         and _uses_terminal_tied_subdivision_reserve(row)
     ):
-        interval_widths[terminal_index + 1] = max(
-            interval_widths[terminal_index + 1] - 3.6,
-            0.0,
-        )
-        terminal_width += 3.6
-    for index in range(1, len(row) - 2):
-        if (
-            allow_terminal_parenthesized_transfer
-            and
-            row[index - 1].event.kind == MusicTokenKind.BARLINE
-            and event_duration_fraction(row[index].event) == Fraction(3, 2)
-            and event_duration_fraction(row[index + 1].event) == Fraction(3, 2)
-            and "(" in row[index].event.code
-            and ")" in row[index + 1].event.code
-            and index + 2 == len(row) - 1
-            and index - 1 < len(interval_widths)
-            and terminal_width >= 27.0
-            and (
-                sum(item.event.kind == MusicTokenKind.BARLINE for item in row) >= 6
-                or row[-1].event.code == "|y"
-            )
-        ):
-            interval_widths[index - 1] += 27.0
-            terminal_width -= 27.0
-            break
-    return replace(
-        profile,
-        interval_widths=tuple(interval_widths),
-        terminal_width=terminal_width,
-    )
+        widths[subdivision] = max(widths[subdivision] - 3.6, 0.0)
+        widths[-1] += 3.6
+
+    # Only the pair immediately before the closing bar can transfer to the previous bar.
+    i = len(row) - 3
+    if (
+        allow_terminal_parenthesized_transfer
+        and 1 <= i <= terminal
+        and row[i - 1].event.kind == MusicTokenKind.BARLINE
+        and dotted_pair(i)
+        and "(" in row[i].event.code
+        and ")" in row[i + 1].event.code
+        and widths[-1] >= 27.0
+        and (row[-1].event.code == "|y" or len(row_barline_indices(row)) >= 6)
+    ):
+        widths[i - 1] += 27.0
+        widths[-1] -= 27.0
+    return replace(profile, interval_widths=tuple(widths[:-1]), terminal_width=widths[-1])
 
 
 __all__ = ["apply_post_authority_reserves"]

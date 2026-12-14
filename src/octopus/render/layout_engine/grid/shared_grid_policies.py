@@ -16,7 +16,7 @@ from octopus.render.layout_engine.rows.row_signatures import (
 from octopus.render.layout_engine.visibility import is_synthetic_hidden_rest_placeholder
 
 from ..shared_measure.slicing import row_barline_indices
-from .beat_grid import TIMED_KINDS, four_voice_majority_beat_shape
+from .beat_grid import TIMED_KINDS, BeatShape, four_voice_majority_beat_shape
 from .grid_policies import split_measures
 
 Rows = Sequence[Sequence[LayoutEvent]]
@@ -62,37 +62,29 @@ def uses_dominant_primary_lyric_grid(
 ) -> bool:
     if len(rows) != 2 or not shared_measure_durations_match(rows):
         return False
-    lyric_counts = [
-        sum(
-            bool(text)
-            for texts in lyric_text_by_voice.get(row[0].voice, {}).values()
-            for text in texts
-        )
-        for row in rows
-    ]
-    measure_counts = [
-        [
-            sum(item.event.kind != MusicTokenKind.BARLINE for item in measure)
-            for measure in split_measures(row)
-        ]
-        for row in rows
-    ]
-    uses_dominant_lyrics = (
-        list(visible_lyric_profile_indices) == [0, 1]
-        and lyric_counts[1] > 0
-        and lyric_counts[0] >= lyric_counts[1] * 2
-    )
-    uses_lyricless_coarse_secondary = (
-        not visible_lyric_profile_indices and len(rows[0]) >= len(rows[1]) + 3
-    )
-    return (
-        (uses_dominant_lyrics or uses_lyricless_coarse_secondary)
-        and len(measure_counts[0]) == len(measure_counts[1])
-        and all(
-            primary >= secondary
-            for primary, secondary in zip(measure_counts[0], measure_counts[1], strict=True)
-        )
-    )
+    if not visible_lyric_profile_indices:
+        if len(rows[0]) < len(rows[1]) + 3:
+            return False
+    elif tuple(visible_lyric_profile_indices) == (0, 1):
+
+        def count(row: Sequence[LayoutEvent]) -> int:
+            return sum(
+                bool(t)
+                for group in lyric_text_by_voice.get(row[0].voice, {}).values()
+                for t in group
+            )
+
+        secondary = count(rows[1])
+        if not secondary or count(rows[0]) < 2 * secondary:
+            return False
+    else:
+        return False
+
+    def counts(row: Sequence[LayoutEvent]) -> list[int]:
+        return [sum(i.event.kind != MusicTokenKind.BARLINE for i in m) for m in split_measures(row)]
+
+    left, right = map(counts, rows)
+    return len(left) == len(right) and all(a >= b for a, b in zip(left, right, strict=True))
 
 
 def uses_primary_parallel_voice_denominator_grid(
@@ -143,14 +135,7 @@ def uses_widest_compound_lyric_denominator(
     uses_primary_lyric_parallel_grid: bool,
     uses_compound_aligned_two_voice_lyric_grid: bool,
 ) -> bool:
-    """Return whether an aligned compound lyric pair owns the widest profile.
-
-    A primary-only lyric authority can share event columns with a rhythm-aligned
-    secondary row while the secondary row contributes a larger terminal reserve.
-    In that shape the shared scale must be based on the widest terminal-inclusive
-    profile; equal profiles remain a no-op and the primary authority remains the
-    owner for all other shared-grid families.
-    """
+    """An aligned compound sibling can widen the denominator without changing the steps."""
     return (
         uses_primary_lyric_parallel_grid
         and uses_compound_aligned_two_voice_lyric_grid
@@ -166,13 +151,7 @@ def uses_compound_tied_grace_beat_expiry(
     uses_primary_lyric_parallel_grid: bool,
     uses_compound_aligned_two_voice_lyric_grid: bool,
 ) -> bool:
-    """Return whether tied grace reserves expire at the next compound beat.
-
-    The primary-only lyric authority owns the shared columns for this aligned
-    two-row compound family.  Its tied grace reserve follows the compound beat
-    boundary rather than the enclosing barline; other shared owners retain the
-    ordinary barline expiry.
-    """
+    """Aligned primary-only compound lyrics expire tied grace on the next beat."""
     return (
         uses_primary_lyric_parallel_grid
         and uses_compound_aligned_two_voice_lyric_grid
@@ -189,14 +168,7 @@ def uses_compound_dual_verse_lyric_profile_grid(
     uses_primary_dual_verse_compound_grid: bool,
     grid_lyric_text_by_voice: VoiceLyrics,
 ) -> bool:
-    """Return whether the complete system lyric map owns intrinsic widths.
-
-    A primary-only compound pair can have additional verse lines attached to
-    the same music row.  The ordinary authority map intentionally keeps the
-    first verse for legacy ownership decisions, while the shared-grid map
-    records every rendered verse.  Only this admitted, rhythm-aligned source
-    shape lets the complete map contribute lyric clearance to the profile.
-    """
+    """Only an aligned compound pair may substitute all verses for the first-verse map."""
     if (
         not uses_primary_dual_verse_compound_grid
         or len(rows) != 2
@@ -232,62 +204,38 @@ def uses_compound_dual_verse_terminal_reserve_grid(
     )
 
 
-def _singing_rows(rows: Rows, lyrics: VoiceLyrics) -> tuple[bool, ...]:
+def singing_rows(rows: Rows, lyrics: VoiceLyrics) -> tuple[bool, ...]:
     return tuple(any(map(any, lyrics.get(row[0].voice, {}).values())) for row in rows)
 
 
-def uses_three_voice_interleaved_lyric_grid(
-    rows: Rows,
-    lyric_text_by_voice: VoiceLyrics,
-) -> bool:
-    """Return whether a three-row group has the measured interleaved lyric shape.
+def _three_voice_lyrics(rows: Rows, lyrics: VoiceLyrics) -> tuple[bool, ...]:
+    if len(rows) == 3 and all(rows) and shared_measure_durations_match(rows):
+        return singing_rows(rows, lyrics)
+    return ()
 
-    The event-keyed union grid is authoritative for the three-row shape with
-    lyric owners on the outside rows and a lyricless middle row. Equal
-    measure durations are part of the source topology; other three-row lyric
-    arrangements remain on the legacy projection until separately evidenced.
-    """
-    if len(rows) != 3 or any(not row for row in rows):
-        return False
-    if not shared_measure_durations_match(rows):
-        return False
-    visible_lyric_rows = _singing_rows(rows, lyric_text_by_voice)
-    return visible_lyric_rows == (True, False, True)
+
+def uses_three_voice_interleaved_lyric_grid(rows: Rows, lyric_text_by_voice: VoiceLyrics) -> bool:
+    return _three_voice_lyrics(rows, lyric_text_by_voice) == (True, False, True)
 
 
 def uses_three_voice_dotted_primary_lyric_grid(
-    rows: Rows,
-    lyric_text_by_voice: VoiceLyrics,
+    rows: Rows, lyric_text_by_voice: VoiceLyrics
 ) -> bool:
-    """Return whether a dotted primary row owns the measured three-row grid."""
-    if len(rows) != 3 or any(not row for row in rows):
-        return False
-    if not shared_measure_durations_match(rows):
-        return False
-    visible_lyric_rows = _singing_rows(rows, lyric_text_by_voice)
-    return visible_lyric_rows == (True, True, False) and "." in rows[0][0].event.code
-
-
-def uses_four_voice_majority_beat_grid(
-    rows: Rows,
-    lyric_text_by_voice: VoiceLyrics,
-) -> bool:
-    """Return whether one overfull row inherits the three-row beat majority.
-
-    This is a direct-grid policy for a lossless source shape: exactly one row
-    owns visible lyrics, the four rows have one common event count per measure,
-    and the exact beat analysis has three identical shapes plus one shape with
-    one extra beat in one measure.  The projection keeps the outlier's source
-    event order but uses the majority partition.
-    """
-    if len(rows) != 4 or any(not row for row in rows):
-        return False
-    visible_lyric_rows = _singing_rows(rows, lyric_text_by_voice)
     return (
-        sum(visible_lyric_rows) == 1
-        and four_voice_majority_beat_shape(tuple(tuple(item.event for item in row) for row in rows))
-        is not None
+        _three_voice_lyrics(rows, lyric_text_by_voice) == (True, True, False)
+        and "." in rows[0][0].event.code
     )
+
+
+def majority_partition(rows: Rows, lyrics: VoiceLyrics) -> BeatShape | None:
+    """One singing row and a lossless 3:1 partition. Preserve source order."""
+    if len(rows) != 4 or not all(rows) or sum(singing_rows(rows, lyrics)) != 1:
+        return None
+    return four_voice_majority_beat_shape([[i.event for i in row] for row in rows])
+
+
+def uses_four_voice_majority_beat_grid(rows: Rows, lyric_text_by_voice: VoiceLyrics) -> bool:
+    return majority_partition(rows, lyric_text_by_voice) is not None
 
 
 def _swap_signature(
@@ -383,16 +331,7 @@ def synthetic_hidden_rest_pre_barline_release_index(
 
 
 def uses_synthetic_hidden_rest_pre_barline_release(row: Sequence[LayoutEvent]) -> bool:
-    """Return whether a grid row has a released alignment placeholder.
-
-    A synthetic hidden-rest slot immediately after a slashed note and before
-    a barline is a row-topology alignment placeholder, not a second timed
-    beat.  In the direct event-keyed grid, the reference keeps its visual
-    column seven rendered units left of the shared next-beat column and
-    carries that release through the row's remaining non-final events.  The
-    caller applies this only after shared-grid projection, so the common
-    denominator and all sibling rows remain unchanged.
-    """
+    """Release seven units through nonfinal events on this row only, after projection."""
     return synthetic_hidden_rest_pre_barline_release_index(row) is not None
 
 
@@ -467,5 +406,7 @@ def uses_alternating_four_voice_lyric_grid(rows: Rows, visible_lyric_rows: Seque
 
 __all__ = [
     *[name for name in globals() if name.startswith("uses_")],
+    "majority_partition",
+    "singing_rows",
     "synthetic_hidden_rest_pre_barline_release_index",
 ]

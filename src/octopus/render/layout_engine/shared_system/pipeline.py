@@ -8,6 +8,7 @@ from fractions import Fraction
 from octopus.render.core.layout_types import LayoutEvent, PageMetrics
 from octopus.render.layout_engine.grid.beat_grid import TIMED_KINDS
 from octopus.render.layout_engine.grid.shared_grid_policies import (
+    singing_rows,
     uses_compound_dual_verse_lyric_profile_grid,
     uses_compound_dual_verse_terminal_reserve_grid,
     uses_lyric_unequal_slot_duration_grid,
@@ -111,7 +112,8 @@ def run_shared_system_pipeline(
 
     visible = list(classification.visible_lyric_rows)
     dual_verse = uses_compound_dual_verse_lyric_profile_grid(
-        rows, visible,
+        rows,
+        visible,
         uses_primary_dual_verse_compound_grid=classification.uses_primary_dual_verse_compound_grid,
         grid_lyric_text_by_voice=grid_lyrics,
     )
@@ -126,7 +128,8 @@ def run_shared_system_pipeline(
     )
     policy = raw.policy
     authority = build_shared_authority_state(
-        rows, profiles,
+        rows,
+        profiles,
         metrics=metrics,
         left=left,
         lyric_text_by_voice=lyrics,
@@ -138,19 +141,25 @@ def run_shared_system_pipeline(
     )
     profiles, widths = authority.profiles, authority.reconciled_widths
     phrase = apply_phrase_pattern_policies(
-        rows, profiles, widths,
+        rows,
+        profiles,
+        widths,
         left=left,
         visible_lyric_profile_indices=authority.visible_indices,
         lyric_text_by_voice=lyrics,
     )
     profiles, widths = apply_phrase_transition_policies(
-        rows, phrase,
+        rows,
+        phrase,
         left=left,
         visible_lyric_profile_indices=authority.visible_indices,
         lyric_text_by_voice=lyrics,
     )
     profiles, widths, aligned = apply_post_authority_reserves(
-        rows, profiles, raw, widths,
+        rows,
+        profiles,
+        raw,
+        widths,
         metrics=metrics,
         left=left,
         lyric_text_by_voice=lyrics,
@@ -160,7 +169,10 @@ def run_shared_system_pipeline(
         uses_compound_dual_verse_lyric_profile_grid=dual_verse,
     )
     profiles, widths = apply_terminal_reserve_policies(
-        rows, profiles, list(raw.profiles), widths,
+        rows,
+        profiles,
+        list(raw.profiles),
+        widths,
         visible_lyric_profile_indices=authority.visible_indices,
         uses_two_authority_dotted_grid=authority.uses_two_authority_dotted_grid,
         uses_one_authority_terminal_grid=authority.uses_one_authority_terminal_grid,
@@ -209,7 +221,9 @@ def run_shared_system_pipeline(
     project_shared_system(plan)
     if admission.uses_leading_two_voice_grid:
         project_sparse_leading_rows_from_continuation(
-            list(admission.voice_rows), metrics=metrics, left=left,
+            list(admission.voice_rows),
+            metrics=metrics,
+            left=left,
             lyric_text_by_voice={voice: dict(text) for voice, text in lyrics.items()},
         )
     return plan
@@ -224,19 +238,10 @@ def _ordinary_grid_plan(
 ) -> SharedProjectionPlan | None:
     """Build a duration grid for eligible groups without a temporary-voice plan."""
 
-    if not _eligible_for_grid_owned_projection(
-        rows, left=left, time_sig=metrics.time_sig
-    ):
+    if not _eligible_for_grid_owned_projection(rows, left=left, time_sig=metrics.time_sig):
         return None
     if len(rows) == 2:
-        visible_lyric_rows = tuple(
-            any(
-                bool(text)
-                for texts in lyric_text_by_voice.get(row[0].voice, {}).values()
-                for text in texts
-            )
-            for row in rows
-        )
+        visible_lyric_rows = singing_rows(rows, lyric_text_by_voice)
         if not (
             uses_lyric_unequal_slot_duration_grid(rows, visible_lyric_rows)
             or uses_two_voice_single_lyric_event_swap_grid(rows, visible_lyric_rows)
@@ -263,77 +268,31 @@ def _eligible_for_grid_owned_projection(
     left: float,
     time_sig: str = "",
 ) -> bool:
-    """Return whether the shared duration grid can own this group's visible x.
-
-    Layout-selection rule (user-confirmed 2026-08-23): multi-voice systems are
-    laid out on shared duration-grid columns rather than per-row intrinsic
-    projection, regardless of decorations, construct roles, barline variants,
-    hidden rests, parenthesized spans (including cross-barline ones), or
-    annotations. Hidden rests are first-class grid items and span/annotation
-    tokens are invisible to the x projection (see beat_grid.py).
-    The remaining guards are structural safety, not layout style: a complete
-    two-, three-, or four-voice group sharing one left edge and one uniform barline
-    topology, with no unpaired hidden-block (DSB) events whose synthetic
-    alignment topology is not yet paired into the event-keyed grid. Three-row
-    groups are further filtered by a semantic lyric-owner policy at the call
-    site; the guard itself deliberately does not infer lyric ownership.
-    """
-
-    if len(rows) < 2 or any(not row for row in rows):
+    """Require distinct sources and a common bar topology before assigning grid columns."""
+    if len(rows) < 2 or not all(rows) or len({row[0].voice for row in rows}) != len(rows):
         return False
-    if len({row[0].voice for row in rows}) != len(rows):
-        return False
-    # The legacy per-row layout already shifts a row whose first note carries
-    # an unquoted grace marker right by its reservation; the grid model moves
-    # the whole system's left edge instead, so both starting positions are
-    # admissible (oracle-verified 2026-08-23, Looking-Back p3 L93-L98).
-    for row in rows:
-        first = row[0]
-        if first.x != left and first.x != left + first.event.grace_reservation:
-            return False
-    # Parenthesis span markers and annotations are invisible to the grid's x
-    # projection (_analyze_line_exact skips non-timed kinds); they never occupy
-    # a column, so they do not disqualify a group. Oracle-verified 2026-08-23
-    # on As-Wished-Choir p1: the reference lays out such systems on the shared
-    # duration grid exactly as if the span/annotation tokens were absent.
-    allowed = {
+    allowed = TIMED_KINDS | {
         MusicTokenKind.BARLINE,
-        *TIMED_KINDS,
         MusicTokenKind.SPAN_START,
         MusicTokenKind.SPAN_END,
         MusicTokenKind.ANNOTATION,
-        # Attached grace markers are invisible to the grid's x projection
-        # (they render relative to their host note); they never occupy a
-        # column, so they do not disqualify a group.
         MusicTokenKind.GRACE_GROUP,
     }
-    if any(
-        item.event.kind not in allowed
-        for row in rows
-        for item in row
-    ):
+    # Spans, annotations and grace groups take no column. A BZ tail is a real bar,
+    # while synthetic DSB events require their own paired shadow topology.
+    counts: set[int] = set()
+    for row in rows:
+        # An unquoted leading grace may already have moved the legacy origin.
+        if row[0].x not in (left, left + row[0].event.grace_reservation):
+            return False
+        if any(i.event.kind not in allowed or i.block not in (None, "bz-tail") for i in row):
+            return False
+        counts.add(sum(i.event.kind == MusicTokenKind.BARLINE for i in row))
+    if len(counts) != 1 or min(counts) < 2:
         return False
-    bar_counts = {
-        sum(item.event.kind == MusicTokenKind.BARLINE for item in row)
-        for row in rows
-    }
-    if len(bar_counts) != 1 or min(bar_counts) < 2:
-        return False
-    # BZ is an overlay above the existing melody; its closing barline remains
-    # an ordinary grid boundary. DSB placeholders retain separate topology.
-    if any(item.block not in {None, "bz-tail"} for row in rows for item in row):
-        return False
-    # Cross-barline parenthesized spans and rest-only (pickup) measures were
-    # once proven catastrophically outside the grid width model (Night-In-The-
-    # Desert p2/p3: 116-130 px barline drift). That catastrophe was an artifact
-    # of the pre-B0-3a5 width model; with phantom-column steps, the
-    # accidental-aware max, and per-accidental terminal reserves in place the
-    # reference's grid layout is reproduced exactly there (NITD p2 note-exact,
-    # p3 313 -> 35 residuals) and on As-Wished-Choir p1 / Edelweiss-Choir p2.
-    # The guard was therefore retired 2026-08-23 (whole-corpus A/B: +1,509
-    # tags, zero semantic regressions).
     if len(rows) >= 4:
         return True
+    # Two- and three-row pickups keep intrinsic spacing.
     full_measure = _full_measure_beats(time_sig)
     if full_measure is None:
         return False
