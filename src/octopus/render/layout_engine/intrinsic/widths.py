@@ -10,21 +10,16 @@ from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ...core.source_timing import duration_marker_in_event
 
-# Dynamic and ornament markings are glyph overlays: they do not change the
-# note-to-barline layout step. Shared multi-row systems align barline columns
-# (oracle probes E1-E3 on a standalone two-voice 2/4 system show f/mf/sby/yc
-# terminals all at the plain 25.2 step, while zkh/ykh keep their dedicated
-# reserves). Single-row syllabic layouts take the same plain 25.2 step for a
-# dynamic/trill-marked note directly before a barline regardless of what
-# precedes it: oracle probes on Half-Pot-of-Yarn p1 (series J/Q/S/T,
-# 2026-09-01) show sby/p/mp terminals at the 25.2 step after notes, rests,
-# paren groups, in both 2/4 and 4/4, with or without second endings or
-# lyrics. Accent (slur) marks keep the full 27.0 reserve unless a rest
-# precedes the note — Half-Pot p1's exact shy/xhy rows pin that at 30.6.
-# (The earlier "note-preceded sby stays at 27.0" reading of
-# Night-In-Ulaanbaatar and I-Want-You was wrong: those rows resolve to 25.2
-# through the late terminal release rules, which now guard against
-# double-firing.)
+# Intrinsic natural units (WIDTH_RULES U-1/U-2). Keep measured decimals
+# literal so converting from grid units cannot introduce rounding differences.
+SHORT_STEP = 18.0
+PLAIN_STEP = 27.0
+LONG_STEP = 36.0
+BAR_GAP = 25.2
+EXTENDED_BAR_GAP = 34.2
+
+# Dynamic and ornament overlays retain the plain bar gap. Hooks, accent
+# reserves and terminal releases have separate ownership (E1–E3, J/Q/S/T).
 _RESTS = frozenset({MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST})
 _OVERLAY_DECORATIONS = frozenset({
     "f", "ff", "fff", "mf", "mp", "p", "pp", "ppp", "sby", "shy", "xhy",
@@ -119,11 +114,12 @@ def intrinsic_event_width(
         if index == 0 and (code in {"|n", "|n&hs"} or code.startswith("|n[")):
             width = 0.0
         elif index == 0 and code.startswith("|[") and opens_hook:
-            width = 34.2
+            width = EXTENDED_BAR_GAP
         elif meter:
-            width = 43.2 if index else (27.0 if opens_hook else 18.0)
+            width = 43.2 if index else (PLAIN_STEP if opens_hook else SHORT_STEP)
         else:
-            width = 34.2 if opens_hook and ("bc" in next_event.decorations or compound) else 25.2
+            extended = opens_hook and ("bc" in next_event.decorations or compound)
+            width = EXTENDED_BAR_GAP if extended else BAR_GAP
         if (
             meter and row[-1].event.code != "|w"
             and any("'p:" in prior.event.code for prior in row[:index])
@@ -140,7 +136,7 @@ def intrinsic_event_width(
         and event.kind == MusicTokenKind.EXTENSION
         and "ykh" in event.decorations
     ):
-        width = 18.0
+        width = SHORT_STEP
     elif (next_bar and set(event.decorations) <= {"yc", "rit"} | _OVERLAY_DECORATIONS
           and (context.shares_barline_columns or set(event.decorations) <= {"yc", "rit"}
                or index > 0 and row[index - 1].event.kind in _RESTS)):
@@ -149,7 +145,7 @@ def intrinsic_event_width(
             or compound and (")" in event.code or event.kind in _RESTS
                              or not _inside_dsb_block(row, index))
         )
-        width = 34.2 if dotted else 25.2
+        width = EXTENDED_BAR_GAP if dotted else BAR_GAP
     elif (
         event.kind == MusicTokenKind.EXTENSION
         and opens_hook
@@ -162,29 +158,29 @@ def intrinsic_event_width(
             )
         )
     ):
-        width = 36.0
+        width = LONG_STEP
     elif duration_marker_in_event(event, "~"):
-        width = 18.0
+        width = SHORT_STEP
     elif event.code == "8" and opens_hook:
-        width = 36.0
+        width = LONG_STEP
     elif any(
         ":tuplet:" in role and role.endswith((":start", ":inside"))
         for role in event.construct_roles
     ):
-        width = 18.0
+        width = SHORT_STEP
     elif (
         event.duration_dots
         and event.duration_slashes
         and any(lyric_texts)
         and next_event.kind in _RESTS
     ):
-        width = 36.0
+        width = LONG_STEP
     elif grouped:
-        width = 27.0 if event.duration_dots else 18.0
+        width = PLAIN_STEP if event.duration_dots else SHORT_STEP
     elif event.duration_dots and not event.duration_slashes:
-        width = 36.0
+        width = LONG_STEP
     else:
-        width = 27.0
+        width = PLAIN_STEP
     if compound and "shy" in event.decorations and event.duration_dots:
         width += 5.4
     if "zkh" in event.decorations and not grouped:

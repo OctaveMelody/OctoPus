@@ -8,7 +8,14 @@ from fractions import Fraction
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction
-from .widths import terminal_event_width
+from .widths import (
+    BAR_GAP,
+    EXTENDED_BAR_GAP,
+    LONG_STEP,
+    PLAIN_STEP,
+    SHORT_STEP,
+    terminal_event_width,
+)
 
 TERMINAL_DECORATION_DENOMINATOR_RESERVE = 5.4
 _TERMINAL_CLEARANCE_DECORATIONS = frozenset({"shy", "xhy"})
@@ -59,11 +66,11 @@ def classify_final_bar_width(
             uses_compound_meter and closes_hook
             and any("zkh" in x.event.decorations for x in row[:-1])
         ):
-            return 25.2
+            return BAR_GAP
         if left == note_start_x and not uses_rit_extension_terminator and (
             last.kind == MusicTokenKind.EXTENSION or closes_hook
         ):
-            return 34.2
+            return EXTENDED_BAR_GAP
     if (
         bar == "|w" and len(row) >= 4
         and event_duration_fraction(first) == Fraction(1, 4)
@@ -75,8 +82,8 @@ def classify_final_bar_width(
     ):
         return 16.2
     if closes_hook and len(row) >= 3 and "zkh" in row[-3].event.decorations:
-        return 34.2
-    return 25.2
+        return EXTENDED_BAR_GAP
+    return BAR_GAP
 
 
 def classify_default_terminal_event_width(
@@ -98,15 +105,15 @@ def classify_default_terminal_event_width(
     if last.kind == MusicTokenKind.EXTENSION:
         closing_bar = row[-1].event.code == "|j"
         if uses_rit_extension_terminator or (terminal_extension_run >= 2 and closing_bar):
-            return 18.0
+            return SHORT_STEP
         if "ykh" in last.decorations or (closing_bar and starts_at_note_origin):
-            return 27.0
-        return 27.0 if terminal_extension_run == 2 and opens_hook else 18.0
+            return PLAIN_STEP
+        return PLAIN_STEP if terminal_extension_run == 2 and opens_hook else SHORT_STEP
     if last.duration_slashes and not opens_hook and "zkh" not in last.decorations:
-        return 18.0
+        return SHORT_STEP
     if last.kind in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST} and not last.decorations:
-        return 27.0 if uses_compound_meter and last.duration_dots else 18.0
-    return 27.0
+        return PLAIN_STEP if uses_compound_meter and last.duration_dots else SHORT_STEP
+    return PLAIN_STEP
 
 
 def classify_terminal_profile_widths(
@@ -266,7 +273,7 @@ def select_terminal_lyric_width(
         and not terminal_event.duration_slashes
         and has_single_cjk_lyric_anchor(terminal_lyric_texts)
     ):
-        width = 18.0
+        width = SHORT_STEP
     if (
         uses_compound_meter
         and row[-1].event.code == "|"
@@ -275,7 +282,7 @@ def select_terminal_lyric_width(
         and ")" in terminal_event.code
         and not has_any_lyric_text
     ):
-        width = max(width, 36.0)
+        width = max(width, LONG_STEP)
     if (
         uses_compound_meter
         and "ykh" in terminal_event.decorations
@@ -285,7 +292,7 @@ def select_terminal_lyric_width(
     ):
         width += 3.6
     if row[0].event.code == "|n&hs":
-        width = 18.0
+        width = SHORT_STEP
     if (
         row[0].event.code == "8"
         and terminal_event.kind == MusicTokenKind.NOTE
@@ -293,20 +300,20 @@ def select_terminal_lyric_width(
         and not terminal_event.duration_slashes
         and has_dual_verse
     ):
-        width = 18.0
+        width = SHORT_STEP
     if (
         row[0].event.code.startswith("|n[")
         and row[-1].event.code == "|j]"
         and terminal_event.kind == MusicTokenKind.HIDDEN_REST
         and "ykh" in terminal_event.decorations
     ):
-        width = 18.0
+        width = SHORT_STEP
     if (
         terminal_event.kind == MusicTokenKind.EXTENSION
         and row[0].event.duration_dots
         and "zkh" in row[0].event.decorations
     ):
-        width = 27.0
+        width = PLAIN_STEP
     if len(row) - 2 in left_hook_group_terminals:
         width += 9.0
     if "ykh" in terminal_event.decorations and any(

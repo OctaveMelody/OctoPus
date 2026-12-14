@@ -46,19 +46,14 @@ class SharedAuthorityState:
     profiles: list[LegacyIntrinsicProfile]
     reconciled_widths: list[tuple[float, ...]]
     visible_indices: list[int]
-    visible_voice_count: int
     uses_primary_ascii_dual_verse_dsb_grid: bool
     uses_primary_lyric_parallel_grid: bool
-    uses_multi_lyric_three_voice_grid: bool
-    uses_three_authority_dotted_grid: bool
     uses_two_authority_dotted_grid: bool
     uses_one_authority_terminal_grid: bool
     uses_primary_modified_ending_grid: bool
-    uses_primary_spanning_hook_grid: bool
     uses_primary_parallel_voice_denominator: bool
     uses_four_beat_refinement_grid: bool
     uses_dominant_primary_lyric_grid: bool
-    uses_lyricless_coarse_secondary_grid: bool
 
 
 def build_shared_authority_state(
@@ -212,19 +207,14 @@ def build_shared_authority_state(
         profiles=profiles,
         reconciled_widths=reconciled,
         visible_indices=visible_indices,
-        visible_voice_count=len(visible_indices),
         uses_primary_ascii_dual_verse_dsb_grid=uses_ascii_dsb,
         uses_primary_lyric_parallel_grid=uses_primary_parallel,
-        uses_multi_lyric_three_voice_grid=uses_multi_lyric_three,
-        uses_three_authority_dotted_grid=uses_three_dotted,
         uses_two_authority_dotted_grid=uses_two_dotted,
         uses_one_authority_terminal_grid=uses_one_terminal,
         uses_primary_modified_ending_grid=uses_modified,
-        uses_primary_spanning_hook_grid=uses_spanning,
         uses_primary_parallel_voice_denominator=uses_primary_denominator,
         uses_four_beat_refinement_grid=uses_four_beat,
         uses_dominant_primary_lyric_grid=uses_dominant,
-        uses_lyricless_coarse_secondary_grid=uses_dominant and not visible_indices,
     )
 
 

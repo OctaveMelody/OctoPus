@@ -186,12 +186,7 @@ def run_shared_system_pipeline(
         uses_compact_four_voice_grid=policy.uses_compact_four_voice_grid,
         uses_shared_first_onset_grace_anchor=admission.uses_shared_first_onset_grace_anchor,
         first_onset_grace_anchor_width=admission.first_onset_grace_anchor_width,
-        uses_multi_lyric_three_voice_grid=authority.uses_multi_lyric_three_voice_grid,
-        uses_three_authority_dotted_grid=authority.uses_three_authority_dotted_grid,
-        uses_two_voice_five_measure_lyric_grid=phrase.uses_two_voice_five_measure_lyric_grid,
-        uses_primary_compound_beat_grid=classification.uses_primary_compound_beat_grid,
         uses_four_beat_refinement_grid=authority.uses_four_beat_refinement_grid,
-        uses_lyricless_coarse_secondary_grid=authority.uses_lyricless_coarse_secondary_grid,
         uses_single_lyric_aligned_slot_grid=aligned,
     )
     plan = build_shared_projection_plan(
