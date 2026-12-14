@@ -19,23 +19,15 @@ def collect_intrinsic_lyric_inputs(
     lyric_text_by_event: Mapping[tuple[int, int], tuple[str, ...]],
 ) -> tuple[list[tuple[str, ...]], bool]:
     """Collect per-event lyric text and detect all-ASCII dual-verse clearance."""
-    lyric_texts_by_position = [
-        lyric_text_by_event.get(
-            (item.event.span.start.line, item.event.index),
-            (),
-        )
+    lyrics = [
+        lyric_text_by_event.get((item.event.span.start.line, item.event.index), ())
         for item in row
     ]
-    uses_latin_dual_verse_clearance = (
-        any(len(texts) >= 2 for texts in lyric_texts_by_position)
-        and all(
-            character.isascii() or character.isspace()
-            for texts in lyric_texts_by_position
-            for text in texts
-            for character in text
-        )
+    latin = any(len(texts) >= 2 for texts in lyrics) and all(
+        c.isascii() or c.isspace() for texts in lyrics for text in texts for c in text
     )
-    return lyric_texts_by_position, uses_latin_dual_verse_clearance
+    return lyrics, latin
+
 
 def classify_intrinsic_lyric_flags(
     lyric_text_by_event: Mapping[tuple[int, int], tuple[str, ...]],
@@ -137,51 +129,31 @@ def source_shape_denominator_adjustment(
     uses_pickup_second_ending_overlay: bool,
 ) -> float:
     """Return the source-ordered denominator adjustment for an intrinsic row."""
-    denominator_adjustment = 0.0
-    if uses_pickup_second_ending_overlay:
-        denominator_adjustment -= 1.8
+    first, bar = row[0].event, row[-1].event.code
+    code = first.code
+    adjustment = -1.8 if uses_pickup_second_ending_overlay else 0.0
     if (
-        "zkh" in row[0].event.decorations
-        and "," in row[0].event.raw
-        and not row[0].event.duration_slashes
-        and row[1].event.code == "|"
-        and row[-1].event.code == "|"
+        "zkh" in first.decorations and "," in first.raw and not first.duration_slashes
+        and row[1].event.code == bar == "|"
     ):
-        denominator_adjustment += 9.0
-    if (
-        row[0].event.code == "|n"
-        or row[0].event.code.startswith("|n[")
-        or "'p:" in row[0].event.code
-    ):
-        denominator_adjustment -= 3.6
-    elif (
-        sum("'p:" in item.event.code for item in row) == 1
-        and row[-1].event.code == "|j"
-    ):
-        denominator_adjustment -= 18.0
-    if row[0].event.code == "|&hs":
-        denominator_adjustment -= 1.8
-    if row[0].event.code == "|n&hs":
-        denominator_adjustment -= 3.6
-    if row[0].event.code.startswith("|["):
-        denominator_adjustment -= 1.8
-    if row[0].event.code.startswith("|z"):
-        denominator_adjustment -= 1.8
-    if row[0].event.code.startswith("|n[+'2'") and row[-1].event.code != "|]/":
-        denominator_adjustment += 9.0
-    if (
-        row[0].event.code == "|z"
-        and row[-1].event.code == "|y]"
-        and any(item.event.code.startswith("|['1'") for item in row)
-    ):
-        denominator_adjustment += 9.0
-    if (
-        row[0].event.duration_dots
-        and "(" in row[0].event.code
-        and row[-1].event.code == "|y]"
-        and any(item.event.code.startswith("|[+'1'") for item in row)
-    ):
-        denominator_adjustment -= 9.0
+        adjustment += 9.0
+    if code == "|n" or code.startswith("|n[") or "'p:" in code:
+        adjustment -= 3.6
+    elif bar == "|j" and sum("'p:" in item.event.code for item in row) == 1:
+        adjustment -= 18.0
+    if code == "|&hs" or code.startswith(("|[", "|z")):
+        adjustment -= 1.8
+    elif code == "|n&hs":
+        adjustment -= 3.6
+    if code.startswith("|n[+'2'") and bar != "|]/":
+        adjustment += 9.0
+    if bar == "|y]":
+        if code == "|z" and any(item.event.code.startswith("|['1'") for item in row):
+            adjustment += 9.0
+        if first.duration_dots and "(" in code and any(
+            item.event.code.startswith("|[+'1'") for item in row
+        ):
+            adjustment -= 9.0
     if (
         len(row) == 43
         and row[-1].event.code == "|"
@@ -189,8 +161,9 @@ def source_shape_denominator_adjustment(
         and tuple(item.event.pitch for item in row[-3:-1]) == (6, 5)
         and all(item.event.kind == MusicTokenKind.NOTE for item in row[-3:-1])
     ):
-        denominator_adjustment -= 9.0
-    return denominator_adjustment
+        adjustment -= 9.0
+    return adjustment
+
 
 def apply_late_terminal_width_corrections(
     widths: list[float],

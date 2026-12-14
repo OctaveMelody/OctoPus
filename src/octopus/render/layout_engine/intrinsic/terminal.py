@@ -181,29 +181,20 @@ def sby_second_ending_zkh_transfer_indices(
     row: Sequence[LayoutEvent],
 ) -> tuple[int, int] | None:
     """Return the source-ordered indices for the joint second-ending transfer."""
-    sby_index = next(
-        (
-            index
-            for index, item in enumerate(row[:-1])
+    sby_index = None
+    for index, item in enumerate(row[:-1]):
+        event, following = item.event, row[index + 1].event
+        if sby_index is None:
             if (
-                item.event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-                and "sby" in item.event.decorations
-                and row[index + 1].event.kind == MusicTokenKind.BARLINE
-                and row[index + 1].event.code.startswith("|['")
-            )
-        ),
-        None,
-    )
-    if sby_index is None:
-        return None
-    for index in range(sby_index + 2, len(row) - 1):
-        event = row[index].event
-        next_event = row[index + 1].event
-        if (
+                event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
+                and "sby" in event.decorations and following.kind == MusicTokenKind.BARLINE
+                and following.code.startswith("|['")
+            ):
+                sby_index = index
+        elif (
             event.kind == MusicTokenKind.EXTENSION
-            and next_event.kind in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
-            and "zkh" in next_event.decorations
-            and "~" in next_event.code
+            and following.kind in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
+            and "zkh" in following.decorations and "~" in following.code
         ):
             return sby_index, index
     return None
@@ -262,72 +253,51 @@ def select_terminal_lyric_width(
     has_single_cjk_lyric_anchor: Callable[[tuple[str, ...]], bool],
 ) -> float:
     """Select terminal lyric width and preserve the ordered terminal overrides."""
-    terminal_event = row[-2].event
+    first, last, bar = row[0].event, row[-2].event, row[-1].event.code
+    plain = not last.duration_dots and not last.duration_slashes
+    opens = "zkh" in first.decorations
+    closes = "ykh" in last.decorations
     width = terminal_event_width(terminal_lyric_texts, default=default_width)
     width += terminal_accidental_reserve
     if (
-        is_two_four_meter
-        and row[-1].event.code == "|"
-        and terminal_event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-        and not terminal_event.duration_dots
-        and not terminal_event.duration_slashes
+        is_two_four_meter and bar == "|" and plain
+        and last.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
         and has_single_cjk_lyric_anchor(terminal_lyric_texts)
     ):
         width = SHORT_STEP
-    if (
-        uses_compound_meter
-        and row[-1].event.code == "|"
-        and "zkh" in row[0].event.decorations
-        and terminal_event.duration_dots
-        and ")" in terminal_event.code
-        and not has_any_lyric_text
-    ):
-        width = max(width, LONG_STEP)
-    if (
-        uses_compound_meter
-        and "ykh" in terminal_event.decorations
-        and terminal_event.duration_slashes
-        and terminal_lyric_texts
-        and not any(terminal_lyric_texts)
-    ):
-        width += 3.6
-    if row[0].event.code == "|n&hs":
+    if uses_compound_meter:
+        if (
+            bar == "|" and opens and last.duration_dots
+            and ")" in last.code and not has_any_lyric_text
+        ):
+            width = max(width, LONG_STEP)
+        if (
+            closes and last.duration_slashes
+            and terminal_lyric_texts and not any(terminal_lyric_texts)
+        ):
+            width += 3.6
+    if first.code == "|n&hs":
         width = SHORT_STEP
-    if (
-        row[0].event.code == "8"
-        and terminal_event.kind == MusicTokenKind.NOTE
-        and not terminal_event.duration_dots
-        and not terminal_event.duration_slashes
-        and has_dual_verse
+    elif first.code == "8" and last.kind == MusicTokenKind.NOTE and plain and has_dual_verse:
+        width = SHORT_STEP
+    elif (
+        first.code.startswith("|n[") and bar == "|j]"
+        and last.kind == MusicTokenKind.HIDDEN_REST and closes
     ):
         width = SHORT_STEP
-    if (
-        row[0].event.code.startswith("|n[")
-        and row[-1].event.code == "|j]"
-        and terminal_event.kind == MusicTokenKind.HIDDEN_REST
-        and "ykh" in terminal_event.decorations
-    ):
-        width = SHORT_STEP
-    if (
-        terminal_event.kind == MusicTokenKind.EXTENSION
-        and row[0].event.duration_dots
-        and "zkh" in row[0].event.decorations
-    ):
+    if last.kind == MusicTokenKind.EXTENSION and first.duration_dots and opens:
         width = PLAIN_STEP
+
+    # Each applicable reserve stacks after the overrides, including tuplet ends.
     if len(row) - 2 in left_hook_group_terminals:
         width += 9.0
-    if "ykh" in terminal_event.decorations and any(
-        ":tuplet:" in role and role.endswith(":end")
-        for role in terminal_event.construct_roles
-    ):
-        width += 9.0
-    if (
-        terminal_event.kind in {MusicTokenKind.EXTENSION, MusicTokenKind.HIDDEN_REST}
-        and "ykh" in terminal_event.decorations
-        and "zkh" in row[0].event.decorations
-    ):
-        width += 9.0
+    if closes:
+        if any(":tuplet:" in role and role.endswith(":end") for role in last.construct_roles):
+            width += 9.0
+        if opens and last.kind in {MusicTokenKind.EXTENSION, MusicTokenKind.HIDDEN_REST}:
+            width += 9.0
     return width
+
 
 def terminal_lyric_verse_count(
     lyric_texts_by_position: Sequence[tuple[str, ...]],

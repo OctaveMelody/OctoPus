@@ -13,10 +13,8 @@ from octopus.render.layout_engine.beat_grid_engine.analysis import (
     _repartition_exact_lines,
 )
 from octopus.render.layout_engine.beat_grid_engine.exact_spacing import (
-    _accidental_column_reserve,
-    _annotation_widths,
-    _barline_trailing_for_beat,
-    _leading_width_fraction,
+    _beat_trailing,
+    _column_lead,
     _phantom_column_step_fraction,
     _within_beat_spacing_fraction,
 )
@@ -59,27 +57,17 @@ def project_shared_grid(
     event_x_offsets: dict[GridEventKey, Fraction] = {}
     event_onsets: dict[GridEventKey, Fraction] = {}
     lyric_overflows: dict[GridEventKey, Fraction] = {}
-    event_positions: dict[GridEventKey, tuple[int, int, int]] = {}
     barline_x_offsets: list[Fraction] = []
     measure_ranges: list[tuple[Fraction, Fraction]] = []
     measure_widths: list[Fraction] = []
     measure_start = Fraction(0, 1)
 
-    for measure_index, measure in enumerate(zip_longest(*exact_lines, fillvalue=[])):
+    for measure in zip_longest(*exact_lines, fillvalue=[]):
         start = bar_relative = Fraction()
-        for beat_index, beat in enumerate(zip_longest(*measure, fillvalue=[])):
+        for beat in zip_longest(*measure, fillvalue=[]):
             active = [items for items in beat if items]
             count = max(map(len, active), default=0)
-            columns = [
-                max(
-                    (
-                        _leading_width_fraction(items[0].event, True, None)
-                        + _annotation_widths(items[0].event)[0]
-                        for items in active
-                    ),
-                    default=Fraction(),
-                )
-            ]
+            columns = [max((_column_lead(items[0]) for items in active), default=Fraction())]
             for i in range(1, count):
                 # A shorter row spends its lyric overflow on the first missing column.
                 steps = (
@@ -96,16 +84,8 @@ def project_shared_grid(
                     event_x_offsets[key] = measure_start + start + columns[i]
                     event_onsets[key] = item.onset
                     lyric_overflows[key] = item.overflow
-                    event_positions[key] = (measure_index, beat_index, i)
 
-            # The final column is rightmost. Its maximum reserve already covers
-            # each shorter row, including accidentals in distinct union columns.
-            trailing = _accidental_column_reserve(active)
-            for items in active:
-                own = _accidental_column_reserve([items])
-                trailing = max(
-                    trailing, _barline_trailing_for_beat(items, len(items) == count, own)
-                )
+            trailing = _beat_trailing(active, count)
             bar_relative = start + columns[-1] + Fraction(BARLINE_GAP) + trailing
             start += columns[-1] + Fraction(PLAIN_NOTE_STEP) + trailing
         barline_x = measure_start + bar_relative
@@ -124,7 +104,6 @@ def project_shared_grid(
     grace_shifts = _grace_marker_shifts(
         rows,
         exact_lines,
-        event_positions,
         event_x_offsets,
         event_onsets,
         barline_x_offsets,

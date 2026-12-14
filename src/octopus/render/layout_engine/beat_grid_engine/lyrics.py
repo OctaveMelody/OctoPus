@@ -17,63 +17,31 @@ def is_cjk(char: str) -> bool:
     return "\u4e00" <= char <= "\u9fff"
 
 
+# Quoted annotations (including an unfinished quote) consume no note.
+_PUNCT = re.escape("".join(sorted(PUNCTUATION)))
+_TOKEN = re.compile(
+    r'"[^"]*(?:"|\Z)|[@~]|[\u4e00-\u9fff]|'
+    rf'[^\s/@~"\u4e00-\u9fff{_PUNCT}]+'
+)
+
+
 def syllable_texts(raw: str) -> list[str]:
-    """Split a lyric line into syllable texts (the reference parse)."""
-    match = re.match(r"^[A-Z]\d*:\s*", raw)
-    if match:
-        raw = raw[match.end() :]
+    """Split CJK characters and non-CJK runs, retaining empty lyric slots."""
     syllables: list[str] = []
     join_next = False
-    index = 0
-    while index < len(raw):
-        char = raw[index]
-        if char.isspace() or char == "/":
-            index += 1
+    for part in _TOKEN.findall(re.sub(r"^[A-Z]\d*:\s*", "", raw)):
+        if part.startswith('"'):
             continue
-        # Quoted lyric annotations are lexed as one annotation token and do
-        # not consume a note/lyric slot.  Treat the quote as a unit here too.
-        # In particular, do not let the ASCII-run branch below see a quote as
-        # its first character: that branch intentionally stops *before* a
-        # quote, which otherwise leaves ``index`` unchanged forever.
-        if char == '"':
-            index += 1
-            while index < len(raw) and raw[index] != '"':
-                index += 1
-            if index < len(raw):
-                index += 1
-            continue
-        if char == "~":
+        if part == "~":
             join_next = True
-            index += 1
-            continue
-        if char == "@":
+        elif part == "@":
             syllables.append("")
-            index += 1
-            continue
-        if char in PUNCTUATION:
-            index += 1
-            continue
-        if is_cjk(char):
-            if join_next and syllables:
-                syllables[-1] += char
-            else:
-                syllables.append(char)
-            join_next = False
-            index += 1
-            continue
-        start = index
-        while index < len(raw) and not (
-            raw[index].isspace()
-            or raw[index] in "/@~\""
-            or is_cjk(raw[index])
-            or raw[index] in PUNCTUATION
-        ):
-            index += 1
-        if join_next and syllables:
-            syllables[-1] += raw[start:index]
         else:
-            syllables.append(raw[start:index])
-        join_next = False
+            if join_next and syllables:
+                syllables[-1] += part
+            else:
+                syllables.append(part)
+            join_next = False
     return syllables
 
 
@@ -102,10 +70,7 @@ def lyric_overflow(text: str) -> float:
 
 def syllable_overflows(lyric_raws: tuple[str, ...] | list[str]) -> list[float]:
     """One lyric overflow per syllable across the given lyric lines."""
-    syllables: list[str] = []
-    for raw in lyric_raws:
-        syllables.extend(syllable_texts(raw))
-    return [lyric_overflow(syllable) for syllable in syllables]
+    return [lyric_overflow(part) for raw in lyric_raws for part in syllable_texts(raw)]
 
 
 def _lyric_overflow_fraction(text: str) -> Fraction:

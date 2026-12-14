@@ -47,19 +47,6 @@ Line = list[Measure]
 BeatShape = tuple[tuple[int, ...], ...]
 
 
-# Events that advance the beat grid (reference 'note' + 'sustain'). A hidden
-# rest '8' is a reference 'note' (sound 'rest'), so it is timed like a note.
-TIMED_KINDS = frozenset(
-    {
-        MusicTokenKind.NOTE,
-        MusicTokenKind.REST,
-        MusicTokenKind.RHYTHM_NOTE,
-        MusicTokenKind.HIDDEN_REST,
-        MusicTokenKind.EXTENSION,
-    }
-)
-
-
 # Events that consume a lyric syllable (reference 'note' only; sustain does not).
 SYLLABLE_KINDS = frozenset(
     {
@@ -69,6 +56,8 @@ SYLLABLE_KINDS = frozenset(
         MusicTokenKind.HIDDEN_REST,
     }
 )
+# Sustains advance time without consuming a syllable.
+TIMED_KINDS = SYLLABLE_KINDS | {MusicTokenKind.EXTENSION}
 
 
 @dataclass(frozen=True)

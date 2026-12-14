@@ -34,9 +34,15 @@ def build_legacy_intrinsic_profile(
     overflow. The resulting profile is the baseline that authority/reserve policies
     adjust; its fields are evidence-pinned to the reference output."""
     compound = streams.uses_compound_meter(metrics.time_sig)
+    # Profile selection sees all voices. Latin clearance below is row-local.
+    has_text, dual = profile.classify_intrinsic_lyric_flags(lyric_text_by_event)
     compact = compact_latin_bilingual
     if compact is None:
-        compact = _is_compact_latin_bilingual_profile(metrics, lyric_text_by_event)
+        compact = (
+            metrics.note_start_x == 53.0 and metrics.lyric_size == 16
+            and dual and not _has_wide_lyrics(lyric_text_by_event)
+        )
+    meter = streams.first_meter(metrics.time_sig)
     lyrics, latin_clearance = profile.collect_intrinsic_lyric_inputs(row, lyric_text_by_event)
     members, terminals = duration_group_positions(
         row, beat_duration=streams.meter_beat_duration(metrics.time_sig)
@@ -124,11 +130,10 @@ def build_legacy_intrinsic_profile(
         row, left=left, note_start_x=metrics.note_start_x, uses_compound_meter=compound,
         uses_rit_extension_terminator=terminal.uses_rit_extension_terminator(row),
     )
-    has_text, dual = profile.classify_intrinsic_lyric_flags(lyric_text_by_event)
     terminal_width = terminal.select_terminal_lyric_width(
         row, terminal_lyric_texts=lyrics[-2], default_width=default,
         terminal_accidental_reserve=reserve,
-        is_two_four_meter=streams.first_meter(metrics.time_sig) == (2, 4),
+        is_two_four_meter=meter == (2, 4),
         uses_compound_meter=compound, has_any_lyric_text=has_text, has_dual_verse=dual,
         left_hook_group_terminals=hooks, has_single_cjk_lyric_anchor=_has_single_cjk_lyric_anchor,
     )
@@ -162,37 +167,19 @@ def build_legacy_intrinsic_profile(
     )
 
 
-def _is_compact_latin_bilingual_profile(
-    metrics: PageMetrics,
-    lyric_text_by_event: dict[tuple[int, int], tuple[str, ...]],
-) -> bool:
-    return (
-        metrics.note_start_x == 53.0
-        and metrics.lyric_size == 16
-        and any(len(texts) >= 2 for texts in lyric_text_by_event.values())
-        and all(
-            unicodedata.east_asian_width(character) not in {"W", "F"}
-            for texts in lyric_text_by_event.values()
-            for text in texts
-            for character in text
-        )
+def _has_wide_lyrics(lyrics: dict[tuple[int, int], tuple[str, ...]]) -> bool:
+    return any(
+        unicodedata.east_asian_width(c) in {"W", "F"}
+        for texts in lyrics.values() for text in texts for c in text
     )
 
 
 def _uses_cjk_dual_verse_four_four_grid(
-    metrics: PageMetrics,
-    lyric_text_by_event: dict[tuple[int, int], tuple[str, ...]],
+    metrics: PageMetrics, lyrics: dict[tuple[int, int], tuple[str, ...]],
 ) -> bool:
     return (
-        streams.first_meter(metrics.time_sig) == (4, 4)
-        and metrics.note_start_x == 83.0
-        and any(len(texts) >= 2 for texts in lyric_text_by_event.values())
-        and any(
-            unicodedata.east_asian_width(character) in {"W", "F"}
-            for texts in lyric_text_by_event.values()
-            for text in texts
-            for character in text
-        )
+        streams.first_meter(metrics.time_sig) == (4, 4) and metrics.note_start_x == 83.0
+        and any(len(texts) >= 2 for texts in lyrics.values()) and _has_wide_lyrics(lyrics)
     )
 
 

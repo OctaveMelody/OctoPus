@@ -264,15 +264,11 @@ def _closed_extension_span_indices(
     row: Sequence[LayoutEvent],
     index: int,
 ) -> tuple[int, int] | None:
-    if row[index].event.kind == MusicTokenKind.EXTENSION:
-        host_index = index - 1
-        closing_index = index + 1
-    elif index + 2 < len(row) and row[index + 1].event.kind == MusicTokenKind.EXTENSION:
-        host_index = index
-        closing_index = index + 2
-    else:
-        return None
+    host_index = index - 1 if row[index].event.kind == MusicTokenKind.EXTENSION else index
+    closing_index = host_index + 2
     if host_index < 0 or closing_index >= len(row):
+        return None
+    if row[host_index + 1].event.kind != MusicTokenKind.EXTENSION:
         return None
     host_code = row[host_index].event.code
     opening_count = host_code.count("(")
