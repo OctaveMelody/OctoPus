@@ -25,8 +25,7 @@ from .grace_alignment import align_host_local_grace_measure_onsets
 from .models import SharedProjectionPlan, SharedProjectionRequest
 from .shared_grace import (
     shared_grace_cursor_width,
-    shared_grace_denominator_adjustment,
-    shared_grace_timeline,
+    shared_grace_plan,
 )
 from .trailing_dsb import apply_trailing_dsb_sustain_reserve
 
@@ -80,7 +79,7 @@ def build_shared_projection_plan(
             policy.uses_compound_aligned_two_voice_lyric_grid
         ),
     )
-    grace_timeline = shared_grace_timeline(
+    grace_timeline, grace_adjustment = shared_grace_plan(
         rows,
         request.shared_grace_raw,
         tied_expiry_beat=Fraction(3, 2) if uses_compound_tied_grace_expiry else None,
@@ -117,7 +116,7 @@ def build_shared_projection_plan(
         if primary and not uses_widest_compound_denominator
         else max(profile_denominators, default=0.0)
     )
-    denominator -= shared_grace_denominator_adjustment(rows, request.shared_grace_raw)
+    denominator -= grace_adjustment
     denominator -= leading_pickup_slot_width / 10.0
     denominator += request.shared_leading_accidental_reserve
     if policy.mixed_origin_four_voice_grid:

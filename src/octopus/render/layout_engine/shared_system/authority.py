@@ -170,11 +170,16 @@ def build_shared_authority_state(
     elif uses_shifted_onset:
         profiles = merge_shared_onset_reserves(rows, profiles, matching_durations_only=True)
     dominant_widths = project_primary_profile_widths(rows, profiles) if uses_dominant else None
+    # A single bar has no inter-bar slot. Keep the original interval count
+    # for the duration union, even when a dotted pair spans several notes.
+    single_bar_union = (
+        classification.uses_unequal_slot_duration_grid and len(row_barline_indices(rows[0])) == 1
+    )
     reconciled = (
         dominant_widths
         if dominant_widths is not None
         else [profile.interval_widths for profile in profiles]
-        if uses_single_lyric_rhythm_grid
+        if uses_single_lyric_rhythm_grid or single_bar_union
         else reconcile_shared_measure_widths(
             rows,
             profiles,

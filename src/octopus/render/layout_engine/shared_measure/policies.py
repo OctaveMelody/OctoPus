@@ -18,17 +18,12 @@ def normalize_shared_measure_policies(
     skip_connector_indices_by_row: Sequence[frozenset[int]] | None,
 ) -> SharedMeasurePolicies:
     """Materialize optional policy vectors with the historical empty defaults."""
+    empty: tuple[frozenset[int], ...] = (frozenset(),) * row_count
     return SharedMeasurePolicies(
-        punctuation_indices_by_row=tuple(
-            punctuation_indices_by_row or [frozenset()] * row_count
-        ),
-        terminal_punctuation_by_row=tuple(
-            terminal_punctuation_by_row or [False] * row_count
-        ),
-        skip_indices_by_row=tuple(skip_indices_by_row or [frozenset()] * row_count),
-        skip_connector_indices_by_row=tuple(
-            skip_connector_indices_by_row or [frozenset()] * row_count
-        ),
+        tuple(punctuation_indices_by_row or empty),
+        tuple(terminal_punctuation_by_row or (False,) * row_count),
+        tuple(skip_indices_by_row or empty),
+        tuple(skip_connector_indices_by_row or empty),
     )
 
 
@@ -39,27 +34,16 @@ def find_punctuation_reserve(
     skip_connector_indices_by_row: Sequence[frozenset[int]],
 ) -> tuple[int | None, int | None]:
     """Find the punctuation voice and target interval eligible for an 18px reserve."""
-    punctuation_voice = next(
-        (
-            voice_index
-            for voice_index, measure_slice in enumerate(slices)
-            if measure_slice.end - 1 in punctuation_indices_by_row[voice_index]
-        ),
-        None,
-    )
-    if punctuation_voice is None or punctuation_voice == target_index:
-        return punctuation_voice, None
-    target_start = slices[target_index].start
-    target_end = slices[target_index].end
-    reserve_index = next(
-        (
-            index
-            for index in skip_connector_indices_by_row[target_index]
-            if target_start <= index < target_end
-        ),
-        None,
-    )
-    return punctuation_voice, reserve_index
+    for voice, span in enumerate(slices):
+        if span.end - 1 not in punctuation_indices_by_row[voice]:
+            continue
+        if voice != target_index:
+            target = slices[target_index]
+            for index in skip_connector_indices_by_row[target_index]:
+                if target.start <= index < target.end:
+                    return voice, index
+        return voice, None
+    return None, None
 
 
 def apply_target_connector_reserve(

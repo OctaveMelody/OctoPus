@@ -22,7 +22,7 @@ def prepare_shared_system(
     metrics: PageMetrics,
     primary_system_verse_count: int,
 ) -> tuple[SharedSystemAdmission, SharedSystemClassification] | None:
-    admission = admit_shared_system(request)
+    admission = admit_shared_system(request, time_sig=metrics.time_sig)
     if admission is None:
         return None
     classification = classify_shared_system(

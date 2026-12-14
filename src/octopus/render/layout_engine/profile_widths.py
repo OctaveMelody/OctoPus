@@ -7,7 +7,7 @@ from dataclasses import replace
 from fractions import Fraction
 
 from ...parser.ast import MusicTokenKind
-from ..core.layout_types import GEOMETRY_EPSILON, LayoutEvent
+from ..core.layout_types import LayoutEvent
 from .hidden.hidden_streams import event_duration_fraction
 from .profiles import LegacyIntrinsicProfile
 from .reserves.interval_reserves import transfer_terminal_reserve_excess
@@ -15,45 +15,42 @@ from .rows.row_signatures import (
     shared_measure_durations_match,
     shared_row_rhythm_signature,
 )
-from .shared_measure.slicing import measure_barline_indices
+from .shared_measure.slicing import measure_barline_indices, measure_spans, timed_intervals
 
 
 def share_matching_measure_profile_widths(
     rows: Sequence[Sequence[LayoutEvent]],
     profiles: Sequence[LegacyIntrinsicProfile],
 ) -> list[LegacyIntrinsicProfile]:
-    profile_widths = [list(profile.interval_widths) for profile in profiles]
-    bar_indices = measure_barline_indices(rows)
-    measure_starts = [0 for _row in rows]
-    for bar_ordinal in range(min((len(indices) for indices in bar_indices), default=0)):
-        measure_signatures: list[tuple[object, ...]] = []
-        slices: list[tuple[int, int]] = []
-        for voice_index, row in enumerate(rows):
-            start = measure_starts[voice_index]
-            end = bar_indices[voice_index][bar_ordinal]
-            profile_end = min(end, len(profile_widths[voice_index]))
-            slices.append((start, profile_end))
-            measure_signatures.append(shared_row_rhythm_signature(row[start:profile_end]))
-            measure_starts[voice_index] = end
-        for signature in set(measure_signatures):
-            matching = [
-                index for index, value in enumerate(measure_signatures) if value == signature
-            ]
-            lengths = {slices[index][1] - slices[index][0] for index in matching}
-            if len(matching) < 2 or len(lengths) != 1:
-                continue
-            width_count = lengths.pop()
-            maxima = [
-                max(profile_widths[index][slices[index][0] + offset] for index in matching)
-                for offset in range(width_count)
-            ]
-            for index in matching:
-                start, end = slices[index]
-                profile_widths[index][start:end] = maxima
-    return [
-        replace(profile, interval_widths=tuple(widths))
-        for profile, widths in zip(profiles, profile_widths, strict=True)
-    ]
+    widths = [list(p.interval_widths) for p in profiles]
+    for spans in _common_measures(rows):
+        # Final measures can omit the last interval. Compare only the covered events.
+        covered = [slice(s.start, min(s.stop, len(w))) for s, w in zip(spans, widths, strict=True)]
+        for group in rhythm_groups([row[s] for row, s in zip(rows, covered, strict=True)]):
+            if len(group) > 1:
+                maxima = list(map(max, zip(*(widths[v][covered[v]] for v in group), strict=True)))
+                for v in group:
+                    widths[v][covered[v]] = maxima
+    return _profiles(profiles, widths)
+
+
+def rhythm_groups(rows: Sequence[Sequence[LayoutEvent]]) -> list[list[int]]:
+    """Group by the full rhythm signature in source order."""
+    groups: dict[tuple[object, ...], list[int]] = {}
+    for v, row in enumerate(rows):
+        groups.setdefault(shared_row_rhythm_signature(row), []).append(v)
+    return list(groups.values())
+
+
+def _common_measures(rows: Sequence[Sequence[LayoutEvent]]) -> zip[tuple[slice, ...]]:
+    # A longer voice keeps its unmatched tail.
+    return zip(*(measure_spans(b) for b in measure_barline_indices(rows)), strict=False)
+
+
+def _profiles(
+    profiles: Sequence[LegacyIntrinsicProfile], widths: list[list[float]]
+) -> list[LegacyIntrinsicProfile]:
+    return [replace(p, interval_widths=tuple(w)) for p, w in zip(profiles, widths, strict=True)]
 
 
 def merge_shared_onset_reserves(
@@ -63,49 +60,25 @@ def merge_shared_onset_reserves(
     matching_durations_only: bool = False,
 ) -> list[LegacyIntrinsicProfile]:
     widths = [list(profile.interval_widths) for profile in profiles]
-    bar_indices = measure_barline_indices(rows)
-    measure_starts = [0 for _row in rows]
-    for bar_ordinal in range(min((len(indices) for indices in bar_indices), default=0)):
-        events_by_onset: dict[Fraction, list[tuple[int, int, LayoutEvent]]] = {}
-        current_starts: list[int] = []
-        for voice_index, row in enumerate(rows):
-            start = measure_starts[voice_index]
-            current_starts.append(start)
-            end = bar_indices[voice_index][bar_ordinal]
-            measure_starts[voice_index] = end
-            content_start = start + int(row[start].event.kind == MusicTokenKind.BARLINE)
-            onset = Fraction()
-            for index in range(content_start, end):
-                if index < len(widths[voice_index]):
-                    events_by_onset.setdefault(onset, []).append(
-                        (voice_index, index, row[index])
-                    )
-                onset += event_duration_fraction(row[index].event)
-        for participants in events_by_onset.values():
-            if len(participants) < 2:
+    for spans in _common_measures(rows):
+        by_onset: dict[Fraction, list[tuple[int, int]]] = {}
+        for v, span in enumerate(spans):
+            for onset, _, i in timed_intervals(rows[v], span):
+                if i < len(widths[v]):
+                    by_onset.setdefault(onset, []).append((v, i))
+        for members in by_onset.values():
+            if len(members) < 2:
                 continue
-            if matching_durations_only and len(
-                {event_duration_fraction(item.event) for _voice, _index, item in participants}
-            ) != 1:
+            events = [rows[v][i].event for v, i in members]
+            if matching_durations_only and len(set(map(event_duration_fraction, events))) != 1:
                 continue
-            if any(item.event.accidental is not None for _voice, _index, item in participants):
-                leading = [
-                    (voice_index, index - 1)
-                    for voice_index, index, _item in participants
-                    if index > current_starts[voice_index]
-                ]
-                if leading:
-                    shared_width = max(widths[voice][index] for voice, index in leading)
-                    for voice, index in leading:
-                        widths[voice][index] = shared_width
-                continue
-            shared_width = max(widths[voice][index] for voice, index, _item in participants)
-            for voice, index, _item in participants:
-                widths[voice][index] = shared_width
-    return [
-        replace(profile, interval_widths=tuple(items))
-        for profile, items in zip(profiles, widths, strict=True)
-    ]
+            if any(e.accidental is not None for e in events):
+                members = [(v, i - 1) for v, i in members if i > spans[v].start]
+            if members:
+                widest = max(widths[v][i] for v, i in members)
+                for v, i in members:
+                    widths[v][i] = widest
+    return _profiles(profiles, widths)
 
 
 def reconcile_parallel_repeat_ending_widths(
@@ -120,42 +93,30 @@ def reconcile_parallel_repeat_ending_widths(
         or len({len(row) for row in rows}) != 1
     ):
         return list(widths)
-    bar_indices = [
-        tuple(index for index, item in enumerate(row) if item.event.kind == MusicTokenKind.BARLINE)
-        for row in rows
-    ]
-    if len(set(bar_indices)) != 1:
+    if len(set(map(tuple, measure_barline_indices(rows)))) != 1:
         return list(widths)
-    labeled_rows = [
-        row
-        for row in rows
-        if any("['1'" in item.event.code for item in row)
-        and any("['2'" in item.event.code for item in row)
-    ]
-    authority_index = next(
+    endings = []
+    for row in rows:
+        first = next((i for i, item in enumerate(row) if "['1'" in item.event.code), None)
+        last = max((i for i, item in enumerate(row) if "['2'" in item.event.code), default=-1)
+        if first is not None and last >= 0:
+            endings.append((first, last))
+    authority = next(
         (
-            index
-            for index in visible_lyric_profile_indices
-            if not any("['" in item.event.code for item in rows[index])
+            v
+            for v in visible_lyric_profile_indices
+            if not any("['" in i.event.code for i in rows[v])
         ),
         None,
     )
-    if len(labeled_rows) != 1 or authority_index is None:
+    if len(endings) != 1 or authority is None:
         return list(widths)
-    first_ending_index = next(
-        index for index, item in enumerate(labeled_rows[0]) if "['1'" in item.event.code
-    )
-    authority_widths = list(widths[authority_index])
-    for index in range(first_ending_index, len(authority_widths) - 1):
-        if (
-            rows[authority_index][index + 1].event.code.startswith("|y")
-            and any("['2'" in item.event.code for item in labeled_rows[0][index + 1 :])
-        ):
-            authority_widths[index] = max(authority_widths[index], 34.2)
-    return [
-        (*row_widths[:first_ending_index], *authority_widths[first_ending_index:])
-        for row_widths in widths
-    ]
+    first, last = endings[0]
+    shared = list(widths[authority])
+    for i in range(first, min(last, len(shared) - 1)):
+        if rows[authority][i + 1].event.code.startswith("|y"):
+            shared[i] = max(shared[i], 34.2)
+    return [w[:first] + tuple(shared[first:]) for w in widths]
 
 
 def transfer_non_partitioned_terminal_reserves(
@@ -172,37 +133,28 @@ def transfer_non_partitioned_terminal_reserves(
         or any(len(row) < 2 for row in rows)
     ):
         return list(profiles), list(widths)
-    terminal_events = [row[-2].event for row in rows]
-    uses_hidden_terminal = all(
+    adjusted, result = list(profiles), list(widths)
+    if all(
         row[-1].event.kind == MusicTokenKind.BARLINE
-        and event.kind == MusicTokenKind.HIDDEN_REST
-        for row, event in zip(rows, terminal_events, strict=True)
-    )
-    # A pair-close continuation into a repeat barline keeps its full terminal
-    # reserve: the only corpus system with this shape (Me-And-My-Country p2
-    # sys4) shows the reference terminal zone at 52.2 with the plain 36 pair
-    # step, i.e. no excess transfer out of the terminal.
-    if not uses_hidden_terminal:
-        return list(profiles), list(widths)
-    adjusted_profiles = list(profiles)
-    adjusted_widths = [list(row_widths) for row_widths in widths]
-    for index, profile in enumerate(profiles):
-        excess = profile.raw_terminal_width - profile.terminal_width
-        if excess <= GEOMETRY_EPSILON or not adjusted_widths[index]:
-            continue
-        transfer = transfer_terminal_reserve_excess(
-            tuple(adjusted_widths[index]),
-            raw_terminal_reserve=profile.raw_terminal_width,
-            terminal_reserve=profile.terminal_width,
-        )
-        adjusted_widths[index] = list(transfer.interval_widths)
-        adjusted_profiles[index] = replace(profile, terminal_width=transfer.terminal_reserve)
-    return adjusted_profiles, [tuple(row_widths) for row_widths in adjusted_widths]
+        and row[-2].event.kind == MusicTokenKind.HIDDEN_REST
+        for row in rows
+    ):
+        for i, p in enumerate(profiles):
+            moved = transfer_terminal_reserve_excess(
+                widths[i],
+                raw_terminal_reserve=p.raw_terminal_width,
+                terminal_reserve=p.terminal_width,
+            )
+            if moved.transferred_width:
+                result[i] = moved.interval_widths
+                adjusted[i] = replace(p, terminal_width=moved.terminal_reserve)
+    return adjusted, result
 
 
 __all__ = [
     "merge_shared_onset_reserves",
     "reconcile_parallel_repeat_ending_widths",
+    "rhythm_groups",
     "share_matching_measure_profile_widths",
     "transfer_non_partitioned_terminal_reserves",
 ]

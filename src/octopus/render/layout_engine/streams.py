@@ -31,6 +31,18 @@ def first_meter(time_sig: str) -> tuple[int, int] | None:
     return numerator, denominator
 
 
+def full_measure_beats(time_sig: str) -> Fraction | None:
+    """One full measure's length in quarter-note beats, or None if unknown."""
+    try:
+        numerator_s, denominator_s = time_sig.split("/")
+        numerator, denominator = int(numerator_s), int(denominator_s)
+    except (ValueError, AttributeError):
+        return None
+    if denominator == 0:
+        return None
+    return Fraction(numerator * 4, denominator)
+
+
 def meter_beat_duration(time_sig: str) -> Fraction:
     """Return the beat duration in quarter-note units for a time signature.
 
@@ -82,6 +94,7 @@ __all__ = [
     "dsb_stream_beat_unit",
     "duration_bucket",
     "first_meter",
+    "full_measure_beats",
     "split_events_into_measures",
     "uses_compound_meter",
 ]

@@ -13,10 +13,7 @@ from octopus.render.layout_engine.grid.shared_grid_policies import (
     majority_partition,
 )
 
-from .alternating_dsb_shadow_grid import (
-    build_alternating_dual_verse_trailing_dsb_shadow_grid,
-    build_four_row_six_measure_trailing_dsb_shadow_grid,
-)
+from .alternating_dsb_shadow_grid import build_trailing_dsb_shadow_grid
 from .dsb_shadow_grid import (
     build_coherent_mixed_dsb_shadow_grid,
     build_complete_midrow_dsb_shadow_grid,
@@ -86,15 +83,9 @@ def build_dsb_shadow_grid_projection_plan(
     if shadow_grid is None:
         if grid_lyric_text_by_voice is not None:
             lyric_text_by_voice = grid_lyric_text_by_voice
-        for build_trailing in (
-            build_alternating_dual_verse_trailing_dsb_shadow_grid,
-            build_four_row_six_measure_trailing_dsb_shadow_grid,
-        ):
-            shadow_grid = build_trailing(
-                rows, hidden_events, left=left, lyric_text_by_voice=lyric_text_by_voice
-            )
-            if shadow_grid is not None:
-                break
+        shadow_grid = build_trailing_dsb_shadow_grid(
+            rows, hidden_events, left=left, lyric_text_by_voice=lyric_text_by_voice
+        )
     if shadow_grid is None:
         return None
     right = float(metrics.width - metrics.margin_right + 3)

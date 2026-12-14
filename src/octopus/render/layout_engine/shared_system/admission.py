@@ -13,6 +13,8 @@ from ..rows.row_signatures import (
     shared_measure_durations_match,
     shared_row_rhythm_signature,
 )
+from ..signatures import measure_durations
+from ..streams import full_measure_beats
 from .models import SharedSystemAdmission, SharedSystemRequest
 
 
@@ -28,7 +30,9 @@ def _freeze[K, V](
     )
 
 
-def admit_shared_system(request: SharedSystemRequest) -> SharedSystemAdmission | None:
+def admit_shared_system(
+    request: SharedSystemRequest, *, time_sig: str = ""
+) -> SharedSystemAdmission | None:
     """Group by voice and line. Only missing voices with actual text veto sharing."""
     rows_by_voice: dict[int, dict[int, list[LayoutEvent]]] = {}
     for item in request.events:
@@ -42,15 +46,24 @@ def admit_shared_system(request: SharedSystemRequest) -> SharedSystemAdmission |
     common_bars = len(counts) == 1 and min(counts) >= 2
     origins = tuple(row[0].x for row in candidates)
     mixed = any(x != request.left for x in origins)
+    # One bar gives no evidence about pickups, so require a complete written measure.
+    full = full_measure_beats(time_sig) if counts == {1} else None
+    single_measure = (
+        full is not None
+        and full > 0
+        and len(rows_by_voice) == len(candidates) == 2
+        and not request.hidden_events
+        and all(item.block is None for item in request.events)
+        and all(measure_durations(row) == (full,) for row in candidates)
+    )
     # Preserve the distinction between an empty lyric map and an explicit blank verse.
     unequal = (
         request.system_row_count == 2
         and len(candidates) == 2
         and len(candidates[0]) != len(candidates[1])
-        and common_bars
         and len(set(origins)) == 1
-        and shared_measure_durations_match(candidates)
         and not any(texts for parts in lyrics.values() for texts in parts.values())
+        and (single_measure or (common_bars and shared_measure_durations_match(candidates)))
     )
     four = (
         mixed

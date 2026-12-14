@@ -25,6 +25,7 @@ from octopus.render.layout_engine.rows.sparse_projection import (
 )
 
 from ....parser.ast import MusicTokenKind
+from ..streams import full_measure_beats as _full_measure_beats
 from .alternating_union import apply_alternating_four_voice_policies
 from .authority import build_shared_authority_state
 from .grid_projection_plans import (
@@ -297,18 +298,6 @@ def _eligible_for_grid_owned_projection(
     if full_measure is None:
         return False
     return all(_first_measure_beats(row) == full_measure for row in rows)
-
-
-def _full_measure_beats(time_sig: str) -> Fraction | None:
-    """One full measure's length in quarter-note beats, or None if unknown."""
-    try:
-        numerator_s, denominator_s = time_sig.split("/")
-        numerator, denominator = int(numerator_s), int(denominator_s)
-    except (ValueError, AttributeError):
-        return None
-    if denominator == 0:
-        return None
-    return Fraction(numerator * 4, denominator)
 
 
 def _first_measure_beats(row: list[LayoutEvent]) -> Fraction:

@@ -82,7 +82,8 @@ def classify_shared_system(
         )
         and len({row[0].voice for row in rows}) == 2
         and not same_length
-        and common_grid
+        # The admitted one-bar pair also needs the union when the last beat splits.
+        and (common_grid or admission.allows_two_voice_unequal_slot_grid)
     )
     uses_single_authority_four_voice_grid = (
         len(rows) == 4

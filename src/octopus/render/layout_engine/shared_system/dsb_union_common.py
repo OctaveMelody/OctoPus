@@ -7,11 +7,11 @@ anchor before projection.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from fractions import Fraction
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
+from ..grid.grid_policies import split_measures as _measure_groups
 from ..hidden.hidden_streams import event_duration_fraction
 
 _INTEGER_STEP = 27.0
@@ -24,9 +24,7 @@ _LEADING_GAP = 25.2
 _DSB_ZONE_GAP = 39.6
 _DENOMINATOR_EXTRA = 18.0
 
-_CHAIN_KINDS = frozenset(
-    {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE, MusicTokenKind.REST}
-)
+_CHAIN_KINDS = frozenset({MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE, MusicTokenKind.REST})
 _PLACED_KINDS = _CHAIN_KINDS | frozenset({MusicTokenKind.EXTENSION})
 
 
@@ -59,55 +57,12 @@ def _zone_columns(
     return placed or None
 
 
-@dataclass(slots=True)
-class OnsetMaxTracker:
-    """Per-onset max accumulator for the DSB union column grid.
-
-    In the trailing width pass, each onset's note
-    candidates are recorded with their direct/binding flags, and the three
-    maxima plus the candidate list feed the column decision.
-    """
-
-    candidates: list[float] = field(default_factory=list)
-    direct_max: float | None = None
-    bound_max: float | None = None
-    non_direct_max: float | None = None
-
-    def note(self, candidate: float, *, direct: bool = False, binding: bool = False) -> None:
-        self.candidates.append(candidate)
-        if direct:
-            self.direct_max = (
-                candidate if self.direct_max is None else max(self.direct_max, candidate)
-            )
-        else:
-            self.non_direct_max = (
-                candidate
-                if self.non_direct_max is None
-                else max(self.non_direct_max, candidate)
-            )
-        if binding:
-            self.bound_max = candidate if self.bound_max is None else max(self.bound_max, candidate)
-
-
 def _base_step(onset: Fraction) -> float:
     return _INTEGER_STEP if onset.denominator == 1 else _SUBSTEP
 
 
 def _is_pair(code: str | None) -> bool:
     return code is not None and ("(" in code or ")" in code)
-
-
-def _measure_groups(items: list[LayoutEvent]) -> list[list[LayoutEvent]]:
-    groups: list[list[LayoutEvent]] = []
-    current: list[LayoutEvent] = []
-    for item in items:
-        current.append(item)
-        if item.event.kind == MusicTokenKind.BARLINE:
-            groups.append(current)
-            current = []
-    if current:
-        groups.append(current)
-    return groups
 
 
 def _ceiling_slot_after(slots: list[float], previous_x: float, ideal: float) -> float:
