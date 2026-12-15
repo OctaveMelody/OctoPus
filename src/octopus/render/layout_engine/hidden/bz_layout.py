@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fractions import Fraction
 
-from octopus.normalization.types import MusicEvent, SemanticConstruct, SystemModel
+from octopus.normalization.types import MusicEvent, SemanticConstruct
 from octopus.parser.ast import MusicTokenKind
 from octopus.render.core.layout_types import LayoutEvent, PageMetrics
 from octopus.render.core.layout_widths import MEASURE_GAP, NOTE_WIDTH
@@ -14,7 +14,6 @@ from .hidden_streams import (
     bz_gap_owners,
     bz_spans,
     event_duration_fraction,
-    outer_bz_constructs,
     target_slot_at_or_after_onset,
 )
 
@@ -135,35 +134,6 @@ def layout_bz_events(
             result.append(item)
         _assign_stream_slots(result[measure_start:], target, legacy=legacy)
     return result
-
-
-def reproject_bz_events(
-    system: SystemModel,
-    laid_out: list[LayoutEvent],
-    hidden_events: list[LayoutEvent],
-    *,
-    page_index: int,
-    metrics: PageMetrics,
-) -> None:
-    """Update existing BZ objects after the final visible shared-grid passes."""
-    for voice_index, voice in enumerate(system.voices):
-        source = {event.index: event for event in voice.events}
-        existing = {
-            item.event.index: item for item in hidden_events
-            if item.voice == voice_index and item.block == "bz-hidden"
-        }
-        for block in outer_bz_constructs(voice.constructs):
-            events = [source[index] for index in block.event_indices if index in existing]
-            projected = layout_bz_events(
-                block, events, [item for item in laid_out if item.voice == voice_index],
-                page_index=page_index, voice=voice_index, metrics=metrics,
-                preserve_legacy_slots=len(system.voices) == 1,
-            )
-            for replacement in projected:
-                item = existing[replacement.event.index]
-                item.x, item.y = replacement.x, replacement.y
-                item.line, item.slot = replacement.line, replacement.slot
-                item.stream_slot = replacement.stream_slot
 
 
 def _target_measures(

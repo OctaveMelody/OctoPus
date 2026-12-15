@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from fractions import Fraction
 
-from octopus.normalization.types import MusicEvent, SemanticConstruct, SystemModel
+from octopus.normalization.types import MusicEvent, SemanticConstruct
 from octopus.parser.ast import MusicTokenKind
 from octopus.render.core.layout_types import LayoutEvent
 from octopus.render.core.source_timing import (
@@ -70,26 +70,32 @@ def layout_leading_dsb_events(
     targets = leading_dsb_targets(construct, laid_out)
     if not targets:
         return []
+    items = [
+        LayoutEvent(event=event, x=0.0, y=targets[0].y - DSB_INCOMING_CLEARANCE,
+                    page_index=page_index, voice=voice, line=0, slot=0, block="dsb-hidden")
+        for event in hidden_events
+    ]
+    position_leading_dsb(items, targets, initial=True)
+    return items
+
+
+def position_leading_dsb(
+    items: Sequence[LayoutEvent], targets: Sequence[LayoutEvent], *, initial: bool
+) -> None:
+    """Keep the original host identity when final columns move."""
     timeline = source_onsets(targets)
-    onset = Fraction()
-    result: list[LayoutEvent] = []
-    for event in hidden_events:
-        x, target, exact = project_source_onset(onset, event.kind, timeline)
-        result.append(LayoutEvent(
-            event=event,
-            x=x,
-            y=targets[0].y - DSB_INCOMING_CLEARANCE,
-            page_index=page_index,
-            voice=voice,
-            line=target.line,
-            slot=target.slot,
-            block="dsb-hidden",
-            stream_slot=target.slot,
-            onset_slot=target.slot if exact else None,
-            onset_aligned=exact,
-        ))
-        onset += duration_fraction(event)
-    return result
+    for onset, item in source_onsets(items):
+        x, target, exact = project_source_onset(onset, item.event.kind, timeline)
+        item.x = x
+        item.stream_slot = target.slot
+        item.onset_slot = target.slot if exact else None
+        item.onset_aligned = exact
+        if initial:
+            item.slot, item.line = target.slot, target.line
+        else:
+            item.style_x = x
+            item.projection_kind = target.projection_kind
+            item.projection_scale = target.projection_scale
 
 
 def lower_leading_dsb_targets(
@@ -118,40 +124,3 @@ def lower_leading_dsb_targets(
             if id(item) not in shifted_items:
                 item.y += DSB_INCOMING_CLEARANCE
                 shifted_items.add(id(item))
-
-
-def reproject_leading_dsb_events(
-    system: SystemModel,
-    laid_out: Sequence[LayoutEvent],
-    hidden_events: Sequence[LayoutEvent],
-) -> None:
-    """Follow finalized host columns after shared and legacy row projection."""
-    for voice_index, voice in enumerate(system.voices):
-        visible = [item for item in laid_out if item.voice == voice_index]
-        for construct in voice.constructs:
-            if not is_leading_dsb_construct(
-                construct, (item.event for item in visible), voice.constructs
-            ):
-                continue
-            targets = leading_dsb_targets(construct, visible)
-            if not targets:
-                continue
-            indices = frozenset(construct.event_indices)
-            items = sorted(
-                (item for item in hidden_events
-                 if item.voice == voice_index and item.event.index in indices
-                 and item.event.span.start.line == construct.source_span.start.line),
-                key=lambda item: item.event.span.start.offset,
-            )
-            timeline = source_onsets(targets)
-            onset = Fraction()
-            for item in items:
-                x, target, exact = project_source_onset(onset, item.event.kind, timeline)
-                item.x = x
-                item.style_x = x
-                item.stream_slot = target.slot
-                item.onset_slot = target.slot if exact else None
-                item.onset_aligned = exact
-                item.projection_kind = target.projection_kind
-                item.projection_scale = target.projection_scale
-                onset += duration_fraction(item.event)

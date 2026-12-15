@@ -13,11 +13,7 @@ from octopus.render.layout_engine.group_projection import (
     _justify_shared_intrinsic_voice_rows,
     _register_shared_projection_plan,
 )
-from octopus.render.layout_engine.hidden.bz_layout import reproject_bz_events
-from octopus.render.layout_engine.hidden.hidden_stream_layout import (
-    reproject_dsb_at_generated_row_ends,
-)
-from octopus.render.layout_engine.hidden.leading_dsb import reproject_leading_dsb_events
+from octopus.render.layout_engine.hidden.hidden_stream_layout import reproject_temporary_events
 from octopus.render.layout_engine.legacy_cell_projection import (
     reproject_legacy_cell_rows,
 )
@@ -67,6 +63,16 @@ def _layout_system(
     system_event_start = len(layout.events)
     hidden_event_start = len(layout.hidden_events)
     lyric_start = len(layout.lyrics)
+
+    def stamp_metadata() -> None:
+        for event in layout.events[system_event_start:]:
+            event.system_index = system_index
+        for event in layout.hidden_events[hidden_event_start:]:
+            event.system_index = system_index
+        for lyric in layout.lyrics[lyric_start:]:
+            if lyric.source_spans:
+                lyric.system_index = system_index
+
     state = _prepare_system_layout(
         model=model,
         page_index=page_index,
@@ -78,13 +84,7 @@ def _layout_system(
     )
     if not any(state.visible_events_by_voice.values()):
         _layout_empty_standalone_lyric_spacers(layout, system, previous_visible_lyric_events)
-        _stamp_system_metadata(
-            layout,
-            system_event_start,
-            hidden_event_start,
-            lyric_start,
-            system_index,
-        )
+        stamp_metadata()
         return (
             state.current_y + state.system_tail_height,
             visual_line,
@@ -100,12 +100,7 @@ def _layout_system(
     )
     system_note_start_x = state.system_note_start_x
     system_layout_events = layout.events[system_event_start:]
-    system_source_lines = frozenset(system.music_line_numbers)
-    system_hidden_events = [
-        item
-        for item in layout.hidden_events
-        if item.event.span.start.line in system_source_lines
-    ]
+    system_hidden_events = layout.hidden_events[hidden_event_start:]
     # The shared-grid width must see the same lyric association the reference
     # renders: every C line attaches to the nearest preceding music line of
     # the whole system, stacking as verses on that row (oracle-verified
@@ -193,10 +188,8 @@ def _layout_system(
                 left=system_note_start_x, right=state.right, marks=layout.marks,
                 multi_voice=True, lyric_text_by_voice=grid_lyric_text_by_voice,
             )
-    reproject_leading_dsb_events(system, system_layout_events, system_hidden_events)
-    reproject_dsb_at_generated_row_ends(system, system_layout_events, system_hidden_events, metrics)
-    reproject_bz_events(
-        system, system_layout_events, layout.hidden_events[hidden_event_start:],
+    reproject_temporary_events(
+        system, system_layout_events, system_hidden_events,
         page_index=page_index, metrics=metrics,
     )
     system_line_start = state.system_line_start
@@ -213,13 +206,7 @@ def _layout_system(
         state.system_rows,
         associations,
     )
-    _stamp_system_metadata(
-        layout,
-        system_event_start,
-        hidden_event_start,
-        lyric_start,
-        system_index,
-    )
+    stamp_metadata()
     current_y = state.max_voice_y + state.system_tail_height
     previous_visible_lyric_events = _last_visible_row_lyric_events(
         layout,
@@ -228,19 +215,3 @@ def _layout_system(
     )
     visual_line += state.system_rows
     return current_y, visual_line, previous_visible_lyric_events
-
-
-def _stamp_system_metadata(
-    layout: LayoutPage,
-    event_start: int,
-    hidden_event_start: int,
-    lyric_start: int,
-    system_index: int,
-) -> None:
-    for event in layout.events[event_start:]:
-        event.system_index = system_index
-    for event in layout.hidden_events[hidden_event_start:]:
-        event.system_index = system_index
-    for lyric in layout.lyrics[lyric_start:]:
-        if lyric.source_spans:
-            lyric.system_index = system_index

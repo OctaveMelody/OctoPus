@@ -23,7 +23,9 @@ from .hidden_streams import align_dsb_measure, block_events, outer_bz_constructs
 from .leading_dsb import (
     is_leading_dsb_construct,
     layout_leading_dsb_events,
+    leading_dsb_targets,
     lower_leading_dsb_targets,
+    position_leading_dsb,
 )
 
 
@@ -182,38 +184,48 @@ def _measure_aligned_hidden_dsb_events(
     return result
 
 
-def reproject_dsb_at_generated_row_ends(
+def reproject_temporary_events(
     system: SystemModel,
     laid_out: list[LayoutEvent],
     hidden_events: list[LayoutEvent],
+    *,
+    page_index: int,
     metrics: PageMetrics,
 ) -> None:
-    """Reproject overlays when plain-row layout moves their generated barline."""
+    """Follow finalized host columns in place, one voice at a time."""
     if not hidden_events:
         return
-    tails = {
-        (item.voice, item.line, item.slot): item
-        for item in laid_out
-        if item.event.kind == MusicTokenKind.BARLINE and item.event.index < 0
-        and item.block is None and item.projection_kind == "ordinary"
-    }
-    if not tails:
-        return
-    by_voice: dict[int, dict[int, LayoutEvent]] = {}
-    affected: dict[int, set[int]] = {}
-    for item in hidden_events:
-        if item.block != "dsb-hidden":
+    for voice_index, voice in enumerate(system.voices):
+        hidden = [item for item in hidden_events if item.voice == voice_index]
+        if not hidden:
             continue
-        by_voice.setdefault(item.voice, {})[item.event.index] = item
-        if item.event.kind != MusicTokenKind.BARLINE or item.stream_slot is None:
-            continue
-        tail = tails.get((item.voice, item.line, item.stream_slot))
-        if tail is not None and item.x != tail.x:
-            affected.setdefault(item.voice, set()).add(item.event.index)
-    for voice_index, barlines in affected.items():
-        existing = by_voice[voice_index]
         visible = [item for item in laid_out if item.voice == voice_index]
-        for construct in system.voices[voice_index].constructs:
+        for construct in voice.constructs:
+            if not is_leading_dsb_construct(
+                construct, (i.event for i in visible), voice.constructs
+            ):
+                continue
+            if targets := leading_dsb_targets(construct, visible):
+                indices = set(construct.event_indices)
+                leading = sorted(
+                    (i for i in hidden if i.event.index in indices
+                     and i.event.span.start.line == construct.source_span.start.line),
+                    key=lambda i: i.event.span.start.offset,
+                )
+                position_leading_dsb(leading, targets, initial=False)
+
+        tails = {
+            (i.line, i.slot): i.x for i in visible
+            if i.event.kind == MusicTokenKind.BARLINE and i.event.index < 0
+            and i.block is None and i.projection_kind == "ordinary"
+        }
+        existing = {i.event.index: i for i in hidden if i.block == "dsb-hidden"}
+        barlines = {
+            i.event.index for i in existing.values()
+            if i.event.kind == MusicTokenKind.BARLINE and i.stream_slot is not None
+            and tails.get((i.line, i.stream_slot), i.x) != i.x
+        }
+        for construct in voice.constructs:
             if (
                 construct.kind != "block" or construct.value not in {None, "dsb"}
                 or barlines.isdisjoint(construct.event_indices)
@@ -229,6 +241,21 @@ def reproject_dsb_at_generated_row_ends(
             for item in projected:
                 if item.line in lines and (original := existing.get(item.event.index)) is not None:
                     original.x = item.x
+
+        source = {event.index: event for event in voice.events}
+        existing = {i.event.index: i for i in hidden if i.block == "bz-hidden"}
+        for block in outer_bz_constructs(voice.constructs):
+            events = [source[index] for index in block.event_indices if index in existing]
+            projected = layout_bz_events(
+                block, events, visible,
+                page_index=page_index, voice=voice_index, metrics=metrics,
+                preserve_legacy_slots=len(system.voices) == 1,
+            )
+            for replacement in projected:
+                item = existing[replacement.event.index]
+                item.x, item.y = replacement.x, replacement.y
+                item.line, item.slot = replacement.line, replacement.slot
+                item.stream_slot = replacement.stream_slot
 
 
 def _justify_hidden_measure(
