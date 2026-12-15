@@ -8,7 +8,7 @@ from fractions import Fraction
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
 from ..profiles import LegacyIntrinsicProfile
-from ..shared_measure.slicing import measure_barline_indices
+from ..shared_measure.slicing import measure_barline_indices, measure_spans
 
 
 def apply_five_measure_shared_reserves(
@@ -20,89 +20,51 @@ def apply_five_measure_shared_reserves(
     has_fullwidth_trailing_punctuation: Callable[[tuple[str, ...]], bool],
 ) -> list[tuple[float, ...]]:
     """Allocate punctuation reserves for the recognized five-measure row shape."""
-    widths = [list(items) for items in reconciled_widths]
-    bar_indices = measure_barline_indices(rows)
-    punctuation_measures: set[int] = set()
-    visible_lyrics_by_voice = [
-        any(
-            text
-            for texts in lyric_text_by_voice.get(row[0].voice, {}).values()
-            for text in texts
-        )
-        for row in rows
-    ]
-    measure_starts = [0 for _row in rows]
-    for measure_ordinal in range(len(bar_indices[0])):
-        for voice_index, row in enumerate(rows):
-            start = measure_starts[voice_index]
-            end = bar_indices[voice_index][measure_ordinal]
-            measure_starts[voice_index] = end
-            if end - start < 2:
+    lyrics = [lyric_text_by_voice.get(row[0].voice, {}) for row in rows]
+    singing = [any(map(any, texts.values())) for texts in lyrics]
+    if singing != [True, True, False, False]:
+        return list(map(tuple, reconciled_widths))
+
+    spans = [measure_spans(bars) for bars in measure_barline_indices(rows)]
+    punctuation: set[int] = set()
+    for row, parts, texts in zip(rows, spans, lyrics, strict=True):
+        for ordinal, part in enumerate(parts[:len(spans[0])]):
+            if part.stop - part.start < 2:
                 continue
-            extension = row[end - 1]
-            host = row[end - 2]
-            texts = lyric_text_by_voice.get(row[0].voice, {}).get(
-                (host.event.span.start.line, host.event.index),
-                (),
-            )
+            host, tail = row[part.stop - 2].event, row[part.stop - 1].event
+            key = host.span.start.line, host.index
             if (
-                extension.event.kind == MusicTokenKind.EXTENSION
-                and host.event.kind != MusicTokenKind.EXTENSION
-                and has_fullwidth_trailing_punctuation(texts)
+                tail.kind == MusicTokenKind.EXTENSION and host.kind != MusicTokenKind.EXTENSION
+                and has_fullwidth_trailing_punctuation(texts.get(key, ()))
             ):
-                punctuation_measures.add(measure_ordinal)
+                punctuation.add(ordinal)
+    if punctuation != {0, 1}:
+        return list(map(tuple, reconciled_widths))
 
-    if visible_lyrics_by_voice != [True, True, False, False] or punctuation_measures != {
-        0,
-        1,
-    }:
-        return [tuple(items) for items in reconciled_widths]
+    result = [list(items) for items in reconciled_widths]
+    for v, row in enumerate(rows):
+        widths = result[v]
+        if singing[v]:
+            for part in spans[v][:2]:
+                if part.stop - 1 < len(widths):
+                    widths[part.stop - 1] += 18.0
+            continue
 
-    for voice_index, row in enumerate(rows):
-        has_visible_lyrics = visible_lyrics_by_voice[voice_index]
-        start = 0
-        for measure_ordinal, end in enumerate(bar_indices[voice_index]):
-            if measure_ordinal in punctuation_measures:
-                if has_visible_lyrics:
-                    reserve_index = (
-                        end - 1 if end - 1 < len(widths[voice_index]) else None
-                    )
-                else:
-                    reserve_index = first_unused_even_beat_interval(
-                        row,
-                        start,
-                        end,
-                        widths[voice_index],
-                        profiles[voice_index].interval_widths,
-                    )
-                if reserve_index is not None:
-                    widths[voice_index][reserve_index] += 18.0
-            start = end
-
-        if not has_visible_lyrics and punctuation_measures:
-            final_start = bar_indices[voice_index][-2]
-            final_end = bar_indices[voice_index][-1]
-            reserve_index = first_unused_even_beat_interval(
-                row,
-                final_start,
-                final_end,
-                widths[voice_index],
-                profiles[voice_index].interval_widths,
-            )
-            if reserve_index is not None:
-                widths[voice_index][reserve_index] += 18.0
-            final_interval = final_end - 2
-            if (
-                final_interval - 1 >= final_start
-                and final_interval < len(widths[voice_index])
-                and final_interval < len(profiles[voice_index].interval_widths)
-                and widths[voice_index][final_interval]
-                - profiles[voice_index].interval_widths[final_interval]
-                >= 9.0 - GEOMETRY_EPSILON
-            ):
-                widths[voice_index][final_interval] -= 9.0
-                widths[voice_index][final_interval - 1] += 9.0
-    return [tuple(items) for items in widths]
+        # Silent rows also reserve the final measure before the closing transfer.
+        raw = profiles[v].interval_widths
+        final = spans[v][-1]
+        for part in (*spans[v][:2], final):
+            index = first_unused_even_beat_interval(row, part.start, part.stop, widths, raw)
+            if index is not None:
+                widths[index] += 18.0
+        last = final.stop - 2
+        if (
+            final.start < last < min(len(widths), len(raw))
+            and widths[last] - raw[last] >= 9.0 - GEOMETRY_EPSILON
+        ):
+            widths[last] -= 9.0
+            widths[last - 1] += 9.0
+    return list(map(tuple, result))
 
 
 def first_unused_even_beat_interval(
@@ -115,7 +77,7 @@ def first_unused_even_beat_interval(
     """Find the last usable even-beat interval below the 9px reserve threshold."""
     content_start = start + int(row[start].event.kind == MusicTokenKind.BARLINE)
     elapsed = Fraction()
-    candidates: list[int] = []
+    fallback = None
     for index in range(content_start, end):
         event = row[index].event
         if event.kind == MusicTokenKind.EXTENSION:
@@ -130,15 +92,10 @@ def first_unused_even_beat_interval(
             and index < len(widths)
             and index < len(raw_widths)
         ):
-            candidates.append(index)
-    return next(
-        (
-            index
-            for index in candidates
-            if widths[index] - raw_widths[index] < 9.0 - GEOMETRY_EPSILON
-        ),
-        candidates[-1] if candidates else None,
-    )
+            if widths[index] - raw_widths[index] < 9.0 - GEOMETRY_EPSILON:
+                return index
+            fallback = index
+    return fallback
 
 
 __all__ = ["apply_five_measure_shared_reserves", "first_unused_even_beat_interval"]

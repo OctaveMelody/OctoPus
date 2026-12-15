@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from fractions import Fraction
-from itertools import pairwise
+from itertools import accumulate, pairwise
 from math import fsum
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent, PageMetrics
 from ..hidden.hidden_streams import event_duration_fraction
 from ..intrinsic.builder import build_legacy_intrinsic_profile
+from ..profiles import LegacyIntrinsicProfile
 from ..shared_measure.slicing import measure_barline_indices, measure_spans, row_barline_indices
 from ..visibility import is_synthetic_hidden_rest_placeholder
 from .row_signatures import row_event_onsets
@@ -24,13 +25,14 @@ def project_sparse_leading_rows_from_continuation(
     lyric_text_by_voice: dict[int, dict[tuple[int, int], tuple[str, ...]]],
 ) -> None:
     system_rows = [row for rows in voice_rows for row in rows]
+    def profile(row: list[LayoutEvent]) -> LegacyIntrinsicProfile:
+        return build_legacy_intrinsic_profile(
+            row, metrics=metrics, left=left,
+            lyric_text_by_event=lyric_text_by_voice.get(row[0].voice, {}),
+        )
+
     authority_row = max(system_rows, key=len)
-    authority_profile = build_legacy_intrinsic_profile(
-        authority_row,
-        metrics=metrics,
-        left=left,
-        lyric_text_by_event=lyric_text_by_voice.get(authority_row[0].voice, {}),
-    )
+    authority_profile = profile(authority_row)
     authority_bars = measure_spans(row_barline_indices(authority_row))
     denominator = authority_profile.denominator
     if denominator <= 0:
@@ -40,42 +42,27 @@ def project_sparse_leading_rows_from_continuation(
     for row in system_rows:
         if row is authority_row or len(row) >= len(authority_row):
             continue
-        row_profile = build_legacy_intrinsic_profile(
-            row,
-            metrics=metrics,
-            left=left,
-            lyric_text_by_event=lyric_text_by_voice.get(row[0].voice, {}),
-        )
+        row_profile = profile(row)
         row_bars = measure_spans(row_barline_indices(row))
         if len(row_bars) != len(authority_bars):
             continue
         projected: list[float] = []
         for source, part in zip(authority_bars, row_bars, strict=True):
-            target_widths = list(authority_profile.interval_widths[source])
-            current_widths = list(row_profile.interval_widths[part])
-            target_items = authority_row[source]
-            current_items = row[part]
-            starts_with_bar = (
-                bool(target_items)
-                and bool(current_items)
-                and target_items[0].event.kind == MusicTokenKind.BARLINE
-                and current_items[0].event.kind == MusicTokenKind.BARLINE
+            target, current = authority_row[source], row[part]
+            shared_bar = (
+                target and current and target[0].event.kind == current[0].event.kind
+                == MusicTokenKind.BARLINE
             )
-            prefix = target_widths[:1] if starts_with_bar else []
-            target_content_widths = target_widths[len(prefix) :]
-            target_content = target_items[len(prefix) :]
-            current_content_widths = current_widths[len(prefix) :]
-            current_content = current_items[len(prefix) :]
-            if current_content and is_synthetic_hidden_rest_placeholder(current_content[-1].event):
+            widths = list(authority_profile.interval_widths[source])
+            prefix = widths[:1] if shared_bar else []
+            skip = len(prefix)
+            if current[skip:] and is_synthetic_hidden_rest_placeholder(current[-1].event):
                 replacement = _partition_hidden_tail_authority_widths(
-                    target_content_widths,
-                    target_content,
-                    current_content,
+                    widths[skip:], target[skip:], current[skip:]
                 )
             else:
                 replacement = _partition_centered_authority_widths(
-                    target_content_widths,
-                    len(current_content_widths),
+                    widths[skip:], len(row_profile.interval_widths[part][skip:])
                 )
             if replacement is None:
                 break
@@ -130,19 +117,10 @@ def _partition_centered_authority_widths(
     if group_count <= 0 or len(target_widths) < group_count:
         return None
     base, remainder = divmod(len(target_widths), group_count)
-    group_sizes = [base] * group_count
-    center_order = sorted(
-        range(group_count),
-        key=lambda index: (abs(index - (group_count - 1) / 2), index),
-    )
-    for index in center_order[:remainder]:
-        group_sizes[index] += 1
-    result: list[float] = []
-    start = 0
-    for size in group_sizes:
-        result.append(fsum(target_widths[start : start + size]))
-        start += size
-    return result
+    # Distribute one extra slot to each central group, preferring the left on ties.
+    start = (group_count - remainder) // 2
+    sizes = (base + int(start <= i < start + remainder) for i in range(group_count))
+    return [fsum(target_widths[a:b]) for a, b in pairwise(accumulate(sizes, initial=0))]
 
 
 def project_sparse_hidden_measure_widths(
@@ -157,36 +135,25 @@ def project_sparse_hidden_measure_widths(
 
     projected = [list(items) for items in widths]
     for measure in zip(*spans, strict=True):
-        slices = []
-        for row, part in zip(rows, measure, strict=True):
-            start, end = part.start, part.stop
-            content_start = start + int(row[start].event.kind == MusicTokenKind.BARLINE)
-            slices.append((start, end, content_start, row[content_start:end]))
+        parts = []
+        for row, span in zip(rows, measure, strict=True):
+            first = span.start + int(row[span.start].event.kind == MusicTokenKind.BARLINE)
+            parts.append((first, row[first:span.stop]))
 
-        for voice_index, (start, end, content_start, content) in enumerate(slices):
+        for voice_index, (content_start, content) in enumerate(parts):
             if len(content) < 2:
                 continue
             current_has_hidden_tail = content[-1].event.kind == MusicTokenKind.HIDDEN_REST
-            authority_index = max(
-                (
-                    index
-                    for index, (_start, _end, _content_start, items) in enumerate(slices)
-                    if index != voice_index
-                    and len(items) >= len(content) + 3
-                    and (
-                        current_has_hidden_tail
-                        or items[-1].event.kind == MusicTokenKind.HIDDEN_REST
-                    )
-                ),
-                key=lambda index: len(slices[index][3]),
-                default=None,
+            candidates = (
+                i for i, (_, items) in enumerate(parts)
+                if len(items) >= len(content) + 3
+                and (current_has_hidden_tail or items[-1].event.kind == MusicTokenKind.HIDDEN_REST)
             )
-            if authority_index is None:
+            v = max(candidates, key=lambda i: len(parts[i][1]), default=None)
+            if v is None:
                 continue
-            authority_start, authority_end, authority_content_start, authority = slices[
-                authority_index
-            ]
-            authority_widths = projected[authority_index][authority_content_start:authority_end]
+            begin, authority = parts[v]
+            authority_widths = projected[v][begin:measure[v].stop]
             authority_onsets = row_event_onsets(authority)
             mapped_indices: list[int] = []
             for item, beat in zip(content, row_event_onsets(content), strict=True):
@@ -205,10 +172,11 @@ def project_sparse_hidden_measure_widths(
             replacement = [
                 sum(authority_widths[left:right]) for left, right in pairwise(boundaries)
             ]
-            if start != content_start:
-                replacement.insert(0, projected[authority_index][authority_start])
-            if len(replacement) == end - start:
-                projected[voice_index][start:end] = replacement
+            span = measure[voice_index]
+            if span.start != content_start:
+                replacement.insert(0, projected[v][measure[v].start])
+            if len(replacement) == span.stop - span.start:
+                projected[voice_index][span] = replacement
     return [tuple(items) for items in projected]
 
 
