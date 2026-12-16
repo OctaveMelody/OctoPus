@@ -20,7 +20,6 @@ from .models import DsbShadowGridProjection, LyricTextByVoice
 
 DSB_BOUNDARY_RESERVE = Fraction(20)
 MIXED_CLOSE_CARRY = Fraction(25, 2)
-HIDDEN_ACCIDENTAL_RELEASE = Fraction(5)
 MIXED_PLACEHOLDER_AFTER_HIDDEN = Fraction(5)
 
 
@@ -155,7 +154,6 @@ def _project(
 
     barlines = tuple(adjustment(n) for n in range(len(projection.barline_x_offsets)))
     visible_offsets = {}
-    accidentals = set()
     for row in visible:
         ordinal = -1
         for event in row.events:
@@ -164,8 +162,6 @@ def _project(
                 continue
             key = GridEventKey.for_event(event, row.voice_index)
             visible_offsets[key] = adjustment(ordinal, after=True)
-            if event.accidental is not None:
-                accidentals.add(projection.event_x_offsets[key])
 
     offsets: dict[tuple[int, int, int], Fraction] = {}
     pins = set()
@@ -173,8 +169,6 @@ def _project(
     for block, shadow in zip(blocks, shadows, strict=True):
         owner = block.row[0]
         ordinal = block.start
-        release = False
-        previous_slot = None
         anchor = block.row[block.anchor_index]
         for item in block.hidden:
             event = item.event
@@ -186,7 +180,6 @@ def _project(
                     if mixed:
                         continue
                 offsets[address] = projection.barline_x_offsets[ordinal] + barlines[ordinal]
-                release = False
             elif (
                 not mixed and item is block.hidden[0] and (anchor.event.code or "").startswith("|n")
             ):
@@ -194,14 +187,7 @@ def _project(
             else:
                 key = GridEventKey.for_event(event, shadow.voice_index)
                 natural = projection.event_x_offsets[key]
-                release = event.accidental is None and (
-                    natural in accidentals or release and item.stream_slot == previous_slot
-                )
-                offset = natural + adjustment(ordinal, after=True)
-                offsets[address] = offset - HIDDEN_ACCIDENTAL_RELEASE if release else offset
-                if event.kind == MusicTokenKind.EXTENSION:
-                    release = False
-            previous_slot = item.stream_slot
+                offsets[address] = natural + adjustment(ordinal, after=True)
 
         if mixed:
             placeholders = [item for item in block.row if item.block == "dsb-placeholder"]
@@ -231,7 +217,6 @@ def _project(
 __all__ = [
     "DSB_BOUNDARY_RESERVE",
     "MIXED_CLOSE_CARRY",
-    "HIDDEN_ACCIDENTAL_RELEASE",
     "MIXED_PLACEHOLDER_AFTER_HIDDEN",
     "build_coherent_mixed_dsb_shadow_grid",
     "build_complete_midrow_dsb_shadow_grid",

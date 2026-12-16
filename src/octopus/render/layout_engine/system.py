@@ -240,9 +240,6 @@ def _align_measures(rows: list[list[LayoutEvent]], hidden: list[LayoutEvent]) ->
                 line[-2] = end, pad
             for beat, item in line:
                 by_time.setdefault(beat, []).append(item)
-        visible = ([i.x for i in col if i.event.kind != spacer] for col in by_time.values())
-        if not any(xs and max(xs) - min(xs) > GEOMETRY_EPSILON for xs in visible):
-            continue
         # A temporary row can follow existing columns only if every onset is covered.
         overlays = [
             source_onsets([i for i in hidden if i.block == "dsb-hidden"
@@ -252,6 +249,12 @@ def _align_measures(rows: list[list[LayoutEvent]], hidden: list[LayoutEvent]) ->
         if any(not line or line[-1][1].event.kind != barline or line[-1][0] != end
                or any(o not in by_time or i.event.kind in (barline, spacer) for o, i in line[:-1])
                for line in overlays):
+            continue
+        visible = ([i.x for i in col if i.event.kind != spacer] for col in by_time.values())
+        if not any(xs and max(xs) - min(xs) > GEOMETRY_EPSILON for xs in visible):
+            for line in overlays:
+                for o, item in line[:-1]:
+                    item.x = next((i.x for i in by_time[o] if i.event.kind != spacer), item.x)
             continue
         for line in overlays:
             for o, item in line[:-1]:

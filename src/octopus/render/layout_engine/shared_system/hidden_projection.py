@@ -7,11 +7,10 @@ from collections.abc import Iterable, Mapping
 from fractions import Fraction
 
 from ....parser.ast import MusicTokenKind
-from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
+from ...core.layout_types import LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction, hidden_dsb_stream_groups
 from ..intrinsic.builder import build_legacy_intrinsic_profile
 from ..streams import dsb_stream_beat_unit, first_meter
-from .dsb_gap_reserves import two_owner_trailing_dsb_topology
 from .dsb_union_common import _measure_groups
 from .projection import SharedProjectionPlan
 
@@ -53,30 +52,6 @@ def reproject_hidden_dsb_events(
             cursor = _project_measure(plan, targets, measure, cursor, previous)
             if measure[-1].event.kind == _BAR:
                 previous = measure[-1].x
-        _release_accidental(plan, items, row)
-
-
-def _release_accidental(plan: SharedProjectionPlan, items: _Row, row: _Row) -> None:
-    """Release the shared first accidental once for a second hidden owner."""
-    topology = two_owner_trailing_dsb_topology(plan.request.rows)
-    if topology is None:
-        return
-    owners = [plan.request.rows[i] for i in topology.owner_indices]
-    if not any((r[0].voice, r[0].line) == (items[0].voice, items[0].line) for r in owners):
-        return
-    first = next((i for i in items if i.event.kind != _BAR), None)
-    if first is None or first.event.accidental is not None:
-        return
-    for owner in owners:
-        start = next((i for i in owner[topology.anchor_index + 1 :] if i.event.kind != _BAR), None)
-        if start is not None and start.event.accidental is not None:
-            break
-    else:
-        return
-    reserve = _ACCIDENTAL * plan.scale
-    target = next((i for i in row if i.event.kind != _BAR and i.slot == first.stream_slot), None)
-    if target is None or abs((target.x - first.x) - reserve) > GEOMETRY_EPSILON:
-        first.x -= reserve
 
 
 def _project_shadow(plan: SharedProjectionPlan, items: _Row) -> bool:
@@ -172,33 +147,7 @@ def _project_matching_rhythm(plan: SharedProjectionPlan, hidden: _Row, row: _Row
         item.onset_slot = host.slot
         item.onset_aligned = True
         item.x = host.x
-    accidentals = {i.slot for r in plan.request.rows for i in r if i.event.accidental is not None}
-    unit = dsb_stream_beat_unit(plan.request.metrics.time_sig)
-    for measure in _measure_groups(hidden):
-        for group in hidden_dsb_stream_groups(measure, group_unit=unit):
-            local = any(i.event.accidental is not None for i in group.items)
-            shared = any(i.onset_slot in accidentals for i in group.items)
-            if local != shared:
-                delta = (local - shared) * _ACCIDENTAL * plan.scale
-                for item in group.items:
-                    item.x += delta
     return True
-
-
-def _opens_with_accidental(plan: SharedProjectionPlan, previous: float) -> bool:
-    rows = plan.request.rows
-    end = min(
-        (i.x for r in rows for i in r if i.event.kind == _BAR and i.x > previous),
-        default=float("inf"),
-    )
-    for row in rows:
-        for measure in _measure_groups(row):
-            first = next(
-                (i for i in measure if i.event.kind != _BAR and previous < i.x < end), None
-            )
-            if first and first.event.accidental is not None:
-                return True
-    return False
 
 
 def _project_measure(
@@ -231,7 +180,6 @@ def _project_measure(
             for j, i in enumerate(measure)
         }
 
-    rows = plan.request.rows
     for n, stream in enumerate(groups):
         group = stream.items
         first = group[0]
@@ -240,40 +188,15 @@ def _project_measure(
         if slot is not None and anchor:
             target = targets.notes.get(slot)
             if target is not None:
-                delta = target.x - first.x
-                if not translate:
-                    cursor = target.x
-                if plan.dsb_union_grid and not any(i.event.accidental is not None for i in group):
-                    # The opening slot owns its reserve. Later groups use the visible column.
-                    shared = any(
-                        i.event.accidental is not None
-                        and (
-                            abs(i.x - target.x) <= 0.5 if n else previous is None and i.slot == slot
-                        )
-                        for r in rows
-                        for i in r
-                    )
-                    if shared:
-                        delta -= _ACCIDENTAL * plan.scale
-                        if not translate:
-                            cursor -= _ACCIDENTAL * plan.scale
-            if plan.dsb_union_grid and n == 0 and previous is not None:
-                owns = first.event.accidental is not None
                 if translate:
-                    if target is not None and not owns and _opens_with_accidental(plan, previous):
-                        delta = previous + _LEAD * plan.scale - first.x
+                    delta = target.x - first.x
+                    for i in group:
+                        i.x += delta
                 else:
-                    # Only the intrinsic cursor inherits a wider visible lead after a bar.
-                    gap = _LEAD + (_ACCIDENTAL if owns else 0.0)
-                    if target is not None:
-                        lead = (target.x - previous) / plan.scale
-                        if _opens_with_accidental(plan, previous):
-                            lead -= _ACCIDENTAL
-                        gap = max(gap, lead)
-                    cursor = previous + gap * plan.scale
-            if translate and target is not None:
-                for i in group:
-                    i.x += delta
+                    cursor = target.x
+            elif plan.dsb_union_grid and n == 0 and previous is not None and not translate:
+                gap = _LEAD + (_ACCIDENTAL if first.event.accidental is not None else 0.0)
+                cursor = previous + gap * plan.scale
         if not translate:
             for i in group:
                 i.x = cursor
