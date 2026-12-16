@@ -79,7 +79,6 @@ class SharedProjectionPolicy:
     uses_shared_first_onset_grace_anchor: bool = False
     first_onset_grace_anchor_width: float = 0.0
     uses_four_beat_refinement_grid: bool = False
-    uses_single_lyric_aligned_slot_grid: bool = False
 
 
 @dataclass(frozen=True, slots=True)

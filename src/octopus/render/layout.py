@@ -102,9 +102,6 @@ from .layout_engine.profile_widths import (  # noqa: F401 - compatibility re-exp
 from .layout_engine.rows.row_signatures import (  # noqa: F401 - compatibility re-export
     shared_measure_durations_match as _shared_measure_durations_match,
 )
-from .layout_engine.shared_system.post_authority import (  # noqa: F401
-    _redistribute_compound_dotted_pair_reserves,
-)
 
 __all__ = [
     "BARLINE_EXTRA_GAP",

@@ -13,8 +13,6 @@ from octopus.render.layout_engine.grid.shared_grid_policies import (
     uses_compound_dual_verse_lyric_profile_grid,
     uses_compound_dual_verse_terminal_reserve_grid,
     uses_lyric_unequal_slot_duration_grid,
-    uses_three_voice_dotted_primary_lyric_grid,
-    uses_three_voice_interleaved_lyric_grid,
     uses_two_voice_single_lyric_event_swap_grid,
     uses_two_voice_terminal_duration_swap_grid,
 )
@@ -26,6 +24,7 @@ from octopus.render.layout_engine.rows.sparse_projection import (
 )
 
 from ....parser.ast import MusicTokenKind
+from ..rows.row_signatures import shared_measure_durations_match
 from ..streams import full_measure_beats as _full_measure_beats
 from .admission import admit_shared_system
 from .alternating_union import apply_alternating_four_voice_policies
@@ -36,7 +35,6 @@ from .grid_projection_plans import (
     build_grid_owned_projection_plan,
 )
 from .models import (
-    LyricTextByVoice,
     SharedProjectionPolicy,
     SharedSystemRequest,
 )
@@ -74,8 +72,30 @@ def run_shared_system_pipeline(
     )
     if classification is None:
         return None
-    # Only now can silent voices be included without changing the authority count.
     rows = list(admission.rows)
+    grid_lyrics = system.grid_lyric_text_by_voice or admission.lyric_text_by_voice
+    if _eligible_for_grid_owned_projection(rows, left=left, time_sig=metrics.time_sig):
+        # Interior spacers reserve width without consuming playback time.
+        direct = len(rows) >= 4 or (
+            shared_measure_durations_match(rows)
+            and not any(i.event.kind == MusicTokenKind.HIDDEN_REST for row in rows for i in row)
+        )
+        if not direct and len(rows) == 2:
+            singing = singing_rows(rows, grid_lyrics)
+            direct = (
+                uses_lyric_unequal_slot_duration_grid(rows, singing)
+                or uses_two_voice_single_lyric_event_swap_grid(rows, singing)
+                or uses_two_voice_terminal_duration_swap_grid(rows, singing)
+            )
+        if direct:
+            plan = build_grid_owned_projection_plan(
+                rows=rows, metrics=metrics, left=left, lyric_text_by_voice=grid_lyrics
+            )
+            if plan is not None:
+                project_shared_system(plan)
+                return plan
+
+    # Only the profile and temporary paths need silent entries in their maps.
     voices = {row[0].voice for row in rows}
     admission = replace(
         admission,
@@ -96,10 +116,6 @@ def run_shared_system_pipeline(
         lyric_text_by_voice=lyrics,
         grid_lyric_text_by_voice=grid_lyrics,
     )
-    if plan is None:
-        plan = _ordinary_grid_plan(
-            rows=rows, metrics=metrics, left=left, lyric_text_by_voice=grid_lyrics
-        )
     if plan is not None:
         project_shared_system(plan)
         return plan
@@ -137,7 +153,7 @@ def run_shared_system_pipeline(
     profiles, widths, two_rests = apply_phrase_spacing(
         rows, profiles, widths, left, authority.visible_indices, lyrics,
     )
-    profiles, widths, aligned = apply_post_authority_reserves(
+    profiles, widths = apply_post_authority_reserves(
         rows,
         profiles,
         raw,
@@ -147,8 +163,6 @@ def run_shared_system_pipeline(
         lyric_text_by_voice=lyrics,
         classification=classification,
         authority=authority,
-        uses_single_lyric_rhythm_grid=single_rhythm,
-        uses_compound_dual_verse_lyric_profile_grid=dual_verse,
     )
     profiles, widths = apply_terminal_reserve_policies(
         rows,
@@ -178,7 +192,6 @@ def run_shared_system_pipeline(
         uses_shared_first_onset_grace_anchor=admission.uses_shared_first_onset_grace_anchor,
         first_onset_grace_anchor_width=admission.first_onset_grace_anchor_width,
         uses_four_beat_refinement_grid=authority.uses_four_beat_refinement_grid,
-        uses_single_lyric_aligned_slot_grid=aligned,
     )
     plan = build_shared_projection_plan(
         SharedProjectionRequest(
@@ -206,39 +219,6 @@ def run_shared_system_pipeline(
             lyric_text_by_voice={voice: dict(text) for voice, text in lyrics.items()},
         )
     return plan
-
-
-def _ordinary_grid_plan(
-    *,
-    rows: list[list[LayoutEvent]],
-    metrics: PageMetrics,
-    left: float,
-    lyric_text_by_voice: LyricTextByVoice,
-) -> SharedProjectionPlan | None:
-    """Build a duration grid for eligible groups without a temporary-voice plan."""
-
-    if not _eligible_for_grid_owned_projection(rows, left=left, time_sig=metrics.time_sig):
-        return None
-    if len(rows) == 2:
-        visible_lyric_rows = singing_rows(rows, lyric_text_by_voice)
-        if not (
-            uses_lyric_unequal_slot_duration_grid(rows, visible_lyric_rows)
-            or uses_two_voice_single_lyric_event_swap_grid(rows, visible_lyric_rows)
-            or uses_two_voice_terminal_duration_swap_grid(rows, visible_lyric_rows)
-        ):
-            return None
-    elif len(rows) == 3:
-        if not (
-            uses_three_voice_interleaved_lyric_grid(rows, lyric_text_by_voice)
-            or uses_three_voice_dotted_primary_lyric_grid(rows, lyric_text_by_voice)
-        ):
-            return None
-    return build_grid_owned_projection_plan(
-        rows=rows,
-        metrics=metrics,
-        left=left,
-        lyric_text_by_voice=lyric_text_by_voice,
-    )
 
 
 def _eligible_for_grid_owned_projection(

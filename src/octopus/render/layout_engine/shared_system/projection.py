@@ -210,8 +210,7 @@ def project_shared_system(plan: SharedProjectionPlan) -> None:
                 plan.grace_timeline, voice=row[0].voice, onset=onset, at_barline=bar
             )
             if (
-                not policy.uses_single_lyric_aligned_slot_grid
-                and item.event.duration_slashes
+                item.event.duration_slashes
                 and ")" in item.event.code
                 and any(
                     index < len(r)

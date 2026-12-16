@@ -72,7 +72,7 @@ ignored local directory that the script creates. After that installation, run
 `python3 scripts/install_node.py` installs the pinned Node.js and npm using only Python. It
 verifies the archive against the SHA-256 checksum published alongside it on nodejs.org.
 `scripts/setup.py` runs the installer when Node.js or npm is missing.
-Details are in [the source build steps](README.md#build-from-source). Install Rust separately.
+Details are in [the source build steps](README.en.md#build-from-source). Install Rust separately.
 
 ## Windows host tools
 

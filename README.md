@@ -1,57 +1,51 @@
-# OctoPus — Jianpu Editor
+# 章鱼简谱
 
-**English** | [简体中文](README.zh-CN.md)
+**简体中文** | [English](README.en.md)
 
-**OctoPus: Octave + Jianpu for editing numbered-notation scores.**
+**章鱼简谱：玩转八度，轻松制谱。**
 
-OctoPus is a desktop editor for Jianpu (numbered musical notation).
+章鱼简谱是一款桌面简谱编辑器。
 
-## Features
+## 功能
 
-- Run OctoPus on Windows, Linux, or macOS (Apple Silicon).
-- Write scores in the JPS (Jianpu Script) format from [Tomato Jianpu](http://zhipu.lezhi99.com).
-  The renderer aims to match Tomato Jianpu’s output.
-- Edit JPS source with a live SVG preview.
-- Transcribe JPEG or PNG images and PDF files of Jianpu scores into editable JPS drafts.
-- Export scores as SVG, PDF, PNG, or JPEG.
-- Switch between the Normal and Transcription layouts.
-- Use headless mode for scripting and AI automation.
+- 支持 Windows、Linux 以及配备 Apple 芯片的 Mac。
+- 使用[番茄简谱](http://zhipu.lezhi99.com)的 JPS（Jianpu Script）格式编写乐谱，渲染效果力求与番茄简谱一致。
+- 编辑 JPS 源码时可实时查看 SVG 预览。
+- 将 JPEG、PNG 简谱图片或 PDF 乐谱转成可编辑的 JPS 草稿。
+- 将乐谱导出为 SVG、PDF、PNG 或 JPEG。
+- 可在普通布局和转录布局之间切换。
+- 支持无界面模式，便于编写脚本或接入 AI 自动化流程。
 
-## Download and install
+## 下载与安装
 
-Download the latest release directly from the
-[official GitHub Releases page](https://github.com/OctaveMelody/OctoPus/releases), then choose the
-package for your operating system.
+请从[章鱼简谱 GitHub 官方发布页](https://github.com/OctaveMelody/OctoPus/releases)直接下载最新版，
+并选择适用于你操作系统的安装包。
 
-- **Windows:** Download the installer `OctoPus_<version>_x64_win64_setup.exe` or the portable ZIP
-  `OctoPus_<version>_x64_win64_portable.zip`. Windows requires WebView2, which is already installed
-  on most systems. PDF transcription additionally requires the Poppler tools on PATH; see
-  [environment setup](ENVIRONMENT.md#pdf-transcription-tools).
-- **macOS 26 or later (Apple Silicon):** Download and open
-  `OctoPus_<version>_arm64_macos.dmg`, then drag **OctoPus** into **Applications**. The app is not
-  signed with an Apple Developer ID or notarized,
-  so Gatekeeper may block the first launch and show a warning that the app is damaged. After
-  copying the app to Applications, open Terminal and run:
+- **Windows：** 下载安装程序 `OctoPus_<版本>_x64_win64_setup.exe`，或便携 ZIP
+  `OctoPus_<版本>_x64_win64_portable.zip`。Windows 需要 WebView2；多数系统已安装。PDF 转录
+  还需要将 Poppler 工具加入 PATH，详见[环境说明](ENVIRONMENT.zh-CN.md#pdf-转录工具)。
+- **macOS 26 或更高版本（Apple Silicon）：** 下载并打开 `OctoPus_<版本>_arm64_macos.dmg`，将
+  **章鱼简谱**拖入「应用程序」文件夹。该应用尚未使用 Apple Developer ID 签名或公证，因此首次启动时，Gatekeeper
+  可能会阻止打开并显示应用已损坏的警告。将应用复制到「应用程序」后，打开「终端」并运行：
 
   ```bash
   sudo xattr -cr /Applications/OctoPus.app
   ```
 
-  This recursively clears the app bundle's extended attributes, including the quarantine flag that
-  makes Gatekeeper block it. Run this command only for a copy downloaded from the official GitHub
-  Releases page. Then launch OctoPus from Applications.
-- **Linux:** Download the OctoPus AppImage from the releases page, make it executable, and run it:
+  该命令会递归清除 app 包的扩展属性，其中包括触发 Gatekeeper 拦截的隔离标记。请仅对从 GitHub
+  官方发布页下载的应用运行此命令，然后从「应用程序」启动章鱼简谱。
+- **Linux：** 从发布页下载章鱼简谱 AppImage，赋予可执行权限后运行：
 
   ```sh
   chmod +x OctoPus_*_linux.AppImage
   ./OctoPus_*_linux.AppImage
   ```
 
-## Headless commands
+## 无界面命令
 
-OctoPus-Skill can run the packaged engine without opening a window.
+`OctoPus-Skill` 可以调用随应用发布的引擎，无需打开窗口。
 
-- On Windows, use the console launcher next to `octopus.exe` in the portable or installed folder.
+- 在 Windows 上，打开安装目录或便携版目录，运行 `octopus.exe` 旁的命令行程序。
 
   ```powershell
   .\octopus-cli.exe capabilities --json
@@ -61,68 +55,63 @@ OctoPus-Skill can run the packaged engine without opening a window.
   .\octopus-cli.exe export draft.jps --format pdf --out score.pdf --json
   ```
 
-- On Linux, run the AppImage with `--headless` followed by the same command arguments.
-- On macOS, run the executable in the app's `Contents/MacOS` directory with `--headless`
-  followed by the same command arguments.
+- 在 Linux 上，运行 AppImage，先传入 `--headless`，再传入相同的命令参数。
+- 在 macOS 上，运行应用包内 `Contents/MacOS` 目录中的可执行文件，先传入 `--headless`，再传入相同的命令参数。
 
-## Run the Windows portable application
+## 运行 Windows 便携版
 
-To run a locally built Windows portable copy, open `octopus.exe` in `dist/<target>/portable/`.
-Keep the executable with the application resources, Python worker, and sample scores in that
-directory. The app requires WebView2.
+要运行本地构建的 Windows 便携版，请打开 `dist/<target>/portable/` 中的 `octopus.exe`。请将可执行文件与程序资源、Python 引擎和示例乐谱保留在同一目录。运行程序需要 WebView2。
 
-## Build from source
+## 源码构建
 
-Build on the target operating system. Start with Git and Python 3.12 or newer available on PATH.
-Setup needs uv 0.12.21 or newer, Node.js and npm at the versions in `.node-version` and
-`.npm-version`, Rust at the version in `rust-toolchain.toml`, and Tauri CLI. The
-`scripts/install_node.py` helper installs Node.js and npm from the official archive. Setup runs
-it if either tool is missing. See the [environment instructions](ENVIRONMENT.md) for version
-requirements and build options.
+请在目标操作系统上构建，并先将 Git 和 Python 3.12 或更新版本加入 PATH。配置还需要
+uv 0.12.21 或更新版本、Node.js 和 npm（版本见 `.node-version` 和 `.npm-version`）、
+`rust-toolchain.toml` 指定版本的 Rust，以及 Tauri CLI。`scripts/install_node.py` 会从官方安装包
+安装 Node.js 和 npm。找不到其中任一工具时，配置脚本会自动运行它。版本要求和构建选项见
+[环境说明](ENVIRONMENT.zh-CN.md)。
 
-### Setup on Linux and macOS
+### 在 Linux 和 macOS 上配置
 
-On Linux, install the [host packages](ENVIRONMENT.md#linux-host-packages). On macOS, install the
-Xcode command line tools. Then run these steps in Bash.
+Linux 请先安装[系统依赖包](ENVIRONMENT.zh-CN.md#linux-系统依赖包)；macOS 请先安装 Xcode 命令行工具。
+然后在 Bash 中按顺序执行下面的命令。
 
 ```sh
-# Clone with full history; a shallow clone cannot produce the build number.
+# 请完整克隆历史；浅克隆无法生成构建号。
 git clone https://github.com/OctaveMelody/OctoPus.git && cd OctoPus
 
-# Rust; rustup installs the pinned toolchain on first use.
+# Rust；首次使用时 rustup 会安装固定版本的工具链。
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 source "$HOME/.cargo/env"
 
-# Install the pinned Node.js and npm.
+# 安装固定版本的 Node.js 和 npm。
 python3 scripts/install_node.py
 
-# Install Tauri CLI and uv, then load the local tools in this shell.
+# 安装 Tauri CLI 和 uv，再将本地工具加入当前终端的 PATH。
 cargo install tauri-cli --version 2.11.5 --locked
 bash scripts/install-uv.sh && source scripts/env.sh
 
-# Create .venv, prepare the OCR models, install the locked frontend dependencies.
+# 创建 .venv，准备 OCR 模型，按锁定文件安装前端依赖。
 python3 scripts/setup.py
 ```
 
-### Setup on Windows
+### 在 Windows 上配置
 
-Install the Microsoft C++ Build Tools and the WebView2 runtime, then install rustup and uv
-from PowerShell. See the [Windows build prerequisites](ENVIRONMENT.md#windows-host-tools).
+安装 Microsoft C++ 生成工具和 WebView2 运行时，然后在 PowerShell 中安装 rustup 和 uv。
+详见 [Windows 构建工具](ENVIRONMENT.zh-CN.md#windows-构建工具)。
 
 ```powershell
 winget install Rustlang.Rustup
 powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
 ```
 
-If winget is unavailable, use the standalone rustup installer in place of the winget command.
+如果没有 winget，可用独立的 rustup 安装程序代替上面的 winget 命令。
 
 ```powershell
 Invoke-WebRequest -Uri https://win.rustup.rs/x86_64 -OutFile rustup-init.exe
 .\rustup-init.exe
 ```
 
-Open a new PowerShell so the rustup and uv PATH changes apply. A full Git clone is required
-to compute the build number.
+重新打开 PowerShell，让 rustup 和 uv 的 PATH 变更生效。计算构建号需要完整的 Git 历史。
 
 ```powershell
 git clone https://github.com/OctaveMelody/OctoPus
@@ -132,72 +121,59 @@ cargo install tauri-cli --version 2.11.5 --locked
 py scripts\setup.py
 ```
 
-### Build Linux AppImage
+### 构建 Linux AppImage
 
-After setup, build the AppImage.
+配置完成后构建 AppImage。
 
 ```sh
 python3 scripts/build_portable.py --bundles appimage
 ```
 
-### Build macOS DMG
+### 构建 macOS DMG
 
-On an Apple Silicon Mac, build the DMG after the Linux and macOS steps above.
+在配备 Apple 芯片的 Mac 上，按上面 Linux 和 macOS 的步骤配置完成后构建 DMG。
 
 ```sh
 python3 scripts/build_portable.py --bundles dmg
 ```
 
-### Build Windows portable package or installer
+### 构建 Windows 便携版或安装程序
 
-After setup, build the portable package.
+配置完成后构建便携版。
 
 ```powershell
 py scripts\build_portable.py
 ```
 
-For the NSIS installer, use the following command.
+如需构建 NSIS 安装程序，请运行以下命令。
 
 ```powershell
 py scripts\build_portable.py --bundles nsis --no-portable-zip
 ```
 
-## Transcription
+## 识谱
 
-OctoPus uses RapidOCR with ONNX Runtime to turn score images and PDFs into JPS drafts. Small,
-blurred or overlapping marks may be missed or misread, so check each draft against the source before
-using it. OctoPus flags low agreement on note digits and substantial differences between the draft
-and the source. Select a flag to open the corresponding region of the scan and, when there is a
-match, the note in the draft.
+章鱼简谱使用 RapidOCR 和 ONNX Runtime 将乐谱图片和 PDF 转成 JPS 草稿。较小、模糊或重叠的符号可能漏识或误识，使用前请对照原稿检查。如果音符数字的识别结果一致性较低，或草稿与原稿差异明显，程序会提示复查。点击提示可查看原稿上的对应区域。如果提示关联到草稿中的具体音符，程序也会定位到该音符。
 
-## User manual
+## 用户手册
 
-Open **Help → Quick Start** for a short guided introduction, or **Help → User Manual** for the
-full reference. The quick start is available in
-[English](docs/QUICKSTART.md) and [简体中文](docs/QUICKSTART.zh-CN.md). The
-[offline manual](docs/user-manual/index.html) covers editing, supported JPS notation, and current
-limitations in both languages. It ships with release packages, including the Windows portable ZIP
-and Linux AppImage. PDF editions are available in
-[English](docs/PDF/OctoPus-User-Manual-en.pdf) and
-[Chinese](docs/PDF/OctoPus-User-Manual-zh-CN.pdf).
+在程序中打开**帮助 → 快速上手**可查看入门指南，打开**帮助 → 用户手册**可查阅完整说明。快速上手指南有[英文版](docs/QUICKSTART.md)和[简体中文版](docs/QUICKSTART.zh-CN.md)。[中英文离线手册](docs/user-manual/index.html)介绍编辑流程、支持的 JPS 记谱方式和当前限制，随 Windows 便携 ZIP、Linux AppImage 等发布包提供。另有[英文 PDF](docs/PDF/OctoPus-User-Manual-en.pdf)和[中文 PDF](docs/PDF/OctoPus-User-Manual-zh-CN.pdf)。
 
-For details on the JPS format, see the [Tomato JPS spec](https://github.com/yetist/jianpu-spec).
+JPS 格式详见[番茄简谱 JPS 规范](https://github.com/yetist/jianpu-spec)。
 
-## Planned improvements
+## 后续计划
 
-| Planned feature | Target version | Notes |
+| 计划功能 | 目标版本 | 说明 |
 | --- | --- | --- |
-| Built-in LLM integration for AI agents | 2.0 | Requires an API key |
-| MusicXML import and export | 2.0 | |
-| LilyPond source file import | 2.0 | |
-| MIDI import and export | 2.0 | May include audio playback |
-| Color support for notes and lyrics | TBD | Requires an extension to the JPS format |
-| Transcription accuracy improvement | Ongoing | |
+| 内置大语言模型接入，供 AI 智能体使用 | 2.0 | 需要 API 密钥 |
+| MusicXML 导入和导出 | 2.0 | |
+| LilyPond 源文件导入 | 2.0 | |
+| MIDI 导入和导出 | 2.0 | 可能加入音频播放 |
+| 为音符和歌词设置颜色 | 待定 | 需要扩展 JPS 格式 |
+| 提高识谱准确率 | 持续改进 | |
 
-## Disclaimer
+## 免责声明
 
-OctoPus is released under the GNU General Public License version 3 (GPLv3). This software is provided free
-of charge. The author makes no warranties and accepts no liability for any direct or indirect loss
-arising from its use.
+章鱼简谱根据 GNU 通用公共许可证第 3 版（GPLv3）发布。本软件免费提供，作者不作任何担保，也不对因使用本软件造成的直接或间接损失承担责任。
 
-AI tools assist with development and will also be used for ongoing maintenance.
+本项目的开发和后续维护会使用 AI 辅助工具。

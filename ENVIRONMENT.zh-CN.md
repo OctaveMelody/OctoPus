@@ -63,7 +63,7 @@ Linux 和 macOS 使用 `python3 scripts/setup.py`，Windows 使用 `py scripts\s
 `python3 scripts/install_node.py` 只需 Python 即可安装固定版本的 Node.js 和 npm。
 脚本依据 nodejs.org 随压缩包发布的 SHA-256 校验值验证下载内容。
 `scripts/setup.py` 找不到 Node.js 或 npm 时会自动调用它。
-具体步骤见[源码构建说明](README.zh-CN.md#源码构建)。Rust 需另行安装。
+具体步骤见[源码构建说明](README.md#源码构建)。Rust 需另行安装。
 
 ## Windows 构建工具
 

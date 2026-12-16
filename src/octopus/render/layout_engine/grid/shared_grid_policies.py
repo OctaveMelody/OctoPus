@@ -208,25 +208,6 @@ def singing_rows(rows: Rows, lyrics: VoiceLyrics) -> tuple[bool, ...]:
     return tuple(any(map(any, lyrics.get(row[0].voice, {}).values())) for row in rows)
 
 
-def _three_voice_lyrics(rows: Rows, lyrics: VoiceLyrics) -> tuple[bool, ...]:
-    if len(rows) == 3 and all(rows) and shared_measure_durations_match(rows):
-        return singing_rows(rows, lyrics)
-    return ()
-
-
-def uses_three_voice_interleaved_lyric_grid(rows: Rows, lyric_text_by_voice: VoiceLyrics) -> bool:
-    return _three_voice_lyrics(rows, lyric_text_by_voice) == (True, False, True)
-
-
-def uses_three_voice_dotted_primary_lyric_grid(
-    rows: Rows, lyric_text_by_voice: VoiceLyrics
-) -> bool:
-    return (
-        _three_voice_lyrics(rows, lyric_text_by_voice) == (True, True, False)
-        and "." in rows[0][0].event.code
-    )
-
-
 def majority_partition(rows: Rows, lyrics: VoiceLyrics) -> BeatShape | None:
     """One singing row and a lossless 3:1 partition. Preserve source order."""
     if len(rows) != 4 or not all(rows) or sum(singing_rows(rows, lyrics)) != 1:
