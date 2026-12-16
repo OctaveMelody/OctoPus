@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import replace
 
 from octopus.normalization.types import VoiceGroupModel
 from octopus.parser.ast import MusicTokenKind
-from octopus.render.core.layout_types import (
-    LayoutEvent,
-    PageMetrics,
-)
+from octopus.render.core.layout_types import LayoutEvent, PageMetrics
 from octopus.render.layout_engine.grid.beat_grid import TIMED_KINDS
 from octopus.render.layout_engine.shared_system.models import SharedSystemRequest
 from octopus.render.layout_engine.shared_system.pipeline import (
@@ -19,19 +17,8 @@ from octopus.render.layout_engine.shared_system.pipeline import (
 from octopus.render.layout_engine.shared_system.projection import SharedProjectionPlan
 
 
-def _is_direct_grid_candidate(
-    events: list[LayoutEvent],
-) -> bool:
-    # Any four-voice group may own its x on the shared duration grid when it
-    # is projected alone; the pipeline's eligibility check makes the final
-    # call.  Span/annotation tokens are invisible to the grid's x projection,
-    # and decorations (dynamics, accidentals) no longer disqualify a group:
-    # the grid carries accidental-aware phantom columns and terminal
-    # reserves, while dynamics do not affect width.  Lyric coverage is not
-    # required: reference systems carry lyrics on any subset of their rows.
-    # Oracle-verified 2026-08-23 on Looking-Back p4 L128-L133 / L138-L143:
-    # consecutive voice groups in one source system are separate reference
-    # systems, each laid out on the shared grid with its own scale.
+def _is_direct_grid_candidate(events: list[LayoutEvent]) -> bool:
+    """Four-voice groups can project independently, including decorated or lyricless rows."""
     if len({item.voice for item in events}) != 4:
         return False
     allowed = {
@@ -45,113 +32,86 @@ def _is_direct_grid_candidate(
     return not any(item.event.kind not in allowed for item in events)
 
 
-def _justify_shared_intrinsic_voice_rows(
-    events: list[LayoutEvent],
-    *,
+def project_voice_groups(
+    system: SharedSystemRequest,
     metrics: PageMetrics,
-    left: float,
-    lyric_text_by_voice: dict[int, dict[tuple[int, int], tuple[str, ...]]],
-    lyric_gap_by_voice: dict[int, dict[tuple[int, int], int]],
-    grace_raw_by_voice: dict[int, dict[int, str]] | None = None,
-    primary_system_verse_count: int = 0,
-    system_row_count: int | None = None,
-    authoritative_groups: tuple[VoiceGroupModel, ...] = (),
-    projection_plans: dict[tuple[int, int], SharedProjectionPlan] | None = None,
-    grid_lyric_text_by_voice: dict[int, dict[tuple[int, int], tuple[str, ...]]] | None = None,
-    hidden_events: list[LayoutEvent] | None = None,
-) -> SharedProjectionPlan | None:
-    system = SharedSystemRequest(
-        events=events, left=left,
-        lyric_text_by_voice=lyric_text_by_voice, lyric_gap_by_voice=lyric_gap_by_voice,
-        grace_raw_by_voice=grace_raw_by_voice or {}, system_row_count=system_row_count,
-        grid_lyric_text_by_voice=grid_lyric_text_by_voice, hidden_events=tuple(hidden_events or ()),
-    )
+    groups: tuple[VoiceGroupModel, ...],
+    verse_count: int,
+    protect_lyrics: bool,
+) -> dict[tuple[int, int], SharedProjectionPlan]:
+    """Project independent groups before trying a whole system and then aligned runs."""
+    plans: dict[tuple[int, int], SharedProjectionPlan] = {}
 
-    def project(request: SharedSystemRequest) -> SharedProjectionPlan | None:
-        return run_shared_system_pipeline(
-            SharedSystemPipelineRequest(request, metrics, primary_system_verse_count)
-        )
+    first: SharedProjectionPlan | None = None
 
-    first_plan: SharedProjectionPlan | None = None
-    for group in authoritative_groups:
+    def project(request: SharedSystemRequest, verses: int) -> None:
+        nonlocal first
+        plan = run_shared_system_pipeline(SharedSystemPipelineRequest(request, metrics, verses))
+        first = first or plan
+        _register_shared_projection_plan(plans, plan)
+
+    for group in groups:
         if len(group.rows) < 2:
             continue
-        lines = frozenset(group.source_lines)
-        members = [item for item in events if item.event.span.start.line in lines]
+        lines = set(group.source_lines)
+        members = [i for i in system.events if i.event.span.start.line in lines]
         if not _is_direct_grid_candidate(members):
             continue
-        # Sibling voices must not influence lyric admission for this group.
-        voices = {item.voice for item in members}
+        voices = {i.voice for i in members}
+        lyrics, gaps = system.lyric_text_by_voice, system.lyric_gap_by_voice
         request = replace(
             system, events=members, system_row_count=len(group.rows),
             authoritative_group_index=group.index,
-            lyric_text_by_voice={i: v for i, v in lyric_text_by_voice.items() if i in voices},
-            lyric_gap_by_voice={i: v for i, v in lyric_gap_by_voice.items() if i in voices},
+            lyric_text_by_voice={v: lyrics[v] for v in lyrics if v in voices},
+            lyric_gap_by_voice={v: gaps[v] for v in gaps if v in voices},
             hidden_events=tuple(
-                item for item in system.hidden_events
-                if item.voice in voices and item.event.span.start.line in lines
+                i for i in system.hidden_events
+                if i.voice in voices and i.event.span.start.line in lines
             ),
         )
-        plan = project(request)
-        if plan is not None:
-            first_plan = first_plan or plan
-            if projection_plans is not None:
-                _register_shared_projection_plan(projection_plans, plan)
-    return first_plan if first_plan is not None else project(system)
+        project(request, verse_count)
+    if first is None:
+        project(system, verse_count)
+    else:
+        # Preserve the first accepted plan when explicitly supplied groups overlap.
+        _register_shared_projection_plan(plans, first)
+    for run in _aligned_runs(system, protect_lyrics):
+        run_voices = dict.fromkeys(row[0].voice for row in run)
+        if len(run) < 2 or len(run_voices) != len(run):
+            continue
+        # Keep the system-wide lyric widths for stacked verses assigned to a different voice.
+        project(SharedSystemRequest(
+            events=[item for row in run for item in row], left=system.left,
+            lyric_text_by_voice={v: {} for v in run_voices},
+            lyric_gap_by_voice={v: {} for v in run_voices},
+            grace_raw_by_voice={}, system_row_count=None,
+            grid_lyric_text_by_voice=system.grid_lyric_text_by_voice,
+        ), 0)
+    return plans
 
 
-def _justify_lyricless_aligned_row_runs(
-    events: list[LayoutEvent],
-    *,
-    metrics: PageMetrics,
-    left: float,
-    lyric_voices: frozenset[int] = frozenset(),
-    projection_plans: dict[tuple[int, int], SharedProjectionPlan] | None = None,
-    grid_lyric_text_by_voice: dict[int, dict[tuple[int, int], tuple[str, ...]]]
-    | None = None,
-) -> None:
-    rows_by_line: dict[int, list[LayoutEvent]] = {}
-    for item in events:
-        rows_by_line.setdefault(item.line, []).append(item)
-    if len({row[0].voice for row in rows_by_line.values()}) == len(rows_by_line):
+def _aligned_runs(
+    system: SharedSystemRequest, protect_lyrics: bool,
+) -> Iterator[list[list[LayoutEvent]]]:
+    rows: dict[int, list[LayoutEvent]] = {}
+    for item in system.events:
+        rows.setdefault(item.line, []).append(item)
+    if len({row[0].voice for row in rows.values()}) == len(rows):
         return
-
+    excluded = {
+        v for v, text in system.lyric_text_by_voice.items()
+        if protect_lyrics and any(map(any, text.values()))
+    }
     run: list[list[LayoutEvent]] = []
-
-    def justify_run() -> None:
-        if len(run) < 2 or len({row[0].voice for row in run}) != len(run):
-            return
-        run_events = [item for row in run for item in row]
-        empty_lyrics: dict[int, dict[tuple[int, int], tuple[str, ...]]] = {
-            row[0].voice: {} for row in run
-        }
-        _register_shared_projection_plan(
-            projection_plans if projection_plans is not None else {},
-            _justify_shared_intrinsic_voice_rows(
-                run_events,
-                metrics=metrics,
-                left=left,
-                lyric_text_by_voice=empty_lyrics,
-                lyric_gap_by_voice={voice: {} for voice in empty_lyrics},
-                # A run can contain rows whose C lines the model assigned to a
-                # different voice (stacked verses); the system-wide grid map
-                # still carries their overflow (AuldLangSyne-Choir p1 grid 0).
-                grid_lyric_text_by_voice=grid_lyric_text_by_voice,
-            ),
-        )
-
-    previous_line: int | None = None
-    for line, row in sorted(rows_by_line.items()):
-        eligible = row[0].x == left and row[0].voice not in lyric_voices
-        if not eligible or (previous_line is not None and line != previous_line + 1):
-            justify_run()
+    for line, row in sorted(rows.items()):
+        eligible = row[0].x == system.left and row[0].voice not in excluded
+        if run and (not eligible or line != run[-1][0].line + 1):
+            yield run
             run = []
         if eligible:
             run.append(row)
-            previous_line = line
-        else:
-            previous_line = None
-    justify_run()
+    if run:
+        yield run
 
 
 def _register_shared_projection_plan(

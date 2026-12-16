@@ -8,11 +8,7 @@ from octopus.render.core.layout_types import (
     LayoutPage,
     PageMetrics,
 )
-from octopus.render.layout_engine.group_projection import (
-    _justify_lyricless_aligned_row_runs,
-    _justify_shared_intrinsic_voice_rows,
-    _register_shared_projection_plan,
-)
+from octopus.render.layout_engine.group_projection import project_voice_groups
 from octopus.render.layout_engine.hidden.hidden_stream_layout import reproject_temporary_events
 from octopus.render.layout_engine.legacy_cell_projection import (
     reproject_legacy_cell_rows,
@@ -32,10 +28,10 @@ from octopus.render.layout_engine.rows.row_projection import project_short_plain
 from octopus.render.layout_engine.shared_system.hidden_projection import (
     reproject_hidden_dsb_events,
 )
+from octopus.render.layout_engine.shared_system.models import SharedSystemRequest
 from octopus.render.layout_engine.shared_system.parallel_refrain import (
     align_parallel_refrain_rows,
 )
-from octopus.render.layout_engine.shared_system.projection import SharedProjectionPlan
 from octopus.render.layout_engine.streams import uses_compound_meter as _uses_compound_meter
 from octopus.render.layout_engine.system_lyric_authority import (
     _collect_system_lyric_authorities,
@@ -117,46 +113,23 @@ def _layout_system(
             system, metrics, layout, state, system_layout_events, associations,
         )
     )
-    shared_projection_plans: dict[tuple[int, int], SharedProjectionPlan] = {}
-    _register_shared_projection_plan(
-        shared_projection_plans,
-        _justify_shared_intrinsic_voice_rows(
-            system_layout_events,
-            metrics=metrics,
-            left=system_note_start_x,
-            lyric_text_by_voice=state.shared_lyric_text_by_voice,
-            lyric_gap_by_voice=state.shared_lyric_gap_by_voice,
-            grace_raw_by_voice=state.shared_grace_raw_by_voice,
-            primary_system_verse_count=system_verse_count,
-            system_row_count=state.system_rows,
-            authoritative_groups=system.voice_groups,
-            projection_plans=shared_projection_plans,
-            grid_lyric_text_by_voice=grid_lyric_text_by_voice,
-            hidden_events=system_hidden_events,
-        ),
-    )
-    _justify_lyricless_aligned_row_runs(
-        system_layout_events,
-        metrics=metrics,
+    request = SharedSystemRequest(
+        events=system_layout_events,
         left=system_note_start_x,
-        lyric_voices=(
-            frozenset(
-                voice
-                for voice, lyric_text in state.shared_lyric_text_by_voice.items()
-                if any(text for texts in lyric_text.values() for text in texts)
-            )
-            if (
-                _uses_compound_meter(metrics.time_sig)
-                or uses_ascii_dual_verse_dsb_system
-            )
-            else frozenset()
-        ),
-        projection_plans=shared_projection_plans,
+        lyric_text_by_voice=state.shared_lyric_text_by_voice,
+        lyric_gap_by_voice=state.shared_lyric_gap_by_voice,
+        grace_raw_by_voice=state.shared_grace_raw_by_voice,
+        system_row_count=state.system_rows,
         grid_lyric_text_by_voice=grid_lyric_text_by_voice,
+        hidden_events=system_hidden_events,
+    )
+    protect_lyrics = _uses_compound_meter(metrics.time_sig) or uses_ascii_dual_verse_dsb_system
+    shared_projection_plans = project_voice_groups(
+        request, metrics, system.voice_groups, system_verse_count, protect_lyrics,
     )
     align_parallel_sustain_sentinel_rows(system_layout_events)
     align_parallel_refrain_rows(system_layout_events)
-    reproject_hidden_dsb_events(layout.hidden_events, shared_projection_plans)
+    reproject_hidden_dsb_events(system_hidden_events, shared_projection_plans)
     reproject_legacy_cell_rows(
         system_layout_events,
         left=system_note_start_x,

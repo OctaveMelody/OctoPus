@@ -1,4 +1,4 @@
-"""Page-level SVG assembly in visual and glyph definition order."""
+"""Page-level SVG assembly in paint order."""
 
 from __future__ import annotations
 
@@ -45,15 +45,15 @@ def _footer_x(x: float, anchor: str, page_width: int, text_width: float) -> floa
     return x
 
 
-def page_streams(
+def page_elements(
     model: ScoreModel,
     layout: LayoutPage,
     page_index: int,
     grace_plan: GraceRenderPlan,
     *,
     custom_elements: Callable[[ScoreModel, int], list[SvgElement]],
-) -> tuple[list[SvgElement], list[SvgElement]]:
-    """Return the visual body and definition traversal with a shared header and footer."""
+) -> list[SvgElement]:
+    """Collect page elements in paint order."""
     elements = [
         SvgElement(
             tag="rect",
@@ -71,9 +71,7 @@ def page_streams(
     ]
     if page_index == 0:
         elements.extend(header_elements(layout))
-    score, definitions = _score_stream_elements(layout, grace_plan)
-    body = elements + score
-    elements.extend(definitions)
+    elements.extend(_score_stream_elements(layout, grace_plan))
     footer = custom_elements(model, page_index)
     metrics = layout.metrics
     if metrics.has_footer:
@@ -128,7 +126,7 @@ def page_streams(
                 number,
                 stack=has_credit and credit.startswith("top_") == number.startswith("top_"),
             )
-    return body + footer, elements + footer
+    return elements + footer
 
 
-__all__ = ["page_streams"]
+__all__ = ["page_elements"]

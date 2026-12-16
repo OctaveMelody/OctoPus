@@ -10,13 +10,7 @@ from octopus.render.core.layout_types import LayoutEvent, LayoutPage
 
 from ...parser.ast import MusicTokenKind
 from ..duration import duration_line_elements as _duration_line_elements
-from .accessories import (
-    event_augmentation_dot_item_elements,
-    event_decoration_item_elements,
-    event_deferred_accidental_item_elements,
-    event_dynamic_decoration_item_elements,
-    event_pitch_accessory_item_elements,
-)
+from .accessories import event_accessories
 from .construct_stream import (
     _block_construct_elements_by_event,
     _early_construct_elements,
@@ -36,8 +30,8 @@ _HIDDEN_VISUAL_ACCESSORY_BLOCKS = frozenset({"bz-hidden", "dsb-hidden", "dsb-hid
 def _score_stream_elements(
     layout: LayoutPage,
     grace_plan: GraceRenderPlan,
-) -> tuple[list[SvgElement], list[SvgElement]]:
-    """Build main voices first. Resolve overlap order separately from glyph discovery."""
+) -> list[SvgElement]:
+    """Build main voices first. Keep separate overlap orders for notes and accessories."""
     lyrics_by_host = _lyrics_by_host(layout)
     decoration_marks_by_host, local_marks_by_host = _marks_by_host(layout)
     blocks = _block_construct_elements_by_event(layout)
@@ -57,30 +51,24 @@ def _score_stream_elements(
             note.extend(lyrics_by_host.pop(host, ()))
         notes.append(note)
 
-        group = event_pitch_accessory_item_elements(item, item.event)
-        group.extend(event_decoration_item_elements(item, item.event, phase="opening"))
-        group.extend(event_augmentation_dot_item_elements(item, item.event))
-        if main:
-            group.extend(decoration_marks_by_host.get(host, ()))
-        group.extend(event_decoration_item_elements(item, item.event, phase="deferred"))
-        group.extend(event_deferred_accidental_item_elements(item, item.event))
-        late = list(local_marks_by_host.get(host, ())) if main else []
+        decorations = decoration_marks_by_host.get(host, ()) if main else ()
+        group, dynamics = event_accessories(item, decorations)
         if main:
             group.extend(grace_plan.by_host.get(host, ()))
-        late.extend(event_dynamic_decoration_item_elements(item, item.event))
+            dynamics = [*local_marks_by_host.get(host, ()), *dynamics]
         groups.append(group)
-        marks.append(late)
+        marks.append(dynamics)
 
-    prefix = [e for i in _note_order(events, len(visible)) for e in notes[i]]
-    prefix.extend(_early_construct_elements(layout))
-    prefix.extend(_duration_line_elements(layout))
+    body = [e for i in _note_order(events, len(visible)) for e in notes[i]]
+    body.extend(_early_construct_elements(layout))
+    body.extend(_duration_line_elements(layout))
     order = list(_accessory_order(events, len(visible)))
-    suffix = _late_construct_elements(layout)
-    suffix.extend(e for i in order for e in marks[i])
-    suffix.extend(_late_ending_construct_elements(layout))
-    suffix.extend(_hairpin_line_elements(layout))
-    body = prefix + [e for i in order for e in groups[i]] + suffix
-    return body, prefix + [e for group in groups for e in group] + suffix
+    body.extend(e for i in order for e in groups[i])
+    body.extend(_late_construct_elements(layout))
+    body.extend(e for i in order for e in marks[i])
+    body.extend(_late_ending_construct_elements(layout))
+    body.extend(_hairpin_line_elements(layout))
+    return body
 
 
 def _note_order(events: list[LayoutEvent], count: int) -> Iterator[int]:

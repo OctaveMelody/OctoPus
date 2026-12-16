@@ -3,25 +3,16 @@
 from __future__ import annotations
 
 import html
-import re
 from itertools import groupby
 from types import MappingProxyType
 
 from octopus.render.core.elements import SvgElement, _format_reference_number
 from octopus.render.core.layout_types import LayoutPage
 
+from ...normalization.types import MusicEvent
 from ...parser.ast import MusicTokenKind
 from .primitives import use_element as _use_element
-from .types import GraceGlyphNote, GraceRenderPlan
-
-
-def parse_catalog_grace_notes(raw: str) -> tuple[GraceGlyphNote, ...]:
-    """Parse the compact catalog grace spelling into glyph-note metadata."""
-
-    return tuple(
-        GraceGlyphNote(int(pitch), marks.count("'") - marks.count(","), marks.count("/"))
-        for pitch, marks in re.findall(r"([1-7])([',/]*)", raw)
-    )
+from .types import GraceRenderPlan
 
 
 def _use(glyph: str, x: float, y: float) -> str:
@@ -33,7 +24,7 @@ def _use(glyph: str, x: float, y: float) -> str:
 
 def generated_grace_glyph(
     glyph_id: str,
-    children: tuple[GraceGlyphNote, ...],
+    children: tuple[MusicEvent, ...],
     *,
     connector_glyph: str = "yiyinxian_qian",
 ) -> str:
@@ -65,7 +56,7 @@ def generated_grace_glyph(
 
 
 def generated_grace_beam_lines(
-    children: tuple[GraceGlyphNote, ...],
+    children: tuple[MusicEvent, ...],
     beam_index: int,
 ) -> list[str]:
     runs = groupby(range(len(children)), lambda i: children[i].duration_slashes + 1 >= beam_index)
@@ -130,20 +121,15 @@ def _grace_render_plan(layout: LayoutPage, page_index: int) -> GraceRenderPlan:
     defs: dict[str, str] = {}
     for index, grace in enumerate(layout.graces):
         host = grace.host
-        children = tuple(
-            GraceGlyphNote(c.pitch, c.octave, c.duration_slashes)
-            for c in grace.children if c.pitch is not None and c.pitch not in (8, 9)
-        )
-        if catalog:
-            glyph = _SIMPLE_GRACE_GLYPHS[grace.raw]
-            count = max(len(children), 1)
-            x = host.x + 15 if grace.raw.startswith("[h") else host.x - 5 - 7 * count
-        elif children:
-            glyph = f"qy{index}_{page_index}"
-            x = host.x - (5 + 7 * len(children))
-            defs[glyph] = generated_grace_glyph(glyph, children)
-        else:
+        children = tuple(c for c in grace.children if c.pitch is not None and c.pitch not in (8, 9))
+        if not children:
             continue
+        glyph = _SIMPLE_GRACE_GLYPHS[grace.raw] if catalog else f"qy{index}_{page_index}"
+        back = catalog and grace.raw.startswith("[h")
+        x = host.x + 15 if back else host.x - (5 + 7 * len(children))
+        defs[glyph] = generated_grace_glyph(
+            glyph, children, connector_glyph="yiyinxian_hou" if back else "yiyinxian_qian",
+        )
         element = _use_element(
             glyph, x=_format_reference_number(x), y=_format_reference_number(host.y),
             layer="grace", source_event_index=host.event.index,
@@ -151,7 +137,7 @@ def _grace_render_plan(layout: LayoutPage, page_index: int) -> GraceRenderPlan:
         )
         groups.setdefault((host.voice, host.line, host.slot), []).append(element)
     hosts = MappingProxyType({key: tuple(group) for key, group in groups.items()})
-    return GraceRenderPlan(hosts, MappingProxyType(defs), catalog)
+    return GraceRenderPlan(hosts, MappingProxyType(defs))
 
 
 def _uses_catalog_grace_glyphs(layout: LayoutPage) -> bool:
@@ -180,7 +166,7 @@ def _uses_catalog_grace_glyphs(layout: LayoutPage) -> bool:
     ):
         return False
 
-    coverage = {(raw.startswith("[h"), len(parse_catalog_grace_notes(raw))) for raw in raw_values}
+    coverage = {(g.raw.startswith("[h"), len(g.children)) for g in layout.graces}
     max_arity = max((arity for _, arity in coverage), default=0)
     if max_arity < 2:
         return False
@@ -190,17 +176,6 @@ def _uses_catalog_grace_glyphs(layout: LayoutPage) -> bool:
     return coverage == required_coverage
 
 
-def _catalog_grace_defs_by_id() -> dict[str, str]:
-    return {
-        glyph_id: generated_grace_glyph(
-            glyph_id,
-            parse_catalog_grace_notes(raw),
-            connector_glyph="yiyinxian_hou" if raw.startswith("[h") else "yiyinxian_qian",
-        )
-        for raw, glyph_id in _SIMPLE_GRACE_GLYPHS.items()
-    }
-
-
 __all__ = [
     "format_grace_number",
     "generated_grace_beam_line",
@@ -208,5 +183,4 @@ __all__ = [
     "generated_grace_glyph",
     "generated_grace_octave_uses",
     "grace_lower_octave_y",
-    "parse_catalog_grace_notes",
 ]

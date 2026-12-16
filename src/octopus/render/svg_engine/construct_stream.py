@@ -16,7 +16,7 @@ from octopus.render.core.layout_types import (
 from ...parser.ast import MusicTokenKind
 from ..core.layout_widths import NOTE_WIDTH
 from ..core.source_timing import duration_fraction, project_source_onset, source_onsets
-from .construct_emission import late_construct_emission_plan
+from .construct_emission import late_constructs
 from .constructs import _block_brace, _construct_element, _ending_label_element, _line_element
 from .event_policy import dsb_close_barline as _dsb_close_barline
 from .header import _dy
@@ -42,11 +42,9 @@ def _late_construct_elements(layout: LayoutPage) -> list[SvgElement]:
 
 def _late_construct_stream(layout: LayoutPage) -> list[_RenderedConstruct]:
     """Emit hidden rows once, then repeat accumulated voices in order with their owners."""
-    resolved_constructs = resolve_nested_slur_lanes(layout)
-    plan = late_construct_emission_plan(layout, constructs=resolved_constructs)
     rendered = [
-        (item.construct, _construct_element(item.construct, layout.metrics))
-        for item in plan.late
+        (c, _construct_element(c, layout.metrics))
+        for c in late_constructs(resolve_nested_slur_lanes(layout))
     ]
     labels = layout.source_voice_by_line
     eligible = all(

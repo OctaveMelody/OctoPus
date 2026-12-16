@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from fractions import Fraction
+from types import MappingProxyType
 
 from octopus.render.core.layout_types import LayoutEvent, PageMetrics
 from octopus.render.layout_engine.grid.beat_grid import TIMED_KINDS
@@ -26,8 +27,10 @@ from octopus.render.layout_engine.rows.sparse_projection import (
 
 from ....parser.ast import MusicTokenKind
 from ..streams import full_measure_beats as _full_measure_beats
+from .admission import admit_shared_system
 from .alternating_union import apply_alternating_four_voice_policies
 from .authority import build_shared_authority_state
+from .classification import classify_shared_system
 from .grid_projection_plans import (
     build_dsb_shadow_grid_projection_plan,
     build_grid_owned_projection_plan,
@@ -40,7 +43,6 @@ from .models import (
 from .phrase_patterns import apply_phrase_pattern_policies
 from .phrase_transitions import apply_phrase_transition_policies
 from .post_authority import apply_post_authority_reserves
-from .preparation import prepare_shared_system
 from .profile_harmonization import prepare_shared_profiles
 from .projection import (
     SharedProjectionPlan,
@@ -62,37 +64,29 @@ class SharedSystemPipelineRequest:
 def run_shared_system_pipeline(
     request: SharedSystemPipelineRequest,
 ) -> SharedProjectionPlan | None:
-    """Run the full shared-system width pipeline for one multi-voice system.
-
-    Order of stages (each stage may reshape row profiles/widths; REF parity depends
-    on this exact sequence):
-
-    1. ``prepare_shared_system`` — admission (is this system grid-eligible at all?)
-       plus classification (which grid family it belongs to). Returns None when the
-       system must fall back to per-voice legacy layout.
-    2. Grid-owned fast path: some systems (e.g. beat-grid-union shapes) project from
-       the measure grid directly and skip profile/authority work entirely.
-    3. ``prepare_shared_profiles`` — build the raw intrinsic row profiles and the
-       punctuation/skip index tables that later reserve policies consume.
-    4. Authority state, dotted-system reserves, phrase-pattern policies, phrase
-       transitions, post-authority reserves, terminal reserves, alternating four-voice
-       policies — each a REF-decoded width adjustment (see the individual modules).
-    5. ``build_shared_projection_plan`` — turn the final profiles/widths into the
-       per-row x coordinates the SVG stage renders.
-
-    Returns the projection plan, or None when admission rejected the system."""
-    metrics = request.metrics
-    left = request.system.left
-    primary_system_verse_count = request.primary_system_verse_count
-    prepared = prepare_shared_system(
-        request.system,
-        metrics=metrics,
-        primary_system_verse_count=primary_system_verse_count,
-    )
-    if prepared is None:
+    """Admit and classify, then try event grids before the intrinsic reserve pipeline."""
+    metrics, system = request.metrics, request.system
+    left, primary_system_verse_count = system.left, request.primary_system_verse_count
+    admission = admit_shared_system(system, time_sig=metrics.time_sig)
+    if admission is None:
         return None
-    admission, classification = prepared
+    classification = classify_shared_system(
+        admission, system, metrics.time_sig, primary_system_verse_count,
+    )
+    if classification is None:
+        return None
+    # Only now can silent voices be included without changing the authority count.
     rows = list(admission.rows)
+    voices = {row[0].voice for row in rows}
+    admission = replace(
+        admission,
+        lyric_text_by_voice=MappingProxyType({
+            v: admission.lyric_text_by_voice.get(v, MappingProxyType({})) for v in voices
+        }),
+        lyric_gap_by_voice=MappingProxyType({
+            v: admission.lyric_gap_by_voice.get(v, MappingProxyType({})) for v in voices
+        }),
+    )
     lyrics = admission.lyric_text_by_voice
     grid_lyrics = request.system.grid_lyric_text_by_voice or lyrics
     plan = build_dsb_shadow_grid_projection_plan(

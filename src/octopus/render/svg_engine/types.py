@@ -12,14 +12,3 @@ from ..core.elements import SvgElement
 class GraceRenderPlan:
     by_host: Mapping[tuple[int, int, int], tuple[SvgElement, ...]]
     defs: Mapping[str, str]
-    catalog: bool
-
-
-@dataclass(frozen=True, slots=True)
-class GraceGlyphNote:
-    pitch: int
-    octave: int
-    duration_slashes: int
-
-
-__all__ = ["GraceGlyphNote", "GraceRenderPlan"]

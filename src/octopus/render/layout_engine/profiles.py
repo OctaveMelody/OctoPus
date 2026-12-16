@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import cached_property
 from math import fsum, isclose, isfinite
 
 from ..core.layout_types import GEOMETRY_EPSILON
@@ -284,7 +285,7 @@ class SystemTransitionProfile:
         )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class PageFitProfile:
     """Page overflow decision and affine vertical projection."""
 
@@ -294,33 +295,13 @@ class PageFitProfile:
     non_lyric_positions: tuple[float, ...]
     lyric_positions: tuple[float, ...]
 
-    @property
-    def positions(self) -> tuple[float, ...]:
-        return (*self.non_lyric_positions, *self.lyric_positions)
-
-    @property
-    def max_position(self) -> float:
-        return max(self.positions, default=self.bottom)
-
-    @property
-    def max_non_lyric(self) -> float:
-        return max(self.non_lyric_positions, default=self.bottom)
-
-    @property
-    def max_lyric(self) -> float:
-        return max(self.lyric_positions, default=self.bottom)
-
-    @property
+    @cached_property
     def scale(self) -> float | None:
-        if not self.positions or self.max_position <= self.bottom:
+        """Compute once before projecting any event, lyric or brace on the page."""
+        peak = max((*self.non_lyric_positions, *self.lyric_positions), default=self.bottom)
+        if peak <= self.bottom or peak <= self.bottom + self.lyric_tolerance or peak <= self.start:
             return None
-        tolerated_bottom = self.bottom + self.lyric_tolerance
-        if self.max_non_lyric <= tolerated_bottom and self.max_lyric <= tolerated_bottom:
-            return None
-        denominator = self.max_position - self.start
-        if denominator <= 0:
-            return None
-        return (self.bottom - self.start) / denominator
+        return (self.bottom - self.start) / (peak - self.start)
 
     def project_y(self, value: float) -> float:
         scale = self.scale

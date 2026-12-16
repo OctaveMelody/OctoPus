@@ -18,22 +18,16 @@ from ..rows.row_signatures import (
 )
 from ..shared_measure.slicing import row_barline_indices
 from ..streams import uses_compound_meter
-from .models import SharedSystemClassification, SharedSystemClassificationRequest
+from .models import SharedSystemAdmission, SharedSystemClassification, SharedSystemRequest
 
 
 def classify_shared_system(
-    request: SharedSystemClassificationRequest,
+    admission: SharedSystemAdmission,
+    request: SharedSystemRequest,
+    time_sig: str,
+    primary_system_verse_count: int,
 ) -> SharedSystemClassification | None:
-    """Label an admitted system with its grid family.
-
-    Inspects row origins, lyric distribution, and signature shapes to set the flags
-    the downstream reserve/projection policies branch on (visible lyric rows,
-    ASCII-authority indices, dual-verse / mixed-rhythm / compound-beat grids, shared
-    leading accidental reserve, ...). Returns None when the admitted shape is not
-    one of the known REF grid families — the caller then uses per-voice layout.
-    Every flag here corresponds to an oracle-decoded reference behavior (see the
-    flag's first use site for the evidence citation)."""
-    admission = request.admission
+    """Classify using the original lyric owners before filling silent voices."""
     rows = admission.rows
     lyric_text_by_voice = admission.lyric_text_by_voice
     row_origins = {row[0].x for row in rows if row}
@@ -124,7 +118,7 @@ def classify_shared_system(
         and min(bar_counts, default=0) >= 2
         and not durations_match
     )
-    compound = uses_compound_meter(request.metrics.time_sig)
+    compound = uses_compound_meter(time_sig)
     uses_primary_compound_beat_grid = (
         len(rows) == 2
         and compound
@@ -137,7 +131,7 @@ def classify_shared_system(
         and compound
         and durations_match
         and visible_lyric_rows == (True, False)
-        and request.primary_system_verse_count >= 2
+        and primary_system_verse_count >= 2
     )
     if len(lyric_text_by_voice) < 2:
         explicitly_supported = (

@@ -9,7 +9,6 @@ the exact same resolved geometry more than once.
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import replace
 
 from octopus.normalization.types import MusicEvent
@@ -24,20 +23,13 @@ ENDPOINT_ENDPOINT_CLEARANCE = 4.0
 _EPSILON = 1e-6
 
 
-def plan_nested_slur_lanes(
-    layout: LayoutPage,
-    *,
-    natural_anchor: Callable[[LayoutConstruct], float] | None = None,
-    lane_gap: Callable[[LayoutConstruct, LayoutConstruct], float] | None = None,
-) -> None:
+def seated_anchor(item: LayoutConstruct, row: int) -> float:
+    """Apply the row-specific lane offset after resolving the natural anchor."""
+    return slur_stack_anchor(item, row) + item.row_vertical_offsets.get(row, item.vertical_offset)
+
+
+def plan_nested_slur_lanes(layout: LayoutPage) -> None:
     """Resolve nested slur/tie lanes after all event X/Y projection is final."""
-
-    gap_for = lane_gap or _natural_lane_gap
-
-    def seated(item: LayoutConstruct, row: int) -> float:
-        anchor = slur_stack_anchor(item, row) if natural_anchor is None else natural_anchor(item)
-        return anchor + item.row_vertical_offsets.get(row, item.vertical_offset)
-
     all_slurs = [c for c in layout.constructs if c.kind == "slur" and c.start.event.index >= 0]
     by_id = {c.construct_id: c for c in all_slurs if c.construct_id}
     children: dict[str, list[LayoutConstruct]] = {}
@@ -70,16 +62,16 @@ def plan_nested_slur_lanes(
                 and any(_same_interval(intervals[row], spans[row]) for row in shared)
             ):
                 continue  # Adjacent visual links deliberately share their lane.
-            gap = gap_for(parent, child)
+            gap = _natural_lane_gap(parent, child)
             for row in shared:
                 left, right = intervals[row]
                 start, end = spans[row]
                 if min(right, end) - max(left, start) <= _EPSILON:
                     continue
-                child_y = seated(child, row)
+                child_y = seated_anchor(child, row)
                 occupied.add(round(child_y, 6))
                 # Preserve signed corrections even for mixed-octave anchors.
-                offset = -(seated(parent, row) - (child_y - gap))
+                offset = -(seated_anchor(parent, row) - (child_y - gap))
                 offsets[row] = min(offsets.get(row, offset), offset)
         if parent.start.line != parent.end.line:
             parent.row_vertical_offsets.update(offsets)
@@ -89,60 +81,28 @@ def plan_nested_slur_lanes(
     _plan_unresolved_span_lanes(layout, all_slurs)
 
 
-def resolve_nested_slur_lanes(
-    layout: LayoutPage,
-    *,
-    natural_anchor: Callable[[LayoutConstruct], float] | None = None,
-    lane_gap: Callable[[LayoutConstruct, LayoutConstruct], float] | None = None,
-) -> list[LayoutConstruct]:
-    """Return nested-slur-resolved construct copies without mutating ``layout``.
-
-    ``plan_nested_slur_lanes`` remains the historical in-place helper used by
-    compatibility callers.  Late rendering uses this pure boundary instead:
-    every construct is shallow-copied and its per-row offset mapping gets a
-    fresh dictionary before the existing resolver runs on a temporary page.
-    Layout events and other immutable/shared layout data remain shared because
-    lane planning only changes construct offset fields.
-    """
-
+def resolve_nested_slur_lanes(layout: LayoutPage) -> list[LayoutConstruct]:
+    """Isolate offset changes from the caller while sharing the final event positions."""
     constructs = [
         replace(construct, row_vertical_offsets=dict(construct.row_vertical_offsets))
         for construct in layout.constructs
     ]
     resolved_layout = replace(layout, constructs=constructs)
-    plan_nested_slur_lanes(
-        resolved_layout,
-        natural_anchor=natural_anchor,
-        lane_gap=lane_gap,
-    )
+    plan_nested_slur_lanes(resolved_layout)
     apply_first_tie_lifts(resolved_layout)
     return resolved_layout.constructs
 
 
 def apply_first_tie_lifts(layout: LayoutPage) -> None:
-    """Seat each flagged row's first path-style pair curve on the lifted lane.
-
-    ``layout.first_tie_lift_rows`` is decided at layout time from the source
-    line above (see ``layout_engine.first_tie_lift``).  The reference lifts
-    the row's leftmost path-form parenthesized pair — tie or slur alike, as
-    in I-Like p3 where the lifted curve is the ``(4// 5//)`` slur — so the
-    selection ignores the tie/slur distinction.  The amount is eight pixels
-    plus three per octave of the curve's highest note (Grandmas-Penghu-Bay
-    p1 lifts an octave-one pair by eleven).  The lift only touches a curve
-    that the nested-lane pass left at its natural offset, so nested geometry
-    keeps precedence.  Later curves on the row stay natural.
-    """
+    """Lift the leftmost eligible path only if the nested lanes left it at rest."""
     if not layout.first_tie_lift_rows:
         return
     first_by_row: dict[int, LayoutConstruct] = {}
     for construct in layout.constructs:
-        if construct.kind != "slur":
-            continue
-        if construct.start.line != construct.end.line:
-            continue
-        if construct.start.line not in layout.first_tie_lift_rows:
-            continue
-        if not slur_uses_path(construct):
+        if (
+            construct.kind != "slur" or construct.start.line not in layout.first_tie_lift_rows
+            or not slur_uses_path(construct)
+        ):
             continue
         current = first_by_row.get(construct.start.line)
         if current is None or construct.start.x < current.start.x:
@@ -350,5 +310,6 @@ __all__ = [
     "endpoint_slur_lift",
     "plan_nested_slur_lanes",
     "resolve_nested_slur_lanes",
+    "seated_anchor",
     "slur_stack_anchor",
 ]

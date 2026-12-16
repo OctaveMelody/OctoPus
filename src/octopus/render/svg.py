@@ -32,7 +32,7 @@ from .svg_engine.event_stream import (
     _render_event_elements,
 )
 from .svg_engine.graces import _grace_render_plan
-from .svg_engine.page import page_streams
+from .svg_engine.page import page_elements
 from .svg_engine.pipeline import render_svg_document as _render_svg_document
 from .svg_engine.serialize import SerializationProfile
 from .svg_engine.serialize import render_svg_element as _serialize_svg_element
@@ -148,8 +148,7 @@ def render_page_body_elements(
     layout = layout_page(model, page_index)
     grace_plan = _grace_render_plan(layout, page_index)
     custom_elements = _safe_custom_elements if export_mode == "safe-source" else _custom_elements
-    body, _ = page_streams(model, layout, page_index, grace_plan, custom_elements=custom_elements)
-    return body
+    return page_elements(model, layout, page_index, grace_plan, custom_elements=custom_elements)
 
 
 def _render_page(
@@ -162,15 +161,14 @@ def _render_page(
 ) -> str:
     metrics = layout.metrics
     grace_plan = _grace_render_plan(layout, page_index)
-    body_elements, defs_body_elements = page_streams(
+    body_elements = page_elements(
         model, layout, page_index, grace_plan, custom_elements=custom_elements
     )
     background, *score_elements = body_elements
     definitions = _render_defs(
-        _defs_body_elements_with_glyph_precedence(defs_body_elements),
+        body_elements,
         grace_plan.defs,
         note_size=metrics.note_size,
-        include_catalog_graces=grace_plan.catalog,
         compact_profile=serialization_profile == "compact",
     )
     return _render_svg_document(
@@ -193,28 +191,6 @@ def _validate_render_options(
         raise ValueError(f"Unknown export mode: {export_mode!r}")
     if serialization_profile not in {"spaced", "compact"}:
         raise ValueError(f"Unknown serialization profile: {serialization_profile!r}")
-
-
-def _defs_body_elements_with_glyph_precedence(
-    body_elements: list[SvgElement],
-) -> list[SvgElement]:
-    """Keep the composite lyric slur definition ahead of its endpoint glyph."""
-    preferred = next(
-        (item for item in body_elements if item.glyph_id == "lianyin_shuzi_3"),
-        None,
-    )
-    anchor = next(
-        (item for item in body_elements if item.glyph_id == "lianyinxian_zuo"),
-        None,
-    )
-    if preferred is None or anchor is None:
-        return body_elements
-    if body_elements.index(preferred) < body_elements.index(anchor):
-        return body_elements
-    result = [item for item in body_elements if item is not preferred]
-    before_index = result.index(anchor)
-    result.insert(before_index, preferred)
-    return result
 
 
 _render_svg_element = _serialize_svg_element

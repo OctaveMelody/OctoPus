@@ -38,23 +38,18 @@ def layout_page(model: ScoreModel, page_index: int) -> LayoutPage:
     page_model = model.pages[page_index]
     default_meter = opening_meter(model)
     meter_by_system = {}
+    first_meter = None
     for index, system in enumerate(page_model.systems, start=1):
         if system.music_line_numbers:
-            line = system.music_line_numbers[0]
+            meter = meter_before_line(model, system.music_line_numbers[0])
+            if first_meter is None:
+                first_meter = meter[1]
         elif system.source_span is not None:
-            line = system.source_span.start.line
+            meter = meter_before_line(model, system.source_span.start.line)
         else:
-            meter_by_system[index] = default_meter
-            continue
-        meter_by_system[index] = meter_before_line(model, line)
-    page_meter = next(
-        (
-            meter_by_system[index][1]
-            for index, system in enumerate(page_model.systems, start=1)
-            if system.music_line_numbers
-        ),
-        metrics.time_sig,
-    )
+            meter = default_meter
+        meter_by_system[index] = meter
+    page_meter = metrics.time_sig if first_meter is None else first_meter
     metrics = replace(metrics, time_sig=page_meter)
     header = compute_header(model)
     header.time_sig = page_meter
@@ -67,23 +62,16 @@ def layout_page(model: ScoreModel, page_index: int) -> LayoutPage:
         meter_by_system=meter_by_system,
     )
     page_uses_legacy_intrinsic_grid = any(
-        any(
-            voice.voice == 0
-            and
-            _is_supported_legacy_lyric_line(lyric)
-            for lyric in voice.lyrics
-        )
+        _is_supported_legacy_lyric_line(lyric)
         for system in page_model.systems
-        for voice in system.voices
+        for voice in system.voices if voice.voice == 0
+        for lyric in voice.lyrics
     )
+    current_y = float(metrics.continuation_music_start_y)
     if page_index == 0:
-        current_y = float(metrics.music_start_y - (0 if layout.header.tempo else 30))
-        if page_model.systems:
-            current_y += _multi_voice_leading_clearance(page_model.systems[0])
-    else:
-        current_y = float(metrics.continuation_music_start_y)
-        if page_model.systems:
-            current_y += _multi_voice_leading_clearance(page_model.systems[0])
+        current_y = float(metrics.music_start_y - (0 if header.tempo else 30))
+    if page_model.systems:
+        current_y += _multi_voice_leading_clearance(page_model.systems[0])
 
     visual_line = 1
     previous_visible_lyric_events: list[LayoutEvent] = []

@@ -6,6 +6,7 @@ standalone marks, and compatibility reordering remain in ``render.svg``.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from octopus.normalization.types import MusicEvent
@@ -91,8 +92,11 @@ def _accessory(
     )
 
 
-def event_pitch_accessory_item_elements(item: LayoutEvent, event: MusicEvent) -> list[SvgElement]:
-    """Place octave dots before the accidental, except for a deferred right hook."""
+def event_accessories(
+    item: LayoutEvent, marks: Sequence[SvgElement] = (),
+) -> tuple[list[SvgElement], list[SvgElement]]:
+    """Build note accessories and collect dynamics for the later paint pass."""
+    event = item.event
     # The shape of digit 4 shifts the dot 2.5 pixels right of the note anchor.
     x = item.x + (2.5 if (event.code or "").startswith("4") else 0.0)
     y = int(item.y) + (2 if item.block in {"bz", "bz-hidden"} else 0)
@@ -101,34 +105,45 @@ def event_pitch_accessory_item_elements(item: LayoutEvent, event: MusicEvent) ->
     else:
         glyph, step = "yingao_di", 6
         y += 1 + 4 * event.duration_slashes
-    dots = [_accessory(event, glyph, x, y + i * step) for i in range(abs(event.octave))]
-    return dots + _accidental(item, event, deferred=False)
+    group = [_accessory(event, glyph, x, y + i * step) for i in range(abs(event.octave))]
+    accidental = get_accidental_glyph(event.accidental) if event.accidental else None
+    defer = "ykh" in event.decorations
+    if accidental and not defer:
+        group.append(_accessory(event, accidental, item.x, int(item.y)))
 
+    deferred: list[SvgElement] = []
+    dynamics: list[SvgElement] = []
+    for mark in ordered_decorations(event.decorations):
+        if event.kind != MusicTokenKind.BARLINE:
+            if mark == "dc":
+                continue
+            if mark == "fine":
+                mark = "f"
+        element = _decoration_element(item, event, mark)
+        if element is None:
+            continue
+        if mark == "zkh":
+            group.append(element)
+        elif is_dynamic_decoration(mark):
+            dynamics.append(element)
+        else:
+            deferred.append(element)
 
-def event_deferred_accidental_item_elements(
-    item: LayoutEvent, event: MusicEvent
-) -> list[SvgElement]:
-    return _accidental(item, event, deferred=True)
-
-
-def _accidental(item: LayoutEvent, event: MusicEvent, *, deferred: bool) -> list[SvgElement]:
-    if not event.accidental or ("ykh" in event.decorations) != deferred:
-        return []
-    glyph = get_accidental_glyph(event.accidental)
-    return [] if glyph is None else [_accessory(event, glyph, item.x, int(item.y))]
-
-
-def event_augmentation_dot_item_elements(item: LayoutEvent, event: MusicEvent) -> list[SvgElement]:
-    return [
+    group.extend(
         _accessory(event, "fudian", item.x + i * 6, int(item.y), dot=True)
         for i in range(event.duration_dots)
-    ]
+    )
+    group.extend(marks)
+    group.extend(deferred)
+    if accidental and defer:
+        group.append(_accessory(event, accidental, item.x, int(item.y)))
+    return group, dynamics
 
 
 def _decoration_element(item: LayoutEvent, event: MusicEvent, decoration: str) -> SvgElement | None:
     glyph: str | None
     if decoration == "zkh":
-        glyph = left_parenthesis_glyph_id(item, event)
+        glyph = "kuohu_zuo_bian" if item.block in {"bz", "bz-hidden"} else "kuohu_zuo"
     elif decoration == "ykh":
         glyph = "kuohu_you"
     else:
@@ -145,42 +160,6 @@ def _decoration_element(item: LayoutEvent, event: MusicEvent, decoration: str) -
     )
 
 
-def event_decoration_item_elements(
-    item: LayoutEvent,
-    event: MusicEvent,
-    *,
-    phase: str,
-) -> list[SvgElement]:
-    """Build decorations for the opening, deferred, or complete phase."""
-
-    elements: list[SvgElement] = []
-    for decoration in ordered_decorations(event.decorations):
-        if decoration in {"fine", "dc"} and event.kind != MusicTokenKind.BARLINE:
-            continue
-        if phase == "opening" and decoration != "zkh":
-            continue
-        if phase == "deferred" and decoration == "zkh":
-            continue
-        if phase in {"opening", "deferred"} and is_dynamic_decoration(decoration):
-            continue
-        if element := _decoration_element(item, event, decoration):
-            elements.append(element)
-    return elements
-
-
-def event_dynamic_decoration_item_elements(
-    item: LayoutEvent,
-    event: MusicEvent,
-) -> list[SvgElement]:
-    """Keep source order. A note-attached fine mark supplies its leading f dynamic."""
-    elements = []
-    for mark in event.decorations:
-        dynamic = "f" if mark == "fine" and event.kind != MusicTokenKind.BARLINE else mark
-        if is_dynamic_decoration(dynamic) and (use := _decoration_element(item, event, dynamic)):
-            elements.append(use)
-    return elements
-
-
 def ordered_decorations(decorations: tuple[str, ...]) -> tuple[str, ...]:
     """Keep opening hooks before closing hooks and other decorations."""
 
@@ -194,22 +173,11 @@ def is_dynamic_decoration(decoration: str) -> bool:
     return glyph_id is not None and glyph_id.startswith("lidu_")
 
 
-def left_parenthesis_glyph_id(item: LayoutEvent, event: MusicEvent) -> str:
-    if item.block in {"bz", "bz-hidden"}:
-        return "kuohu_zuo_bian"
-    return "kuohu_zuo"
-
-
 __all__ = [
     "DecorationPlacement",
     "decoration_placement",
-    "event_augmentation_dot_item_elements",
-    "event_decoration_item_elements",
-    "event_deferred_accidental_item_elements",
-    "event_dynamic_decoration_item_elements",
-    "event_pitch_accessory_item_elements",
+    "event_accessories",
     "is_dynamic_decoration",
-    "left_parenthesis_glyph_id",
     "ordered_decorations",
     "upper_clearance_levels",
 ]

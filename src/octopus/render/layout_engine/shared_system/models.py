@@ -47,15 +47,6 @@ class SharedSystemAdmission:
 
 
 @dataclass(frozen=True, slots=True)
-class SharedSystemClassificationRequest:
-    admission: SharedSystemAdmission
-    metrics: PageMetrics
-    left: float
-    primary_system_verse_count: int
-    system_row_count: int | None
-
-
-@dataclass(frozen=True, slots=True)
 class SharedSystemClassification:
     visible_lyric_rows: tuple[bool, ...]
     dual_verse_ascii_authority_indices: tuple[int, ...]
@@ -143,7 +134,6 @@ __all__ = [
     "LyricTextByVoice",
     "SharedSystemAdmission",
     "SharedSystemClassification",
-    "SharedSystemClassificationRequest",
     "SharedSystemRequest",
     "SharedProjectionPolicy",
     "SharedProjectionPlan",

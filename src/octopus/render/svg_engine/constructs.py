@@ -9,13 +9,11 @@ geometry lives in ``tuplets.py``; slur/tie style selection lives in
 from __future__ import annotations
 
 from octopus.render.core.elements import SvgElement, _format_reference_number
-from octopus.render.core.layout_types import LayoutConstruct, LayoutEvent, LayoutMark, PageMetrics
+from octopus.render.core.layout_types import LayoutConstruct, LayoutMark, PageMetrics
 
 from ...parser.ast import MusicTokenKind
 from .marks import score_text_attrs as _score_text_attrs
-from .nested_slurs import endpoint_slur_lift as _endpoint_slur_lift
-from .nested_slurs import octave_stack_lift as _octave_stack_lift
-from .nested_slurs import slur_stack_anchor as _slur_stack_anchor
+from .nested_slurs import seated_anchor
 from .primitives import attrs as _attrs
 from .primitives import curve_element
 from .primitives import text_element as _text_element
@@ -35,7 +33,7 @@ def _construct_element(
     if construct.kind == "slur":
         if start.event.index < 0 or not _path_slur_style(construct):
             return _endpoint_slur_elements(construct, metrics)
-        y = _slur_stack_anchor(construct) + 1 + _vertical_offset(construct, start.line)
+        y = seated_anchor(construct, start.line) + 1
         x1, x2 = start.x + 1, end.x - 1
         if start.line != end.line or x2 <= x1:
             x2 = max(x2, x1 + 12)
@@ -182,10 +180,6 @@ def _endpoint_slur_elements(
     construct: LayoutConstruct, metrics: PageMetrics | None
 ) -> list[SvgElement]:
     """Split cross-row hooks at the page edges and keep each row's own lift."""
-    def anchor(item: LayoutEvent) -> float:
-        y = item.y + _vertical_offset(construct, item.line) - _endpoint_slur_lift(item.event)
-        return y - _octave_stack_lift(item.event.octave)
-
     def connector(x1: float, x2: float, y: float) -> SvgElement:
         return _line_element(
             x1=x1, y1=y + 0.8, x2=x2, y2=y + 0.8,
@@ -205,10 +199,9 @@ def _endpoint_slur_elements(
     end_bar = end.event.kind == MusicTokenKind.BARLINE
     a = x1 + 6.8 if start_bar else left + 0.8
     b = x2 - 5.0 if end_bar else right + 1.0
-    start_y, end_y = anchor(start), anchor(end)
     split = start.line != end.line
-    if not split:
-        start_y = end_y = min(start_y, end_y)
+    start_y = seated_anchor(construct, start.line)
+    end_y = seated_anchor(construct, end.line) if split else start_y
 
     elements: list[SvgElement] = []
     if not start_bar:
@@ -225,10 +218,6 @@ def _endpoint_slur_elements(
     if b > a or not (split or start_bar or end_bar):
         elements.append(connector(a, b, end_y))
     return elements
-
-
-def _vertical_offset(construct: LayoutConstruct, line: int) -> float:
-    return construct.row_vertical_offsets.get(line, construct.vertical_offset)
 
 
 __all__ = [
