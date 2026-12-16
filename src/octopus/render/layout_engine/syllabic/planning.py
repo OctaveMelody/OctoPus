@@ -13,7 +13,6 @@ from .profile import build_syllabic_profile_state
 
 def build_syllabic_projection_plan(
     request: SyllabicRowRequest,
-    style_positions: tuple[float, ...],
 ) -> SyllabicProjectionPlan | None:
     """Select the spacing formula and collect row-wide corrections once."""
     row = request.row
@@ -34,7 +33,6 @@ def build_syllabic_projection_plan(
     first = row[0].event
     leading = 9.0 if "zkh" in first.decorations else grace.leading_accidental_reserve / 2.0
     row[0].x = request.left + leading * scale + grace.width_by_position.get(0, 0.0)
-    row[0].style_x = style_positions[0]
     lyrics = row_lyric_profiles(row, request.lyric_text_by_event)
     ascii_lyrics = (
         sum(sum(char.isascii() for char in text) >= 3 for texts in lyrics for text in texts) >= 2
@@ -56,7 +54,6 @@ def build_syllabic_projection_plan(
         request=request,
         profile=profile,
         grace=grace,
-        style_positions=style_positions,
         distributed_width=distributed,
         leading_width=leading,
         scale=scale,

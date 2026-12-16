@@ -41,7 +41,6 @@ def _justify_voice_rows(
     numbered_lyric_source_lines: frozenset[int] = frozenset(),
     legacy_lyric_text_by_event: dict[tuple[int, int], tuple[str, ...]] | None = None,
     bz_spill_placeholder_spans: frozenset[tuple[int, int]] = frozenset(),
-    selects_structural_intrinsic_entries: bool = True,
 ) -> None:
     by_line: dict[int, list[LayoutEvent]] = {}
     for event in events:
@@ -53,7 +52,7 @@ def _justify_voice_rows(
     lyrics = legacy_lyric_text_by_event or {}
     graces = grace_raw_by_host or {}
     hooks = _plan_cross_row_hooks(rows, lyrics)
-    closes = [any("ykh" in item.event.decorations for item in row) for row in rows]
+    closes = hooks.closes
     for row_index, row in enumerate(rows):
         if len(row) < 2:
             continue
@@ -70,16 +69,10 @@ def _justify_voice_rows(
                 else 0
             )
         )
-        legacy_short_row = natural_right - natural_left < (right - left) * 0.7
-        if legacy_short_row:
-            legacy_shift = target_left - natural_left
-            for event in row:
-                event.style_x = event.x + legacy_shift
         first = row[0].event
         line = first.span.start.line
         intrinsic = line in legacy_intrinsic_source_lines or (
-            selects_structural_intrinsic_entries
-            and _uses_lyricless_intrinsic_entry_grid(row, lyrics)
+            _uses_lyricless_intrinsic_entry_grid(row, lyrics)
         )
         inherits = row[-1].event.code == "|j" and previous_legacy_scale is not None
         fits = natural_right - natural_left <= right - target_left
@@ -102,14 +95,6 @@ def _justify_voice_rows(
                 bz_spill_placeholder_positions=spill,
                 requested_scale=None,
                 ragged=False,
-                uses_lyricless_cross_row_cursor=hooks.uses_lyricless_cursor,
-                reserves_lyric_dotted_notes=False,
-                uses_numbered_cjk_verse_label=False,
-                intrinsic_width_adjustment=0.0,
-                terminal_cross_row_hook=False,
-                localizes_cross_row_hook_opener=False,
-                uses_lyricless_cross_row_compound_grid=False,
-                uses_undivided_cross_row_hook_transfer=False,
             )
             if intrinsic:
                 numbered = line in numbered_lyric_source_lines
@@ -141,11 +126,7 @@ def _justify_voice_rows(
                     and "zkh" not in first.decorations
                     and _uses_cjk_dual_verse_four_four_grid(metrics, lyrics)
                 )
-                alternating = (
-                    _alternating_extension_reserve_count(row, lyrics)
-                    if selects_structural_intrinsic_entries
-                    else 0
-                )
+                alternating = _alternating_extension_reserve_count(row, lyrics)
                 request = replace(
                     request,
                     reserves_lyric_dotted_notes=reserves_lyric_dotted_notes,
@@ -162,7 +143,6 @@ def _justify_voice_rows(
                     terminal_cross_row_hook=terminal,
                     localizes_cross_row_hook_opener=row_index in hooks.lyric_to_lyricless_openers,
                     uses_lyricless_cross_row_compound_grid=row_index in hooks.lyricless_rows,
-                    uses_undivided_cross_row_hook_transfer=row_index in hooks.width_adjustments,
                 )
             elif fits:
                 inherited = replace(request, requested_scale=previous_legacy_scale, ragged=True)
@@ -189,15 +169,7 @@ def _justify_voice_rows(
 
 
 def _justify_legacy_syllabic_row(request: SyllabicRowRequest) -> float | None:
-    style_row = [replace(item) for item in request.row]
-    _justify_voice_rows(
-        style_row[:-1] if style_row[-1].event.code == "|w" else style_row,
-        request.metrics,
-        note_start_x=request.left,
-        selects_structural_intrinsic_entries=False,
-    )
-    positions = tuple(item.style_x if item.style_x is not None else item.x for item in style_row)
-    plan = build_syllabic_projection_plan(request, positions)
+    plan = build_syllabic_projection_plan(request)
     if plan is None:
         return None
     project_syllabic_row(plan)

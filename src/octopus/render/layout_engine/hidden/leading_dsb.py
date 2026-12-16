@@ -93,7 +93,6 @@ def position_leading_dsb(
         if initial:
             item.slot, item.line = target.slot, target.line
         else:
-            item.style_x = x
             item.projection_kind = target.projection_kind
             item.projection_scale = target.projection_scale
 

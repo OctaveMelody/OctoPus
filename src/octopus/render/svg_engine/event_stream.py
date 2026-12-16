@@ -7,12 +7,12 @@ from ..core.elements import RenderElement
 from ..core.layout_types import LayoutEvent, LayoutMark, LayoutPage
 from ..layout_engine.visibility import is_visible_event
 from . import event_policy as policy
-from .marks import _inline_time_signature_elements, _meter_marks
+from .marks import _inline_time_signature_elements, _marks_by_host
 
 
 def _render_event_elements(layout: LayoutPage) -> list[RenderElement]:
     previous = policy.previous_visible_musical_by_layout_event(layout)
-    meters = _meter_marks(layout)
+    meters, _, _ = _marks_by_host(layout, meters_only=True)
     return [
         element
         for item in (*layout.events, *layout.hidden_events)

@@ -51,8 +51,6 @@ def project_ordinary_row(
             event.x = target_left + (event.x - natural_left) * scale
             event.projection_scale = scale
             event.projection_kind = "ordinary"
-            if event.style_x is None:
-                event.style_x = event.x
         return
     measure_width = sum(measure[-1].x - measure[0].x for measure in measures)
     measure_gaps = [
@@ -73,8 +71,6 @@ def project_ordinary_row(
     for event in row:
         event.projection_scale = scale
         event.projection_kind = "ordinary"
-        if event.style_x is None:
-            event.style_x = event.x
     apply_catalog_grace_row_template(
         row,
         target_left=target_left,
@@ -185,7 +181,6 @@ def project_short_plain_rows(
                 if marker_bar is not None and bar_index >= marker_bar:
                     offset += 20
                 item.x = right if overflow and index == len(row) - 1 else start + offset * scale
-                item.style_x = item.x
                 item.projection_scale = scale
                 item.projection_kind = "ordinary"
                 bar_index += is_bar
@@ -252,7 +247,6 @@ def apply_catalog_grace_row_template(
     scale = (right - target_left) / offsets[-1]
     for item, offset in zip(row, offsets, strict=True):
         item.x = target_left + offset * scale
-        item.style_x = item.x
         item.projection_scale = scale
         # Distinct from the generic ordinary fallback so the joint legacy
         # cell pass (legacy_cell_projection) leaves template rows alone.

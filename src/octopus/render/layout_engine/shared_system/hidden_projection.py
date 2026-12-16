@@ -77,7 +77,6 @@ def _release_accidental(plan: SharedProjectionPlan, items: _Row, row: _Row) -> N
     target = next((i for i in row if i.event.kind != _BAR and i.slot == first.stream_slot), None)
     if target is None or abs((target.x - first.x) - reserve) > GEOMETRY_EPSILON:
         first.x -= reserve
-        first.style_x = first.x
 
 
 def _project_shadow(plan: SharedProjectionPlan, items: _Row) -> bool:
@@ -95,7 +94,7 @@ def _project_shadow(plan: SharedProjectionPlan, items: _Row) -> bool:
         else:
             return False
     for item, x in zip(items, positions, strict=True):
-        item.x = item.style_x = x
+        item.x = x
     return True
 
 

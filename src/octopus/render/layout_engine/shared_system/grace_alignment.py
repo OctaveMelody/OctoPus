@@ -48,7 +48,6 @@ def align_host_local_grace_measure_onsets(plan: SharedProjectionPlan) -> None:
                     and measure_start <= onset < reserve.expiry
                 ):
                     item.x = host.x
-                    item.style_x = host.x
 
 
 __all__ = ["align_host_local_grace_measure_onsets"]

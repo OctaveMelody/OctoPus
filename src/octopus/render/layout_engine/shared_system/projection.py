@@ -268,7 +268,7 @@ def _project_grid_owned_system(plan: SharedProjectionPlan) -> None:
             bar = item.event.kind == MusicTokenKind.BARLINE
             if bar and item_index == len(row) - 1:
                 # A cross-barline span can put the final bar beyond the grid.
-                item.x = item.style_x = plan.right
+                item.x = plan.right
                 continue
             projected = _grid_x_for_item(plan, item, ordinal)
             ordinal += int(bar)
@@ -282,12 +282,11 @@ def _project_grid_owned_system(plan: SharedProjectionPlan) -> None:
                         f"code={item.event.code!r}, index={item_index}); extend the shared "
                         "grid model instead of falling back to a predecessor position"
                     )
-            item.x = item.style_x = projected
+            item.x = projected
         release_index = synthetic_hidden_rest_pre_barline_release_index(row)
         if release_index is not None:
             for item in row[release_index:-1]:
                 item.x -= 7.0
-                item.style_x = item.x
 
 
 def _apply_shared_dsb_nested_tie_reserves(

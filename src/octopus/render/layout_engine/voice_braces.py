@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from itertools import groupby
 
 from octopus.normalization.types import SystemModel
 from octopus.render.core.layout_types import (
@@ -26,73 +27,52 @@ def collect_voice_braces(
     system_events: list[LayoutEvent],
     system_left: float,
 ) -> None:
-    """Append contiguous non-primary voice runs as brace geometry.
-
-    Each brace run also yields one right-aligned caption per line, at the
-    reference offset of 35 px left of the brace. Numbered voice lines without
-    a declared label still emit an empty caption.
-    """
-
-    rows: dict[int, float] = {}
-    first_x: dict[int, float] = {}
-    scale_by_line: dict[int, float | None] = {}
-    voice_by_line: dict[int, int] = {}
-    source_line_by_line: dict[int, int] = {}
-    for event in system_events:
-        if event.voice >= len(system.voices):
+    """Draw each contiguous numbered group from the first event of each row."""
+    rows: dict[int, LayoutEvent] = {}
+    scales: dict[int, float | None] = {}
+    for item in system_events:
+        if item.voice >= len(system.voices):
             continue
-        if event.line not in scale_by_line:
-            scale_by_line[event.line] = event.projection_scale
-        if system.voices[event.voice].voice == 0:
-            continue
-        if event.line not in rows:
-            rows[event.line] = event.y
-            first_x[event.line] = event.x
-            voice_by_line[event.line] = event.voice
-            source_line_by_line[event.line] = event.event.span.start.line
+        scales.setdefault(item.line, item.projection_scale)
+        if system.voices[item.voice].voice:
+            rows.setdefault(item.line, item)
     if len(rows) < 2:
         return
+    indent = VOICE_BRACE_ACCIDENTAL_INDENT * (_accidental_indent_scale(system_events, scales) or 0)
+    groups = {row.source_line: group.index for group in system.voice_groups for row in group.rows}
 
-    accidental_indent_scale = _accidental_indent_scale(system_events, scale_by_line)
-    source_groups = {
-        row.source_line: group.index for group in system.voice_groups for row in group.rows
-    }
+    def group_key(pair: tuple[int, int]) -> tuple[int, int | None]:
+        # A gap between visual rows starts a new run even in the same source group.
+        index, line = pair
+        return line - index, groups.get(rows[line].event.span.start.line)
 
-    run: list[int] = []
-    previous_line: int | None = None
-    for line in sorted(rows):
-        if previous_line is not None and (
-            line != previous_line + 1
-            or source_groups.get(source_line_by_line[line])
-            != source_groups.get(source_line_by_line[previous_line])
-        ):
-            _append_voice_brace(
-                layout,
-                system,
-                rows,
-                first_x,
-                voice_by_line,
-                source_line_by_line,
-                run,
-                system_left,
-                accidental_indent_scale,
-                system_events,
-            )
-            run = []
-        run.append(line)
-        previous_line = line
-    _append_voice_brace(
-        layout,
-        system,
-        rows,
-        first_x,
-        voice_by_line,
-        source_line_by_line,
-        run,
-        system_left,
-        accidental_indent_scale,
-        system_events,
-    )
+    for _, members in groupby(enumerate(sorted(rows)), group_key):
+        run = [rows[line] for _, line in members]
+        top, bottom = run[0], run[-1]
+        if len(run) < 2:
+            continue
+        anchor = min(system_left, min(i.x for i in run))
+        brace_x = anchor - indent
+        for mark in layout.marks:
+            host = mark.host
+            if (
+                top.line <= host.line <= bottom.line
+                and host.event.kind == MusicTokenKind.BARLINE and "sbf" in mark.event.decorations
+            ):
+                anchor = next((
+                    i.x for i in system_events
+                    if i.voice == host.voice and i.line == host.line and i.slot > host.slot
+                ), 1.0)
+                brace_x = anchor
+                break
+        brace = LayoutVoiceBrace(brace_x, top.y, bottom.y, top.line, bottom.line)
+        layout.voice_braces.append(brace)
+        for item in run:
+            names = dict(system.voices[item.voice].line_names)
+            name = names.get(item.event.span.start.line, "")
+            layout.voice_captions.append(LayoutVoiceCaption(
+                anchor - 35, item.y, name, item.voice, item.line,
+            ))
 
 
 def _accidental_indent_scale(
@@ -122,64 +102,6 @@ def _accidental_indent_scale(
             None,
         )
     return None
-
-
-def _append_voice_brace(
-    layout: LayoutPage,
-    system: SystemModel,
-    rows: dict[int, float],
-    first_x: dict[int, float],
-    voice_by_line: dict[int, int],
-    source_line_by_line: dict[int, int],
-    run: list[int],
-    system_left: float,
-    accidental_indent_scale: float | None,
-    system_events: list[LayoutEvent],
-) -> None:
-    if len(run) < 2:
-        return
-    anchor_x = min(min(first_x[line] for line in run), system_left)
-    for mark in layout.marks:
-        if (
-            mark.host.line in run
-            and mark.host.event.kind == MusicTokenKind.BARLINE
-            and "sbf" in mark.event.decorations
-        ):
-            following = next(
-                (item for item in system_events if item.voice == mark.host.voice
-                 and item.line == mark.host.line and item.slot > mark.host.slot),
-                None,
-            )
-            anchor_x = following.x if following is not None else 1.0
-            accidental_indent_scale = None
-            break
-    brace_x = (
-        anchor_x - VOICE_BRACE_ACCIDENTAL_INDENT * accidental_indent_scale
-        if accidental_indent_scale is not None
-        else anchor_x
-    )
-    layout.voice_braces.append(
-        LayoutVoiceBrace(
-            x=brace_x,
-            y_top=rows[run[0]],
-            y_bottom=rows[run[-1]],
-            line_start=run[0],
-            line_end=run[-1],
-        )
-    )
-    for line in run:
-        voice_index = voice_by_line[line]
-        voice = system.voices[voice_index]
-        name_by_line = dict(voice.line_names)
-        layout.voice_captions.append(
-            LayoutVoiceCaption(
-                x=anchor_x - 35,
-                y=rows[line],
-                text=name_by_line.get(source_line_by_line[line], ""),
-                voice=voice_index,
-                line=line,
-            )
-        )
 
 
 __all__ = ["collect_voice_braces"]

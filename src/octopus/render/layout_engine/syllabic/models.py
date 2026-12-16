@@ -20,14 +20,14 @@ class SyllabicRowRequest:
     ragged: bool
     grace_host_indices: frozenset[int]
     grace_raw_by_host: dict[int, str]
-    reserves_lyric_dotted_notes: bool
-    uses_numbered_cjk_verse_label: bool
-    intrinsic_width_adjustment: float
-    uses_lyricless_cross_row_cursor: bool
-    terminal_cross_row_hook: bool
-    localizes_cross_row_hook_opener: bool
-    uses_lyricless_cross_row_compound_grid: bool
-    uses_undivided_cross_row_hook_transfer: bool
+    reserves_lyric_dotted_notes: bool = False
+    uses_numbered_cjk_verse_label: bool = False
+    intrinsic_width_adjustment: float = 0.0
+    uses_lyricless_cross_row_cursor: bool = False
+    terminal_cross_row_hook: bool = False
+    localizes_cross_row_hook_opener: bool = False
+    uses_lyricless_cross_row_compound_grid: bool = False
+    uses_undivided_cross_row_hook_transfer: bool = False
     bz_spill_placeholder_positions: frozenset[int] = frozenset()
 
 
@@ -59,7 +59,6 @@ class SyllabicProjectionPlan:
     request: SyllabicRowRequest
     profile: LegacyIntrinsicProfile
     grace: SyllabicGraceState
-    style_positions: tuple[float, ...]
     distributed_width: float
     leading_width: float
     scale: float

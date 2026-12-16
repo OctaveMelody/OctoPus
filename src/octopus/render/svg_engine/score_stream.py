@@ -21,7 +21,7 @@ from .duration_lines import hairpin_line_elements as _hairpin_line_elements
 from .event_policy import previous_visible_musical_by_layout_event
 from .event_stream import _event_item_elements
 from .lyrics import lyrics_by_host as _lyrics_by_host
-from .marks import _marks_by_host, _meter_marks
+from .marks import _marks_by_host
 from .types import GraceRenderPlan
 
 _HIDDEN_VISUAL_ACCESSORY_BLOCKS = frozenset({"bz-hidden", "dsb-hidden", "dsb-hidden-tail"})
@@ -33,10 +33,9 @@ def _score_stream_elements(
 ) -> list[SvgElement]:
     """Build main voices first. Keep separate overlap orders for notes and accessories."""
     lyrics_by_host = _lyrics_by_host(layout)
-    decoration_marks_by_host, local_marks_by_host = _marks_by_host(layout)
+    meters, decoration_marks_by_host, local_marks_by_host = _marks_by_host(layout)
     blocks = _block_construct_elements_by_event(layout)
     previous = previous_visible_musical_by_layout_event(layout)
-    meters = _meter_marks(layout)
     visible = sorted(layout.events, key=lambda i: (i.line, i.slot, i.voice))
     events = visible + layout.hidden_events
     notes: list[list[SvgElement]] = []

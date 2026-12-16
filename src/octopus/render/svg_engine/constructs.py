@@ -9,14 +9,12 @@ geometry lives in ``tuplets.py``; slur/tie style selection lives in
 from __future__ import annotations
 
 from octopus.render.core.elements import SvgElement, _format_reference_number
-from octopus.render.core.layout_types import LayoutConstruct, LayoutMark, PageMetrics
+from octopus.render.core.layout_types import LayoutConstruct, PageMetrics
 
 from ...parser.ast import MusicTokenKind
-from .marks import score_text_attrs as _score_text_attrs
 from .nested_slurs import seated_anchor
 from .primitives import attrs as _attrs
 from .primitives import curve_element
-from .primitives import text_element as _text_element
 from .primitives import use_element as _use_element
 from .slur_style import slur_uses_path as _path_slur_style
 from .tuplets import tuplet_elements as _tuplet_elements
@@ -26,7 +24,6 @@ def _construct_element(
     construct: LayoutConstruct,
     metrics: PageMetrics | None = None,
     *,
-    ending_label: LayoutMark | None = None,
     ending_chain_terminal_end_x: float | None = None,
 ) -> list[SvgElement]:
     start, end = construct.start, construct.end
@@ -46,7 +43,7 @@ def _construct_element(
         return _block_construct_elements(construct)
     if construct.kind == "ending":
         return _ending_construct_elements(
-            construct, ending_label, metrics=metrics,
+            construct, metrics=metrics,
             ending_chain_terminal_end_x=ending_chain_terminal_end_x,
         )
     x1 = start.x + 2
@@ -66,7 +63,6 @@ def _construct_element(
 
 def _ending_construct_elements(
     construct: LayoutConstruct,
-    label: LayoutMark | None,
     *,
     metrics: PageMetrics | None = None,
     ending_chain_terminal_end_x: float | None = None,
@@ -104,8 +100,6 @@ def _ending_construct_elements(
     line(x1, y, x2, y)
     if last and construct.ending_explicit_close:
         line(x2, y + 10, x2, y)
-    if label is not None:
-        elements.extend(_ending_label_element(label))
     return elements
 
 
@@ -130,28 +124,6 @@ def _line_element(
             ("data-construct", data_construct),
         ),
     )
-
-
-def _ending_label_element(mark: LayoutMark) -> list[SvgElement]:
-    event = mark.event
-    text = event.value or event.raw.strip('"')
-    # A leading-barline opener (``|/[``) anchors the label eight pixels left
-    # of a plain opener's anchor, matching its shifted bracket corner.
-    is_leading_opener = (mark.host.event.code or "").startswith("|n")
-    label_x = mark.host.x - 3 if is_leading_opener else mark.host.x + 5
-    return [
-        _text_element(
-            x=_format_reference_number(label_x),
-            y=_format_reference_number(
-                mark.host.y - 20 - 10 * max(mark.ending_plus_count, 0)
-            ),
-            text=text,
-            layer="mark",
-            source_event_index=event.index,
-            construct_ids=event.construct_ids,
-            extra_attrs=_score_text_attrs(4.026),
-        )
-    ]
 
 
 def _block_construct_elements(construct: LayoutConstruct) -> list[SvgElement]:
@@ -225,7 +197,6 @@ __all__ = [
     "_construct_element",
     "_endpoint_slur_elements",
     "_ending_construct_elements",
-    "_ending_label_element",
     "_line_element",
     "_path_slur_style",
 ]

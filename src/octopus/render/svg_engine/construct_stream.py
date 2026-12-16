@@ -8,7 +8,6 @@ from octopus.render.core.elements import SvgElement, _format_reference_number
 from octopus.render.core.layout_types import (
     LayoutConstruct,
     LayoutEvent,
-    LayoutMark,
     LayoutPage,
     LayoutVoiceBrace,
 )
@@ -17,9 +16,10 @@ from ...parser.ast import MusicTokenKind
 from ..core.layout_widths import NOTE_WIDTH
 from ..core.source_timing import duration_fraction, project_source_onset, source_onsets
 from .construct_emission import late_constructs
-from .constructs import _block_brace, _construct_element, _ending_label_element, _line_element
+from .constructs import _block_brace, _construct_element, _line_element
 from .event_policy import dsb_close_barline as _dsb_close_barline
 from .header import _dy
+from .marks import _mark_element
 from .nested_slurs import resolve_nested_slur_lanes
 from .primitives import text_element as _text_element
 from .primitives import use_element as _use_element
@@ -30,7 +30,18 @@ _RenderedConstruct = tuple[LayoutConstruct, list[SvgElement]]
 
 def _early_construct_elements(layout: LayoutPage) -> list[SvgElement]:
     # BZ blocks have no frame. Their notes use the normal event stream.
-    elements = _voice_caption_elements(layout)
+    metrics = layout.metrics
+    attrs = (
+        ("dy", _dy(0.3355, metrics.lyric_size)), ("text-anchor", "end"), ("fill", "#101010"),
+        ("font-size", str(metrics.lyric_size)), ("font-family", metrics.lyric_font),
+    )
+    elements = [
+        _text_element(
+            x=_format_reference_number(c.x), y=_format_reference_number(c.y), text=c.text,
+            layer="construct", extra_attrs=attrs,
+        )
+        for c in layout.voice_captions
+    ]
     for brace in layout.voice_braces:
         elements.extend(_voice_brace_elements(brace))
     return elements
@@ -162,66 +173,40 @@ def _construct_elements_are_endpoint_slurs(elements: list[SvgElement]) -> bool:
 
 def _late_ending_construct_elements(layout: LayoutPage) -> list[SvgElement]:
     elements: list[SvgElement] = []
-    endings = [item for item in layout.constructs if item.kind == "ending"]
-    ending_groups: dict[str, list[LayoutConstruct]] = {}
-    for construct in endings:
-        key = construct.construct_id or f"layout-ending:{id(construct)}"
-        ending_groups.setdefault(key, []).append(construct)
-    for constructs in sorted(
-        ending_groups.values(),
-        key=lambda group: (
-            group[0].start.voice,
-            group[0].start.event.span.start.line,
-        ),
-    ):
-        for construct in constructs:
-            chain_terminal = _shared_end_ending_chain_terminal(construct, endings)
-            elements.extend(
-                _construct_element(
-                    construct,
-                    layout.metrics,
-                    ending_chain_terminal_end_x=(
-                        chain_terminal.end.x + 1 if chain_terminal is not None else None
-                    ),
-                )
-            )
-        label = _ending_label_mark(layout, constructs[0])
+    groups: dict[str, list[LayoutConstruct]] = {}
+    successors: dict[int, list[LayoutConstruct]] = {}
+    for c in layout.constructs:
+        if c.kind == "ending":
+            groups.setdefault(c.construct_id or f"layout-ending:{id(c)}", []).append(c)
+            successors.setdefault(c.start.event.index, []).append(c)
+    labels = [m for m in layout.marks if m.placement == "ending-label"]
+
+    def terminal_x(first: LayoutConstruct) -> float | None:
+        if first.start.line == first.end.line:
+            return None
+        current = first
+        seen = {id(first)}
+        while True:
+            choices = successors.get(current.end.event.index, [])
+            following = next((c for c in choices if id(c) not in seen), None)
+            if following is None:
+                return current.end.x + 1 if current is not first else None
+            seen.add(id(following))
+            current = following
+
+    def order(group: list[LayoutConstruct]) -> tuple[int, int]:
+        host = group[0].start
+        return host.voice, host.event.span.start.line
+
+    for group in sorted(groups.values(), key=order):
+        for c in group:
+            elements.extend(_construct_element(
+                c, layout.metrics, ending_chain_terminal_end_x=terminal_x(c),
+            ))
+        label = next((m for m in labels if m.host == group[0].start), None)
         if label is not None:
-            elements.extend(_ending_label_element(label))
+            elements.extend(_mark_element(label))
     return elements
-
-
-def _shared_end_ending_chain_terminal(
-    construct: LayoutConstruct,
-    endings: list[LayoutConstruct],
-) -> LayoutConstruct | None:
-    """Return the terminal ending for a cross-row shared-end chain."""
-
-    if construct.start.line == construct.end.line:
-        return None
-    current = construct
-    seen = {id(construct)}
-    while True:
-        successor = next(
-            (
-                candidate
-                for candidate in endings
-                if id(candidate) not in seen
-                and candidate.start.event.index == current.end.event.index
-            ),
-            None,
-        )
-        if successor is None:
-            return current if current is not construct else None
-        seen.add(id(successor))
-        current = successor
-
-
-def _ending_label_mark(layout: LayoutPage, construct: LayoutConstruct) -> LayoutMark | None:
-    for mark in layout.marks:
-        if mark.placement == "ending-label" and mark.host == construct.start:
-            return mark
-    return None
 
 
 def _block_construct_elements_by_event(
@@ -364,28 +349,6 @@ def _block_start_anchor(layout: LayoutPage, construct: LayoutConstruct) -> Layou
     if candidates:
         return max(candidates, key=lambda item: item.event.span.end.column)
     return construct.end
-
-
-def _voice_caption_elements(layout: LayoutPage) -> list[SvgElement]:
-    """Right-aligned voice labels for brace-run lines (empty when unlabeled)."""
-    elements: list[SvgElement] = []
-    for caption in layout.voice_captions:
-        elements.append(
-            _text_element(
-                x=_format_reference_number(caption.x),
-                y=_format_reference_number(caption.y),
-                text=caption.text,
-                layer="construct",
-                extra_attrs=(
-                    ("dy", _dy(0.3355, layout.metrics.lyric_size)),
-                    ("text-anchor", "end"),
-                    ("fill", "#101010"),
-                    ("font-size", str(layout.metrics.lyric_size)),
-                    ("font-family", layout.metrics.lyric_font),
-                ),
-            )
-        )
-    return elements
 
 
 def _voice_brace_elements(brace: LayoutVoiceBrace) -> list[SvgElement]:

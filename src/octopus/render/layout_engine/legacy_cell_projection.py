@@ -263,14 +263,11 @@ def reproject_legacy_cell_rows(
 
     for row, row_weights, row_reserves in zip(rows, weights, reserves, strict=True):
         row[0].x = float(left)
-        row[0].style_x = row[0].x
         row[-1].x = float(right)
-        row[-1].style_x = row[-1].x
         running_x = float(left)
         for index in range(len(row) - 2):
             running_x += row_weights[index] * scale + row_reserves[index]
             row[index + 1].x = running_x
-            row[index + 1].style_x = running_x
     return True
 
 

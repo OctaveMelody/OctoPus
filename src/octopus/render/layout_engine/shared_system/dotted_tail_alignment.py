@@ -46,7 +46,6 @@ def align_elevated_dotted_tail_subdivision(plan: SharedProjectionPlan) -> None:
     if len(owners) != 1:
         return
     row[item_index].x = owners[0].x
-    row[item_index].style_x = owners[0].style_x
 
 
 __all__ = ["align_elevated_dotted_tail_subdivision"]

@@ -20,7 +20,6 @@ def project_syllabic_row(plan: SyllabicProjectionPlan) -> None:
         else:
             item.x = _prefix_position(plan, index)
         apply_semantic_corrections(plan, index)
-        item.style_x = plan.style_positions[index]
     _project_terminal(plan)
     for item in row:
         item.projection_scale = plan.scale
@@ -82,7 +81,6 @@ def _project_terminal(plan: SyllabicProjectionPlan) -> None:
         if request.ragged
         else request.right
     )
-    request.row[-1].style_x = plan.style_positions[-1]
 
 
 __all__ = ["project_syllabic_row"]

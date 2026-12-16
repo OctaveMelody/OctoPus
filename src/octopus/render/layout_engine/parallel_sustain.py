@@ -60,7 +60,6 @@ def align_parallel_sustain_sentinel_rows(events: list[LayoutEvent]) -> None:
     for row in sentinel_rows:
         for item, owner in zip(row, authority, strict=True):
             item.x = owner.x
-            item.style_x = owner.style_x
 
 
 __all__ = ["align_parallel_sustain_sentinel_rows"]

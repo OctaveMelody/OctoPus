@@ -49,7 +49,6 @@ def align_parallel_refrain_rows(events: list[LayoutEvent]) -> None:
     for row in rows[1:]:
         for item, owner in zip(row, authority, strict=True):
             item.x = owner.x
-            item.style_x = owner.style_x
 
 
 def uses_parallel_refrain_rows(rows: list[list[LayoutEvent]]) -> bool:

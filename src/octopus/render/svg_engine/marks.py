@@ -11,7 +11,6 @@ from ..core.glyphs import get_decoration_glyph
 from ..core.layout_types import (
     DEFAULT_SCORE_TEXT_FONT,
     GEOMETRY_EPSILON,
-    LayoutEvent,
     LayoutMark,
     LayoutPage,
 )
@@ -23,80 +22,43 @@ from .primitives import use_element as _use_element
 _Host = tuple[int, int, int]
 
 
-def _meter_marks(layout: LayoutPage) -> dict[_Host, LayoutMark]:
-    return {
-        (m.host.voice, m.host.line, m.host.slot): m
-        for m in layout.marks
-        if _inline_time_signature(m) is not None
-    }
-
-
 def _marks_by_host(
-    layout: LayoutPage,
-) -> tuple[dict[_Host, list[SvgElement]], dict[_Host, list[SvgElement]]]:
+    layout: LayoutPage, *, meters_only: bool = False,
+) -> tuple[dict[_Host, LayoutMark], dict[_Host, list[SvgElement]], dict[_Host, list[SvgElement]]]:
+    """Index marks after row projection. The last time signature owns each host."""
+    meters: dict[_Host, LayoutMark] = {}
     decorations: dict[_Host, list[SvgElement]] = {}
     local: dict[_Host, list[SvgElement]] = {}
     for mark in layout.marks:
-        if _is_standalone_glyph_decoration_mark(mark):
-            group = decorations
-        elif mark.placement == "ending-label" or _inline_time_signature(mark) is not None:
-            continue
-        else:
-            group = local
-        h = mark.host
-        group.setdefault((h.voice, h.line, h.slot), []).extend(_mark_element(mark))
-    return decorations, local
+        host = mark.host
+        key = host.voice, host.line, host.slot
+        if _inline_time_signature(mark) is not None:
+            meters[key] = mark
+        elif not meters_only and mark.placement != "ending-label":
+            group = decorations if _is_standalone_glyph_decoration_mark(mark) else local
+            group.setdefault(key, []).extend(_mark_element(mark))
+    return meters, decorations, local
 
 
 def _inline_time_signature_x(mark: LayoutMark, layout: LayoutPage) -> float:
-    # Oracle-verified 2026-07 (150 labels, 14 pages): a leading meter barline
-    # (code |n'p:X/Y') carries its fraction stack centered on the barline
-    # itself, while a mid-system meter barline places the stack one
-    # within-beat step (25 natural units) to the right of the barline, in
-    # stretched space.  The legacy constant +20 px was only an accidental
-    # approximation of 25 * 0.8.
+    """A leading meter sits on the bar. Later meters sit one scaled step to its right."""
     host = mark.host
     if (host.event.code or "").startswith("|n"):
         return host.x
-    if host.projection_kind == "grid":
-        # On the shared duration grid projection_scale is the exact geometric
-        # ratio, so 25 * scale reproduces the reference even when the row's
-        # post-barline gap deviates from the plain 60 (As-Wished-Choir S1).
-        scale = host.projection_scale
-        if scale is not None:
-            return host.x + 25.0 * scale
-    next_event = _next_row_event(layout, host)
-    if next_event is not None:
-        # The reference reserves one within-beat step (25) of meter-label
-        # width after a mid-system meter barline on top of the plain 35
-        # barline gap, so the following note sits 60 natural units away and
-        # carries the row's geometric scale.  A &zkh-decorated follower adds
-        # its own 12.5 lead-in (Flower-Not-Flower p1 row 3, Autumn-Cicada
-        # p1 row 7: 72.5 in both).
-        reserve = 60.0
-        if any("zkh" in decoration for decoration in next_event.event.decorations):
-            reserve += 12.5
-        return host.x + (next_event.x - host.x) * (25.0 / reserve)
     scale = host.projection_scale
-    if scale is None:
-        return host.x + 20
-    return host.x + 25.0 * scale
-
-
-def _next_row_event(layout: LayoutPage, host: LayoutEvent) -> LayoutEvent | None:
-    return min(
-        (
-            i
-            for i in layout.events
-            if i.page_index == host.page_index
-            and i.line == host.line
-            and i.x > host.x + GEOMETRY_EPSILON
-            and i.event.kind
-            in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE, MusicTokenKind.REST}
-        ),
-        key=lambda i: i.x,
-        default=None,
-    )
+    if host.projection_kind == "grid" and scale is not None:
+        return host.x + 25.0 * scale
+    # For ordinary rows the next note reveals the local stretch. Its opening
+    # parenthesis adds 12.5 units to the plain bar and meter gap of 35 + 25.
+    follower = min((
+        i for i in layout.events if i.page_index == host.page_index and i.line == host.line
+        and i.x > host.x + GEOMETRY_EPSILON
+        and i.event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE, MusicTokenKind.REST}
+    ), key=lambda i: i.x, default=None)
+    if follower is None:
+        return host.x + (20 if scale is None else 25.0 * scale)
+    gap = 72.5 if any("zkh" in d for d in follower.event.decorations) else 60.0
+    return host.x + (follower.x - host.x) * (25.0 / gap)
 
 
 def _is_standalone_glyph_decoration_mark(mark: LayoutMark) -> bool:
@@ -142,14 +104,7 @@ def _inline_time_signature_elements(
 
 
 def score_text_attrs(dy: float) -> tuple[tuple[str, str], ...]:
-    """Return the reference style attributes for score text marks.
-
-    Quoted score annotations and repeat-ending labels share the same SVG
-    typography.  Keeping the attributes in one helper is important here:
-    attribute order is part of the reference serialization, not merely a
-    browser rendering detail.
-    """
-
+    """Score annotations and repeat-ending labels share the same typography."""
     return _attrs(
         ("dy", _format_reference_number(dy)),
         ("fill", "#303030"),
@@ -160,15 +115,7 @@ def score_text_attrs(dy: float) -> tuple[tuple[str, str], ...]:
 
 
 def score_text_clearance_levels(event: MusicEvent) -> int:
-    """Return the upper-lane clearance required by a score-text host.
-
-    One 8px lane is reserved for each positive octave marker.  Any host that
-    participates in a tie or slur needs one additional lane so text attached
-    to an inside or closing note does not touch the construct.  Dynamics only
-    need opener clearance, so this deliberately extends their shared base
-    policy for score text.
-    """
-
+    """Reserve an extra lane anywhere in a tie or slur, including its closing note."""
     participates_in_upper_span = any(
         any(part in {"tie", "slur"} for part in role.split(":")) for role in event.construct_roles
     )
@@ -207,22 +154,22 @@ def _mark_element(mark: LayoutMark) -> list[SvgElement]:
                     construct_ids=() if hook else event.construct_ids,
                 )
             ]
-    # Ending labels sit by the bar. Ordinary annotations clear the upper note lane.
     if ending:
-        attrs = _attrs(
-            ("text-anchor", "start"), ("font-size", "12"), ("data-construct", "ending-label")
-        )
+        # The label follows the shifted bracket corner at a leading repeat.
+        x = host.x + (-3 if (host.event.code or "").startswith("|n") else 5)
+        y = host.y - 20 - 10 * max(mark.ending_plus_count, 0)
+        dy = 4.026
     else:
-        attrs = score_text_attrs(4.026 - 8 * score_text_clearance_levels(host.event))
+        x, y = host.x - 6, host.y - 24
+        dy = 4.026 - 8 * score_text_clearance_levels(host.event)
     return [
         _text_element(
-            x=_format_reference_number(host.x + (10 if ending else -6)),
-            y=_format_reference_number(host.y - (9 if ending else 24)),
+            x=_format_reference_number(x), y=_format_reference_number(y),
             text=event.value or event.raw.strip('"'),
             layer="mark",
             source_event_index=event.index,
             construct_ids=event.construct_ids,
-            extra_attrs=attrs,
+            extra_attrs=score_text_attrs(dy),
         )
     ]
 
@@ -235,5 +182,4 @@ __all__ = [
     "_marks_by_host",
     "score_text_attrs",
     "score_text_clearance_levels",
-    "_meter_marks",
 ]
