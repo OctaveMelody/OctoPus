@@ -174,7 +174,7 @@ def _layout_system(
             _align_measures([
                 [i for i in system_layout_events if i.event.span.start.line == line]
                 for line in group.source_lines
-            ])
+            ], system_hidden_events)
     reproject_temporary_events(
         system, system_layout_events, system_hidden_events,
         page_index=page_index, metrics=metrics,
@@ -204,43 +204,58 @@ def _layout_system(
     return current_y, visual_line, previous_visible_lyric_events
 
 
-def _align_measures(rows: list[list[LayoutEvent]]) -> None:
+def _align_measures(rows: list[list[LayoutEvent]], hidden: list[LayoutEvent]) -> None:
     """Share measure boundaries and place equal written onsets in one column."""
-    if any(
-        not row or row[-1].event.kind != MusicTokenKind.BARLINE
-        or len({i.line for i in row}) != 1 or any(i.block for i in row)
-        for row in rows
-    ) or not shared_measure_durations_match(rows):
+    barline, spacer = MusicTokenKind.BARLINE, MusicTokenKind.HIDDEN_REST
+    if any(not r or r[-1].event.kind != barline or len({i.line for i in r}) != 1 for r in rows):
         return
     # A zero-width opener and a padded opener specify different first-note positions.
     if len({row[0].x == row[1].x for row in rows
-            if len(row) > 1 and row[0].event.kind == MusicTokenKind.BARLINE}) > 1:
+            if len(row) > 1 and row[0].event.kind == barline}) > 1:
         return
     parts = [split_events_into_measures(row) for row in rows]
+    if len(set(map(len, parts))) != 1:
+        return
+    fixed = not shared_measure_durations_match(rows) or any(i.block for row in rows for i in row)
     for measure in zip(*parts, strict=True):
-        if min(map(len, measure)) < 2:
+        # Interior spacers consume layout width but have no playback duration.
+        if min(map(len, measure)) < 2 or any(
+            i.block not in (None, "dsb-tail") or (i.event.kind == spacer and i is not m[-2])
+            for m in measure for i in m
+        ):
             continue
         left = max(m[0].x for m in measure)
         right = max(m[-1].x for m in measure)
+        # Reuse established boundaries. Unequal voices can have distinct entries.
+        if fixed and any(left - m[0].x > GEOMETRY_EPSILON or right - m[-1].x > GEOMETRY_EPSILON
+                         for m in measure):
+            continue
         timelines = [source_onsets(m) for m in measure]
-        # Hidden padding can lengthen a timeline without adding a written beat.
         end = max(line[-1][0] for line in timelines)
         by_time: dict[Fraction, list[LayoutEvent]] = {}
         for line in timelines:
-            bar = line[-1][1]
+            bar, pad = line[-1][1], line[-2][1]
             line[-1] = end, bar
-            # A zero-width placeholder belongs to the closing bar, not another beat.
-            pad = line[-2][1]
-            if pad.event.kind == MusicTokenKind.HIDDEN_REST and pad.x == bar.x:
+            if pad.event.kind == spacer and pad.x == bar.x:
                 line[-2] = end, pad
             for beat, item in line:
                 by_time.setdefault(beat, []).append(item)
-        visible = (
-            [i.x for i in col if i.event.kind != MusicTokenKind.HIDDEN_REST]
-            for col in by_time.values()
-        )
+        visible = ([i.x for i in col if i.event.kind != spacer] for col in by_time.values())
         if not any(xs and max(xs) - min(xs) > GEOMETRY_EPSILON for xs in visible):
             continue
+        # A temporary row can follow existing columns only if every onset is covered.
+        overlays = [
+            source_onsets([i for i in hidden if i.block == "dsb-hidden"
+                           and (i.voice, i.line, i.slot) == (m[0].voice, m[0].line, m[0].slot)])
+            for m in measure if m[-1].block == "dsb-tail"
+        ]
+        if any(not line or line[-1][1].event.kind != barline or line[-1][0] != end
+               or any(o not in by_time or i.event.kind in (barline, spacer) for o, i in line[:-1])
+               for line in overlays):
+            continue
+        for line in overlays:
+            for o, item in line[:-1]:
+                by_time[o].append(item)
         beats = sorted(by_time)
         columns = {beat: i for i, beat in enumerate(beats)}
         # Share each existing gap across the onset intervals it covers.
