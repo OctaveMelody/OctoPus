@@ -109,7 +109,6 @@ def build_shared_projection_plan(
         or policy.uses_primary_parallel_voice_denominator
         or policy.uses_dominant_primary_lyric_grid
         or policy.uses_primary_lyric_parallel_grid
-        or policy.uses_two_voice_tied_response_lyric_grid
     )
     denominator = (
         profile_denominators[0]

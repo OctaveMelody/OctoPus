@@ -73,7 +73,6 @@ class SharedProjectionPolicy:
     uses_primary_parallel_voice_denominator: bool = False
     uses_dominant_primary_lyric_grid: bool = False
     uses_primary_lyric_parallel_grid: bool = False
-    uses_two_voice_tied_response_lyric_grid: bool = False
     primary_call_response_starts_with_two_rests: bool = False
     uses_compound_aligned_two_voice_lyric_grid: bool = False
     uses_compact_four_voice_grid: bool = False

@@ -40,8 +40,7 @@ from .models import (
     SharedProjectionPolicy,
     SharedSystemRequest,
 )
-from .phrase_patterns import apply_phrase_pattern_policies
-from .phrase_transitions import apply_phrase_transition_policies
+from .phrase_patterns import apply_phrase_spacing
 from .post_authority import apply_post_authority_reserves
 from .profile_harmonization import prepare_shared_profiles
 from .projection import (
@@ -135,20 +134,8 @@ def run_shared_system_pipeline(
         preserve_compound_dual_verse_terminal_reserve=preserve_terminal,
     )
     profiles, widths = authority.profiles, authority.reconciled_widths
-    phrase = apply_phrase_pattern_policies(
-        rows,
-        profiles,
-        widths,
-        left=left,
-        visible_lyric_profile_indices=authority.visible_indices,
-        lyric_text_by_voice=lyrics,
-    )
-    profiles, widths = apply_phrase_transition_policies(
-        rows,
-        phrase,
-        left=left,
-        visible_lyric_profile_indices=authority.visible_indices,
-        lyric_text_by_voice=lyrics,
+    profiles, widths, two_rests = apply_phrase_spacing(
+        rows, profiles, widths, left, authority.visible_indices, lyrics,
     )
     profiles, widths, aligned = apply_post_authority_reserves(
         rows,
@@ -183,10 +170,7 @@ def run_shared_system_pipeline(
         uses_primary_parallel_voice_denominator=authority.uses_primary_parallel_voice_denominator,
         uses_dominant_primary_lyric_grid=authority.uses_dominant_primary_lyric_grid,
         uses_primary_lyric_parallel_grid=authority.uses_primary_lyric_parallel_grid,
-        uses_two_voice_tied_response_lyric_grid=phrase.uses_two_voice_tied_response_lyric_grid,
-        primary_call_response_starts_with_two_rests=(
-            phrase.primary_call_response_starts_with_two_rests
-        ),
+        primary_call_response_starts_with_two_rests=two_rests,
         uses_compound_aligned_two_voice_lyric_grid=(
             policy.uses_compound_aligned_two_voice_lyric_grid
         ),

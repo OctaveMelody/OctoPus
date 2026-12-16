@@ -200,7 +200,7 @@ Linux 无界面命令仅在从启动器对应的 AppDir 运行时，才使用启
 Windows ZIP 发布会重试临时文件共享锁；重试仍失败时，恢复上一个便携目录并保留原有 ZIP。
 
 手动设置的应用版本是仓库根目录 `VERSION` 文件中的 SemVer 值，不带开头的 `v`。当前版本为
-`1.0.0`。发布时应有意更新 `VERSION`；Git 标签和当前时间不会改变应用版本。`build.py`
+`1.1.0`。发布时应有意更新 `VERSION`；Git 标签和当前时间不会改变应用版本。`build.py`
 会校验该值并注入 Tauri 和前端；`package.json` 和源码中的字面值不是应用版本来源。
 
 修改 `VERSION` 时，请同步更新 Python 软件包和运行时版本（`pyproject.toml` 和
