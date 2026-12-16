@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+from fractions import Fraction
+from itertools import accumulate, pairwise
+
 from octopus.normalization.types import ScoreModel, SystemModel
+from octopus.parser.ast import MusicTokenKind
 from octopus.render.core.layout_types import (
+    GEOMETRY_EPSILON,
     LayoutEvent,
     LayoutPage,
     PageMetrics,
 )
+from octopus.render.core.source_timing import source_onsets
 from octopus.render.layout_engine.group_projection import project_voice_groups
 from octopus.render.layout_engine.hidden.hidden_stream_layout import reproject_temporary_events
 from octopus.render.layout_engine.legacy_cell_projection import (
@@ -25,6 +31,7 @@ from octopus.render.layout_engine.lyrics.lyrics import (
 )
 from octopus.render.layout_engine.parallel_sustain import align_parallel_sustain_sentinel_rows
 from octopus.render.layout_engine.rows.row_projection import project_short_plain_rows
+from octopus.render.layout_engine.rows.row_signatures import shared_measure_durations_match
 from octopus.render.layout_engine.shared_system.hidden_projection import (
     reproject_hidden_dsb_events,
 )
@@ -32,6 +39,7 @@ from octopus.render.layout_engine.shared_system.models import SharedSystemReques
 from octopus.render.layout_engine.shared_system.parallel_refrain import (
     align_parallel_refrain_rows,
 )
+from octopus.render.layout_engine.streams import split_events_into_measures
 from octopus.render.layout_engine.streams import uses_compound_meter as _uses_compound_meter
 from octopus.render.layout_engine.system_lyric_authority import (
     _collect_system_lyric_authorities,
@@ -161,6 +169,12 @@ def _layout_system(
                 left=system_note_start_x, right=state.right, marks=layout.marks,
                 multi_voice=True, lyric_text_by_voice=grid_lyric_text_by_voice,
             )
+    for group in system.voice_groups:
+        if group.is_multi_voice:
+            _align_measures([
+                [i for i in system_layout_events if i.event.span.start.line == line]
+                for line in group.source_lines
+            ])
     reproject_temporary_events(
         system, system_layout_events, system_hidden_events,
         page_index=page_index, metrics=metrics,
@@ -188,3 +202,65 @@ def _layout_system(
     )
     visual_line += state.system_rows
     return current_y, visual_line, previous_visible_lyric_events
+
+
+def _align_measures(rows: list[list[LayoutEvent]]) -> None:
+    """Share measure boundaries and place equal written onsets in one column."""
+    if any(
+        not row or row[-1].event.kind != MusicTokenKind.BARLINE
+        or len({i.line for i in row}) != 1 or any(i.block for i in row)
+        for row in rows
+    ) or not shared_measure_durations_match(rows):
+        return
+    # A zero-width opener and a padded opener specify different first-note positions.
+    if len({row[0].x == row[1].x for row in rows
+            if len(row) > 1 and row[0].event.kind == MusicTokenKind.BARLINE}) > 1:
+        return
+    parts = [split_events_into_measures(row) for row in rows]
+    for measure in zip(*parts, strict=True):
+        if min(map(len, measure)) < 2:
+            continue
+        left = max(m[0].x for m in measure)
+        right = max(m[-1].x for m in measure)
+        timelines = [source_onsets(m) for m in measure]
+        # Hidden padding can lengthen a timeline without adding a written beat.
+        end = max(line[-1][0] for line in timelines)
+        by_time: dict[Fraction, list[LayoutEvent]] = {}
+        for line in timelines:
+            bar = line[-1][1]
+            line[-1] = end, bar
+            # A zero-width placeholder belongs to the closing bar, not another beat.
+            pad = line[-2][1]
+            if pad.event.kind == MusicTokenKind.HIDDEN_REST and pad.x == bar.x:
+                line[-2] = end, pad
+            for beat, item in line:
+                by_time.setdefault(beat, []).append(item)
+        visible = (
+            [i.x for i in col if i.event.kind != MusicTokenKind.HIDDEN_REST]
+            for col in by_time.values()
+        )
+        if not any(xs and max(xs) - min(xs) > GEOMETRY_EPSILON for xs in visible):
+            continue
+        beats = sorted(by_time)
+        columns = {beat: i for i, beat in enumerate(beats)}
+        # Share each existing gap across the onset intervals it covers.
+        steps = [0.0] * (len(beats) - 1)
+        for line in timelines:
+            for (a, x), (b, y) in pairwise(line):
+                i, j = columns[a], columns[b]
+                for k in range(i, j):
+                    steps[k] = max(steps[k], (y.x - x.x) / (j - i))
+        if right <= left or not steps or min(steps) <= 0:
+            continue
+        # Keep the narrowest original gap when the union still has room for it.
+        width = right - left
+        minimum = min(y.x - x.x for m in measure for x, y in pairwise(m))
+        if min(steps) * width < minimum * sum(steps):
+            floor = min(minimum, width / len(steps))
+            surplus = [max(0.0, step - floor) for step in steps]
+            scale = (width - floor * len(steps)) / (sum(surplus) or 1)
+            steps = [floor + extra * scale for extra in surplus]
+        unit = width / sum(steps)
+        for beat, pos in zip(beats, accumulate(steps, initial=0.0), strict=True):
+            for item in by_time[beat]:
+                item.x = left + unit * pos

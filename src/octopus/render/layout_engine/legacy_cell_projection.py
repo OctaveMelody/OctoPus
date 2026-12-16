@@ -33,9 +33,12 @@ scale is at most one; anything else is left untouched.
 
 from __future__ import annotations
 
+from itertools import pairwise
+
 from ...model.model_normalize import MusicEvent
 from ...parser.ast import MusicTokenKind
 from ..core.layout_types import LayoutEvent
+from .shared_measure.slicing import row_barline_indices
 
 _BARLINE = "barline"
 _HIDDEN = "hidden"
@@ -47,24 +50,13 @@ _QUARTER = "quarter"
 _EIGHTH = "eighth"
 
 # Natural cell weight of the gap that follows an event, by class pair.
+_ATTACKS = (_DOTTED, _TIED, _QUARTER, _EIGHTH)
+_BEAT_STARTS = (*_ATTACKS, _REST, _TIED_REST)
 _CELL_WEIGHTS: dict[tuple[str, str], float] = {
-    (_DOTTED, _DOTTED): 50.0,
-    (_DOTTED, _TIED): 50.0,
-    (_DOTTED, _QUARTER): 50.0,
-    (_DOTTED, _EIGHTH): 50.0,
-    (_DOTTED, _REST): 50.0,
-    (_DOTTED, _TIED_REST): 50.0,
+    **{(_DOTTED, following): 50.0 for following in _BEAT_STARTS},
     (_DOTTED, _BARLINE): 47.5,
-    (_BARLINE, _DOTTED): 35.0,
-    (_BARLINE, _TIED): 35.0,
-    (_BARLINE, _QUARTER): 35.0,
-    (_BARLINE, _EIGHTH): 35.0,
-    (_BARLINE, _REST): 35.0,
-    (_BARLINE, _TIED_REST): 35.0,
-    (_TIED, _EIGHTH): 25.0,
-    (_TIED, _DOTTED): 25.0,
-    (_TIED, _TIED): 25.0,
-    (_TIED, _QUARTER): 25.0,
+    **{(_BARLINE, following): 35.0 for following in _BEAT_STARTS},
+    **{(_TIED, following): 25.0 for following in _ATTACKS},
     (_EIGHTH, _BARLINE): 35.0,
     (_EIGHTH, _TIED): 37.5,
     (_EIGHTH, _DOTTED): 37.5,
@@ -90,10 +82,6 @@ _MAX_SCALE = 1.0
 _NEUTRAL_DECORATIONS = frozenset({"p", "mp", "mf", "f", "ff", "fff"})
 
 
-def _event_code(event: MusicEvent) -> str:
-    return event.render_code or event.code or ""
-
-
 def _classify(event: MusicEvent) -> str | None:
     """Map an event onto its cell-model class, or ``None`` if unsupported."""
     kind = event.kind
@@ -115,14 +103,8 @@ def _classify(event: MusicEvent) -> str | None:
     return _QUARTER
 
 
-def _is_placeholder_hidden_rest(item: LayoutEvent) -> bool:
-    return (
-        item.event.index < 0 and item.event.kind == MusicTokenKind.HIDDEN_REST
-    )
-
-
 def _tied_forward(event: MusicEvent) -> bool:
-    return _event_code(event).rstrip().endswith("~")
+    return (event.render_code or event.code or "").rstrip().endswith("~")
 
 
 def _tie_group_end(row: list[LayoutEvent], start: int) -> int:
@@ -141,46 +123,25 @@ def _tie_group_end(row: list[LayoutEvent], start: int) -> int:
     return index
 
 
-def _row_measures(row: list[LayoutEvent]) -> list[list[int]]:
-    measures: list[list[int]] = []
-    current: list[int] = []
+def _classes(row: list[LayoutEvent]) -> list[str] | None:
+    """Admit only ordinary rows with neutral marks and pre-bar placeholders."""
+    if (len(row) < 4 or row[-1].event.kind != MusicTokenKind.BARLINE
+            or row[0].event.kind not in (MusicTokenKind.NOTE, MusicTokenKind.REST)):
+        return None
+    classes = []
     for index, item in enumerate(row):
-        current.append(index)
-        if item.event.kind == MusicTokenKind.BARLINE:
-            measures.append(current)
-            current = []
-    if current:
-        measures.append(current)
-    return measures
-
-
-def _row_supported(row: list[LayoutEvent]) -> bool:
-    """Whether this row's shape matches the oracle's cell-table assumptions.
-
-    Requires at least four events, a barline-terminated row starting with a
-    note or rest, every event classified into the weight table, only neutral
-    decorations, ordinary projection kind, and placeholder hidden rests only
-    directly before a barline (their insertion position).
-    """
-    if len(row) < 4 or row[-1].event.kind != MusicTokenKind.BARLINE:
-        return False
-    if row[0].event.kind not in (MusicTokenKind.NOTE, MusicTokenKind.REST):
-        return False
-    for index, item in enumerate(row):
-        if _is_placeholder_hidden_rest(item):
-            # Placeholders are inserted directly before a barline.
-            if index >= len(row) - 1:
-                return False
+        if item.event.index < 0 and item.event.kind == MusicTokenKind.HIDDEN_REST:
             if row[index + 1].event.kind != MusicTokenKind.BARLINE:
-                return False
-            continue
-        if item.projection_kind != "ordinary":
-            return False
-        if _classify(item.event) is None:
-            return False
-        if not frozenset(item.event.decorations) <= _NEUTRAL_DECORATIONS:
-            return False
-    return True
+                return None
+        elif item.projection_kind != "ordinary" or not _NEUTRAL_DECORATIONS.issuperset(
+            item.event.decorations
+        ):
+            return None
+        kind = _classify(item.event)
+        if kind is None:
+            return None
+        classes.append(kind)
+    return classes
 
 
 def reproject_legacy_cell_rows(
@@ -197,63 +158,45 @@ def reproject_legacy_cell_rows(
     for item in events:
         by_line.setdefault(item.line, []).append(item)
     rows: list[list[LayoutEvent]] = []
+    weights, reserves = [], []
+    # Index each measure once. Marks apply to all matching signatures including their own.
+    matches: dict[tuple[int, tuple[str, ...]], list[tuple[int, int]]] = {}
     for line in sorted(by_line):
         row = sorted(by_line[line], key=lambda item: item.slot)
-        if _row_supported(row):
-            rows.append(row)
-    if len(rows) < 2 or right - left <= 0:
+        types = _classes(row)
+        if types is None:
+            continue
+        try:
+            weights.append([_CELL_WEIGHTS[edge] for edge in pairwise(types)])
+        except KeyError:
+            return False
+        start = 0
+        for number, bar in enumerate(row_barline_indices(row)):
+            key = number, tuple(types[start:bar + 1])
+            matches.setdefault(key, []).append((len(rows), start))
+            start = bar + 1
+        rows.append(row)
+        reserves.append([0.0] * (len(row) - 1))
+    if len(rows) < 2 or right <= left:
         return False
 
-    classes: list[list[str]] = []
-    weights: list[list[float]] = []
-    measures: list[list[list[int]]] = []
-    for row in rows:
-        raw_classes = [_classify(item.event) for item in row]
-        cls: list[str] = [cls_item for cls_item in raw_classes if cls_item is not None]
-        if len(cls) != len(raw_classes):
-            return False
-        weights_row: list[float] = []
-        for prev_class, next_class in zip(cls, cls[1:], strict=False):
-            edge_weight = _CELL_WEIGHTS.get((prev_class, next_class))
-            if edge_weight is None:
-                return False
-            weights_row.append(edge_weight)
-        classes.append(cls)
-        weights.append(weights_row)
-        measures.append(_row_measures(row))
-
-    # Bracket-mark reservations, shared across rows with matching measure
-    # signatures (the reference indents both rows of a system identically).
-    reserves: list[list[float]] = [[0.0] * (len(row) - 1) for row in rows]
     mark_count = 0
-    for row_index, row in enumerate(rows):
-        for index, item in enumerate(row):
-            if item.event.grace_reservation <= 0 or index == 0:
-                continue
-            mark_count += 1
-            measure_positions = measures[row_index]
-            measure_position = next(
-                position
-                for position, members in enumerate(measure_positions)
-                if index in members
-            )
-            column = measure_positions[measure_position].index(index)
-            signature = tuple(classes[row_index][i] for i in measure_positions[measure_position])
-            tied_mark = _tied_forward(item.event)
-            # Self-inclusive on purpose: other_index == row_index applies the
-            # reserve to the mark's own row as well (module docstring caveat).
-            for other_index, other_row in enumerate(rows):
-                other_members = measures[other_index][measure_position]
-                if tuple(classes[other_index][i] for i in other_members) != signature:
+    for (_, signature), members in matches.items():
+        for i, start in members:
+            for col in range(len(signature)):
+                item = rows[i][start + col]
+                if item.event.grace_reservation <= 0 or start + col == 0:
                     continue
-                if column >= len(other_members) or other_members[column] == 0:
-                    continue
-                target = other_members[column]
-                reserves[other_index][target - 1] += _MARK_RESERVE
-                if tied_mark:
-                    group_end = _tie_group_end(other_row, target)
-                    if group_end < len(other_row) - 1:
-                        reserves[other_index][group_end] -= _MARK_RESERVE
+                mark_count += 1
+                for j, other_start in members:
+                    target = other_start + col
+                    if not target:
+                        continue
+                    reserves[j][target - 1] += _MARK_RESERVE
+                    if _tied_forward(item.event):
+                        end = _tie_group_end(rows[j], target)
+                        if end < len(rows[j]) - 1:
+                            reserves[j][end] -= _MARK_RESERVE
 
     system_weight = max(sum(row_weights) + _ABSORBER_EXTRA for row_weights in weights)
     offset = _BASE_OFFSET + _MARK_RESERVE * mark_count

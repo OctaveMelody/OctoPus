@@ -6,6 +6,7 @@ from collections import defaultdict
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
+from ..shared_measure.slicing import measure_barline_indices
 
 # Reserve releases derived from the Edelweiss - Choir parallel-refrain pages
 # (pages where four voices carry the same eight-measure refrain).  The opening
@@ -66,17 +67,9 @@ def _parallel_refrain_indices(
         or any(row[-1].event.code != "|" for row in rows)
     ):
         return None
-    bar_indices_by_row = [
-        tuple(
-            index
-            for index, item in enumerate(row)
-            if item.event.kind == MusicTokenKind.BARLINE
-        )
-        for row in rows
-    ]
-    if len(set(bar_indices_by_row)) != 1 or len(bar_indices_by_row[0]) != 8:
+    bar_indices, *others = measure_barline_indices(rows)
+    if len(bar_indices) != 8 or any(other != bar_indices for other in others):
         return None
-    bar_indices = bar_indices_by_row[0]
     opening_note_index = bar_indices[0] - 1
     final_note_index = bar_indices[-2] + 1
     if (

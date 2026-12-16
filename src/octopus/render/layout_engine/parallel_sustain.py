@@ -15,49 +15,20 @@ def align_parallel_sustain_sentinel_rows(events: list[LayoutEvent]) -> None:
     for item in events:
         rows_by_line[item.line].append(item)
     rows = list(rows_by_line.values())
-    if (
-        len(rows) != 4
-        or len({len(row) for row in rows}) != 1
-        or any(row[-1].event.code != "|j" for row in rows)
+    if len(rows) != 4 or len({len(r) for r in rows}) != 1 or any(
+        r[-1].event.code != "|j" for r in rows
     ):
         return
-    bar_indices = {
-        tuple(
-            index for index, item in enumerate(row) if item.event.kind == MusicTokenKind.BARLINE
-        )
-        for row in rows
-    }
-    if len(bar_indices) != 1:
+    # One differing column of one sustain and three sentinels also proves bar alignment.
+    kinds = [tuple(item.event.kind for item in col) for col in zip(*rows, strict=True)]
+    differences = [col for col in kinds if len(set(col)) > 1]
+    if len(differences) != 1:
         return
-    differing_indices = [
-        index
-        for index in range(len(rows[0]))
-        if len({row[index].event.kind for row in rows}) > 1
-    ]
-    if len(differing_indices) != 1:
+    column = differences[0]
+    if column.count(MusicTokenKind.EXTENSION) != 1 or column.count(MusicTokenKind.HIDDEN_REST) != 3:
         return
-    sentinel_index = differing_indices[0]
-    authority_rows = [
-        row
-        for row in rows
-        if row[sentinel_index].event.kind == MusicTokenKind.EXTENSION
-    ]
-    sentinel_rows = [
-        row
-        for row in rows
-        if row[sentinel_index].event.kind == MusicTokenKind.HIDDEN_REST
-    ]
-    if len(authority_rows) != 1 or len(sentinel_rows) != 3:
-        return
-    authority = authority_rows[0]
-    for row in sentinel_rows:
-        if any(
-            item.event.kind != owner.event.kind
-            for index, (item, owner) in enumerate(zip(row, authority, strict=True))
-            if index != sentinel_index
-        ):
-            return
-    for row in sentinel_rows:
+    authority = rows[column.index(MusicTokenKind.EXTENSION)]
+    for row in rows:
         for item, owner in zip(row, authority, strict=True):
             item.x = owner.x
 

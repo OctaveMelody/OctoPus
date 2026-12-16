@@ -118,6 +118,12 @@ def project_short_plain_rows(
         }) > 1:
             continue
         grid = natural_layout(analyzed)
+        # Upstream keeps short lines at their natural beat spacing below 63% of the span.
+        if multi_voice and any(i.event.duration_slashes for row in group for i in row):
+            if grid.end_offset >= 0.63 * (right - left) or any(
+                i.projection_kind != "ordinary" for row in group for i in row
+            ):
+                continue
         bar_counts = [
             sum(item.event.kind == MusicTokenKind.BARLINE for item in row) for row in group
         ]
@@ -200,7 +206,7 @@ def _plain_row(row: list[LayoutEvent], *, multi_voice: bool) -> bool:
             }
             or (item.block is not None and not (multi_voice and item.block == "bz-tail"))
             or is_synthetic_hidden_rest_placeholder(item.event)
-            or item.event.duration_slashes or item.event.accidental
+            or (item.event.duration_slashes and not multi_voice) or item.event.accidental
             or any(
                 "decoration" not in role and ":slur:" not in role
                 for role in item.event.construct_roles
