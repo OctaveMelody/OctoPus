@@ -1,4 +1,4 @@
-"""Shared-measure policy normalization and reserve arithmetic."""
+"""Shared-measure reserve arithmetic."""
 
 from __future__ import annotations
 
@@ -7,24 +7,7 @@ from collections.abc import Sequence
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
 from ..width_partition import is_terminal_non_ykh_reserve_event
-from .models import MeasureSlice, SharedMeasurePolicies
-
-
-def normalize_shared_measure_policies(
-    row_count: int,
-    punctuation_indices_by_row: Sequence[frozenset[int]] | None,
-    terminal_punctuation_by_row: Sequence[bool] | None,
-    skip_indices_by_row: Sequence[frozenset[int]] | None,
-    skip_connector_indices_by_row: Sequence[frozenset[int]] | None,
-) -> SharedMeasurePolicies:
-    """Materialize optional policy vectors with the historical empty defaults."""
-    empty: tuple[frozenset[int], ...] = (frozenset(),) * row_count
-    return SharedMeasurePolicies(
-        tuple(punctuation_indices_by_row or empty),
-        tuple(terminal_punctuation_by_row or (False,) * row_count),
-        tuple(skip_indices_by_row or empty),
-        tuple(skip_connector_indices_by_row or empty),
-    )
+from .models import MeasureSlice
 
 
 def find_punctuation_reserve(
@@ -62,15 +45,6 @@ def apply_target_connector_reserve(
         target_slice.end,
         tuple(updated[target_slice.start : target_slice.end]),
     )
-
-
-def target_total_and_deficit(
-    target_widths: Sequence[float],
-    current_widths: Sequence[float],
-) -> tuple[float, float]:
-    """Return the target total and current row's deficit against it."""
-    target_total = sum(target_widths)
-    return target_total, target_total - sum(current_widths)
 
 
 def allocate_shared_measure_deficit(
@@ -141,8 +115,6 @@ __all__ = [
     "allocate_shared_measure_deficit",
     "apply_target_connector_reserve",
     "find_punctuation_reserve",
-    "normalize_shared_measure_policies",
     "release_partial_boundary_reserves",
-    "target_total_and_deficit",
     "transfer_terminal_cap_excess",
 ]
