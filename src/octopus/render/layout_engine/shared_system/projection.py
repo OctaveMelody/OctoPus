@@ -7,16 +7,12 @@ from math import fsum
 
 from octopus.render.core.layout_types import LayoutEvent, PageMetrics
 from octopus.render.layout_engine.grid.beat_grid import GridEventKey
-from octopus.render.layout_engine.grid.shared_grid_policies import (
-    synthetic_hidden_rest_pre_barline_release_index,
-    uses_compound_tied_grace_beat_expiry,
-    uses_widest_compound_lyric_denominator,
-)
 from octopus.render.layout_engine.hidden.hidden_streams import event_duration_fraction
 from octopus.render.layout_engine.rows.projection import project_interval_prefix
 from octopus.render.layout_engine.spacing.system_spacing import VOICE_GROUP_GUTTER
 
 from ....parser.ast import MusicTokenKind
+from ..grid.shared_grid_policies import synthetic_hidden_rest_pre_barline_release_index
 from .dsb_continuation_widths import compute_dsb_continuation_widths
 from .dsb_gap_reserves import apply_dsb_gap_reserves
 from .dsb_multiblock_widths import hook_grid_rejected
@@ -71,17 +67,12 @@ def build_shared_projection_plan(
         authority = next(i for i, r in enumerate(rows) if r[0].x != request.left)
         if pickup := reconciled_widths[authority]:
             leading_pickup_slot_width = pickup[0]
-    uses_compound_tied_grace_expiry = uses_compound_tied_grace_beat_expiry(
-        rows,
-        uses_primary_lyric_parallel_grid=policy.uses_primary_lyric_parallel_grid,
-        uses_compound_aligned_two_voice_lyric_grid=(
-            policy.uses_compound_aligned_two_voice_lyric_grid
-        ),
-    )
+    primary = policy.uses_primary_lyric_parallel_grid
+    compound = policy.uses_compound_aligned_two_voice_lyric_grid
     grace_timeline, grace_adjustment = shared_grace_plan(
         rows,
         request.shared_grace_raw,
-        tied_expiry_beat=Fraction(3, 2) if uses_compound_tied_grace_expiry else None,
+        tied_expiry_beat=Fraction(3, 2) if primary and compound else None,
     )
     fixed_grace_width = sum(reserve.width for reserve in grace_timeline)
     profile_denominators = tuple(
@@ -95,18 +86,9 @@ def build_shared_projection_plan(
         )
         for denominator_row_widths, profile in zip(reconciled_widths, profiles, strict=True)
     )
-    uses_widest_compound_denominator = uses_widest_compound_lyric_denominator(
-        rows,
-        profile_denominators,
-        uses_primary_lyric_parallel_grid=policy.uses_primary_lyric_parallel_grid,
-        uses_compound_aligned_two_voice_lyric_grid=(
-            policy.uses_compound_aligned_two_voice_lyric_grid
-        ),
-    )
-    primary = policy.uses_primary_lyric_parallel_grid
     denominator = (
         profile_denominators[0]
-        if primary and not uses_widest_compound_denominator
+        if primary and not compound
         else max(profile_denominators, default=0.0)
     )
     denominator -= grace_adjustment
@@ -117,8 +99,7 @@ def build_shared_projection_plan(
             item.block == "dsb-placeholder" for row in rows for item in row
         )
     if (
-        policy.uses_compound_aligned_two_voice_lyric_grid
-        and not grace_timeline
+        compound and not grace_timeline
         and any(
             {index, index + 1} <= skip_indices
             and any(

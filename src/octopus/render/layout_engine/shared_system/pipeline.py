@@ -4,14 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from fractions import Fraction
-from types import MappingProxyType
 
 from octopus.render.core.layout_types import LayoutEvent, PageMetrics
 from octopus.render.layout_engine.grid.beat_grid import TIMED_KINDS
 from octopus.render.layout_engine.grid.shared_grid_policies import (
     singing_rows,
-    uses_compound_dual_verse_lyric_profile_grid,
-    uses_compound_dual_verse_terminal_reserve_grid,
+    uses_four_beat_refinement_grid,
     uses_lyric_unequal_slot_duration_grid,
     uses_two_voice_single_lyric_event_swap_grid,
     uses_two_voice_terminal_duration_swap_grid,
@@ -24,10 +22,9 @@ from octopus.render.layout_engine.rows.sparse_projection import (
 )
 
 from ....parser.ast import MusicTokenKind
-from ..rows.row_signatures import shared_measure_durations_match
 from ..streams import full_measure_beats as _full_measure_beats
 from .admission import admit_shared_system
-from .authority import build_shared_authority_state
+from .authority import resolve_profile_widths
 from .classification import classify_shared_system
 from .grid_projection_plans import (
     build_dsb_shadow_grid_projection_plan,
@@ -37,8 +34,7 @@ from .models import (
     SharedProjectionPolicy,
     SharedSystemRequest,
 )
-from .post_authority import apply_post_authority_reserves
-from .profile_harmonization import prepare_shared_profiles
+from .profile_building import build_shared_raw_profiles
 from .projection import (
     SharedProjectionPlan,
     SharedProjectionRequest,
@@ -46,7 +42,6 @@ from .projection import (
     project_shared_system,
     relative_origin_offset,
 )
-from .terminal import apply_terminal_reserve_policies
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,7 +70,7 @@ def run_shared_system_pipeline(
     if _eligible_for_grid_owned_projection(rows, left=left, time_sig=metrics.time_sig):
         # Interior spacers reserve width without consuming playback time.
         direct = len(rows) >= 4 or (
-            shared_measure_durations_match(rows)
+            classification.durations_match
             and not any(i.event.kind == MusicTokenKind.HIDDEN_REST for row in rows for i in row)
         )
         if not direct and len(rows) == 2:
@@ -93,19 +88,7 @@ def run_shared_system_pipeline(
                 project_shared_system(plan)
                 return plan
 
-    # Only the profile and temporary paths need silent entries in their maps.
-    voices = {row[0].voice for row in rows}
-    admission = replace(
-        admission,
-        lyric_text_by_voice=MappingProxyType({
-            v: admission.lyric_text_by_voice.get(v, MappingProxyType({})) for v in voices
-        }),
-        lyric_gap_by_voice=MappingProxyType({
-            v: admission.lyric_gap_by_voice.get(v, MappingProxyType({})) for v in voices
-        }),
-    )
     lyrics = admission.lyric_text_by_voice
-    grid_lyrics = request.system.grid_lyric_text_by_voice or lyrics
     plan = build_dsb_shadow_grid_projection_plan(
         rows=rows,
         hidden_events=tuple(request.system.hidden_events),
@@ -118,65 +101,26 @@ def run_shared_system_pipeline(
         project_shared_system(plan)
         return plan
 
-    visible = list(classification.visible_lyric_rows)
-    dual_verse = uses_compound_dual_verse_lyric_profile_grid(
-        rows,
-        visible,
-        uses_primary_dual_verse_compound_grid=classification.uses_primary_dual_verse_compound_grid,
-        grid_lyric_text_by_voice=grid_lyrics,
-    )
-    if dual_verse:
-        lyrics = {row[0].voice: grid_lyrics.get(row[0].voice, {}) for row in rows}
-        admission = replace(admission, lyric_text_by_voice=lyrics)
-    preserve_terminal = uses_compound_dual_verse_terminal_reserve_grid(
-        rows, uses_compound_dual_verse_lyric_profile_grid=dual_verse
-    )
-    raw, profiles = prepare_shared_profiles(
-        admission, classification, metrics=metrics, left=left
-    )
+    if classification.uses_primary_dual_verse_compound_grid and classification.same_rhythm:
+        primary = grid_lyrics.get(rows[0][0].voice, {})
+        if any(any(texts[1:]) for texts in primary.values()):
+            lyrics = {row[0].voice: grid_lyrics.get(row[0].voice, {}) for row in rows}
+            admission = replace(admission, lyric_text_by_voice=lyrics)
+    raw = build_shared_raw_profiles(admission, classification, metrics=metrics, left=left)
     policy = raw.policy
-    authority = build_shared_authority_state(
-        rows,
-        profiles,
-        metrics=metrics,
-        left=left,
-        lyric_text_by_voice=lyrics,
-        primary_system_verse_count=primary_system_verse_count,
-        raw=raw,
-        classification=classification,
-        preserve_compound_dual_verse_terminal_reserve=preserve_terminal,
-    )
-    profiles, widths = authority.profiles, authority.reconciled_widths
-    profiles, widths = apply_post_authority_reserves(
-        rows,
-        profiles,
-        raw,
-        widths,
-        metrics=metrics,
-        left=left,
-        lyric_text_by_voice=lyrics,
-        classification=classification,
-        authority=authority,
-    )
-    profiles, widths = apply_terminal_reserve_policies(
-        rows,
-        profiles,
-        list(raw.profiles),
-        widths,
-        visible_lyric_profile_indices=authority.visible_indices,
-        uses_merged_four_row_grid=admission.uses_merged_four_row_grid,
-        uses_compact_four_voice_grid=policy.uses_compact_four_voice_grid,
+    profiles, widths, parallel = resolve_profile_widths(
+        rows, raw, admission, classification, metrics, left, primary_system_verse_count,
     )
     projection_policy = SharedProjectionPolicy(
         mixed_origin_four_voice_grid=admission.mixed_origin_four_voice_grid,
-        uses_primary_lyric_parallel_grid=authority.uses_primary_lyric_parallel_grid,
+        uses_primary_lyric_parallel_grid=parallel,
         uses_compound_aligned_two_voice_lyric_grid=(
             policy.uses_compound_aligned_two_voice_lyric_grid
         ),
         uses_compact_four_voice_grid=policy.uses_compact_four_voice_grid,
         uses_shared_first_onset_grace_anchor=admission.uses_shared_first_onset_grace_anchor,
         first_onset_grace_anchor_width=admission.first_onset_grace_anchor_width,
-        uses_four_beat_refinement_grid=authority.uses_four_beat_refinement_grid,
+        uses_four_beat_refinement_grid=uses_four_beat_refinement_grid(rows),
     )
     plan = build_shared_projection_plan(
         SharedProjectionRequest(

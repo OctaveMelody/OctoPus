@@ -49,13 +49,12 @@ class SharedSystemAdmission:
 @dataclass(frozen=True, slots=True)
 class SharedSystemClassification:
     visible_lyric_rows: tuple[bool, ...]
-    dual_verse_ascii_authority_indices: tuple[int, ...]
-    multi_voice_ascii_authority_indices: tuple[int, ...]
+    same_rhythm: bool
+    durations_match: bool
+    ascii_row: int | None
     shared_leading_accidental_reserve: float
     uses_directive_origin_grid: bool
     uses_unequal_slot_duration_grid: bool
-    uses_two_voice_dual_verse_ascii_grid: bool
-    uses_multi_voice_ascii_mixed_rhythm_grid: bool
     uses_primary_compound_beat_grid: bool
     uses_primary_dual_verse_compound_grid: bool
 

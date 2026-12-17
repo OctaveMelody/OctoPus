@@ -20,8 +20,6 @@ from ..reserves.compound_reserves import (
 )
 from ..rows.row_signatures import (
     row_lyric_profiles,
-    shared_measure_durations_match,
-    shared_row_rhythm_signature,
 )
 from ..streams import uses_compound_meter
 from .models import SharedSystemAdmission, SharedSystemClassification
@@ -46,6 +44,7 @@ class SharedRawProfilePolicy:
 @dataclass(frozen=True)
 class SharedRawProfiles:
     profiles: tuple[LegacyIntrinsicProfile, ...]
+    visible_indices: tuple[int, ...]
     punctuation_indices_by_row: tuple[frozenset[int], ...]
     terminal_punctuation_by_row: tuple[bool, ...]
     skip_indices_by_row: tuple[frozenset[int], ...]
@@ -63,9 +62,11 @@ def build_shared_raw_profiles(
     rows = list(admission.rows)
     lyrics = admission.lyric_text_by_voice
     # Compound dual verses can replace the admitted lyric map after classification.
-    both_sing = len(rows) == 2 and all(
-        any(map(any, row_lyric_profiles(row, lyrics.get(row[0].voice, {})))) for row in rows
+    visible = tuple(
+        i for i, row in enumerate(rows)
+        if any(map(any, row_lyric_profiles(row, lyrics.get(row[0].voice, {}))))
     )
+    both_sing = len(rows) == len(visible) == 2
     policy = SharedRawProfilePolicy(
         row_count=len(rows),
         uses_five_measure_grid=len(rows) >= 4 and all(
@@ -75,11 +76,11 @@ def build_shared_raw_profiles(
         uses_shifted_voice_grid=uses_shifted_voice_measure_grid(rows),
         uses_compact_four_voice_grid=len(rows) == 4 and left == 83.0,
         uses_parallel_two_voice_lyric_grid=(
-            both_sing and len({shared_row_rhythm_signature(row) for row in rows}) == 1
+            both_sing and classification.same_rhythm
         ),
         uses_compound_aligned_two_voice_lyric_grid=(
             len(rows) == 2 and uses_compound_meter(metrics.time_sig)
-            and shared_measure_durations_match(rows)
+            and classification.durations_match
             and (both_sing or uses_single_lyric_compound_grid(
                 rows, list(classification.visible_lyric_rows)
             ))
@@ -100,6 +101,7 @@ def build_shared_raw_profiles(
         for index, row in enumerate(rows)
     ]
     return SharedRawProfiles(
+        visible_indices=visible,
         profiles=tuple(r[0] for r in results),
         punctuation_indices_by_row=tuple(r[1] for r in results),
         terminal_punctuation_by_row=tuple(r[2] for r in results),

@@ -11,7 +11,6 @@ from octopus.render.core.layout_types import LayoutEvent
 from octopus.render.layout_engine.hidden.hidden_streams import event_duration_fraction
 from octopus.render.layout_engine.rows.row_signatures import (
     shared_measure_durations_match,
-    shared_row_rhythm_signature,
 )
 from octopus.render.layout_engine.visibility import is_synthetic_hidden_rest_placeholder
 
@@ -39,82 +38,6 @@ def uses_four_beat_refinement_grid(rows: Rows) -> bool:
         if fine and coarse:
             return True
     return False
-
-
-def uses_widest_compound_lyric_denominator(
-    rows: Rows,
-    profile_denominators: Sequence[float],
-    *,
-    uses_primary_lyric_parallel_grid: bool,
-    uses_compound_aligned_two_voice_lyric_grid: bool,
-) -> bool:
-    """An aligned compound sibling can widen the denominator without changing the steps."""
-    return (
-        uses_primary_lyric_parallel_grid
-        and uses_compound_aligned_two_voice_lyric_grid
-        and len(rows) == 2
-        and len(profile_denominators) == 2
-        and profile_denominators[1] > profile_denominators[0]
-    )
-
-
-def uses_compound_tied_grace_beat_expiry(
-    rows: Rows,
-    *,
-    uses_primary_lyric_parallel_grid: bool,
-    uses_compound_aligned_two_voice_lyric_grid: bool,
-) -> bool:
-    """Aligned primary-only compound lyrics expire tied grace on the next beat."""
-    return (
-        uses_primary_lyric_parallel_grid
-        and uses_compound_aligned_two_voice_lyric_grid
-        and len(rows) == 2
-        and shared_measure_durations_match(rows)
-        and len({shared_row_rhythm_signature(row) for row in rows}) == 1
-    )
-
-
-def uses_compound_dual_verse_lyric_profile_grid(
-    rows: Rows,
-    visible_lyric_rows: Sequence[bool],
-    *,
-    uses_primary_dual_verse_compound_grid: bool,
-    grid_lyric_text_by_voice: VoiceLyrics,
-) -> bool:
-    """Only an aligned compound pair may substitute all verses for the first-verse map."""
-    if (
-        not uses_primary_dual_verse_compound_grid
-        or len(rows) != 2
-        or list(visible_lyric_rows) != [True, False]
-        or not shared_measure_durations_match(rows)
-        or len({shared_row_rhythm_signature(row) for row in rows}) != 1
-    ):
-        return False
-    primary_voice = rows[0][0].voice
-    return any(
-        len(texts) >= 2 and any(texts[1:])
-        for texts in grid_lyric_text_by_voice.get(primary_voice, {}).values()
-    )
-
-
-def uses_compound_dual_verse_terminal_reserve_grid(
-    rows: Rows,
-    *,
-    uses_compound_dual_verse_lyric_profile_grid: bool,
-) -> bool:
-    """Return whether a dual-verse owner keeps its continuation terminal reserve."""
-    return (
-        uses_compound_dual_verse_lyric_profile_grid
-        and len(rows) == 2
-        and all(row[-1].event.code == "|y" for row in rows)
-        and all(
-            row[-2].event.kind in _PITCHED
-            and ")" in row[-2].event.code
-            and "ykh" not in row[-2].event.decorations
-            for row in rows
-        )
-        and len({row[-2].event.code for row in rows}) == 1
-    )
 
 
 def singing_rows(rows: Rows, lyrics: VoiceLyrics) -> tuple[bool, ...]:
