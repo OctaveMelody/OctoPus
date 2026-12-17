@@ -27,7 +27,6 @@ from ....parser.ast import MusicTokenKind
 from ..rows.row_signatures import shared_measure_durations_match
 from ..streams import full_measure_beats as _full_measure_beats
 from .admission import admit_shared_system
-from .alternating_union import apply_alternating_four_voice_policies
 from .authority import build_shared_authority_state
 from .classification import classify_shared_system
 from .grid_projection_plans import (
@@ -168,13 +167,8 @@ def run_shared_system_pipeline(
         uses_merged_four_row_grid=admission.uses_merged_four_row_grid,
         uses_compact_four_voice_grid=policy.uses_compact_four_voice_grid,
     )
-    profiles, widths = apply_alternating_four_voice_policies(
-        rows, profiles, widths, visible_lyric_rows=visible, time_sig=metrics.time_sig
-    )
     projection_policy = SharedProjectionPolicy(
         mixed_origin_four_voice_grid=admission.mixed_origin_four_voice_grid,
-        uses_primary_modified_ending_grid=authority.uses_primary_modified_ending_grid,
-        uses_primary_parallel_voice_denominator=authority.uses_primary_parallel_voice_denominator,
         uses_primary_lyric_parallel_grid=authority.uses_primary_lyric_parallel_grid,
         uses_compound_aligned_two_voice_lyric_grid=(
             policy.uses_compound_aligned_two_voice_lyric_grid

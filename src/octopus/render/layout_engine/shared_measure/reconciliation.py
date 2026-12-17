@@ -102,11 +102,7 @@ def reconcile_shared_measure_voice_widths(
     ):
         replacement[current_interval] += deficit
     elif extra == 0 and (
-        rests_only
-        and (
-            context.uses_primary_spanning_hook_grid
-            or target_row[target_content_start].event.duration_dots
-        )
+        rests_only and target_row[target_content_start].event.duration_dots
         or target_row[target_content_start].event.duration_dots
         and current_content_start + 1 < current_end
         and current_row[current_content_start + 1].event.kind == Kind.EXTENSION
@@ -114,9 +110,6 @@ def reconcile_shared_measure_voice_widths(
         and dotted
         and source[-1].kind == Kind.HIDDEN_REST
         or [e.accidental for e in source if e.accidental is not None] == ["$", "="]
-        or context.uses_primary_parallel_voice_denominator
-        and any(e.duration_dots for e in source)
-        and not any(e.duration_dots for e in events)
     ):
         replacement = list(target)
     elif len(events) == 2 and events[0].duration_dots and len(source) >= 4:
@@ -195,8 +188,6 @@ def reconcile_shared_measure_widths(
     skip_connector_indices_by_row: list[frozenset[int]] | None = None,
     uses_shifted_voice_grid: bool = False,
     uses_compact_four_voice_grid: bool = False,
-    uses_primary_spanning_hook_grid: bool = False,
-    uses_primary_parallel_voice_denominator: bool = False,
     allows_partial_boundaries: bool = False,
     allows_shorter_measure_projection: bool = False,
     natural_measure_widths: Sequence[float] | None = None,
@@ -218,8 +209,6 @@ def reconcile_shared_measure_widths(
     dedicated = (
         uses_shifted_voice_grid
         or uses_compact_four_voice_grid
-        or uses_primary_spanning_hook_grid
-        or uses_primary_parallel_voice_denominator
         or allows_partial_boundaries
         or allows_shorter_measure_projection
         or natural_measure_widths is not None
@@ -278,8 +267,6 @@ def reconcile_shared_measure_widths(
                 skip_indices_by_row=policies.skip_indices_by_row,
                 uses_shifted_voice_grid=uses_shifted_voice_grid,
                 uses_compact_four_voice_grid=uses_compact_four_voice_grid,
-                uses_primary_spanning_hook_grid=uses_primary_spanning_hook_grid,
-                uses_primary_parallel_voice_denominator=uses_primary_parallel_voice_denominator,
                 allows_partial_boundaries=allows_partial_boundaries,
                 allows_shorter_measure_projection=allows_shorter_measure_projection,
                 terminal_cap=profiles[v].raw_terminal_width,

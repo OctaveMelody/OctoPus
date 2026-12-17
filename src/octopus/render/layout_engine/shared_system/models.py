@@ -53,10 +53,7 @@ class SharedSystemClassification:
     multi_voice_ascii_authority_indices: tuple[int, ...]
     shared_leading_accidental_reserve: float
     uses_directive_origin_grid: bool
-    uses_lyricless_four_voice_grid: bool
-    uses_alternating_cjk_four_voice_grid: bool
     uses_unequal_slot_duration_grid: bool
-    uses_single_authority_four_voice_grid: bool
     uses_two_voice_dual_verse_ascii_grid: bool
     uses_multi_voice_ascii_mixed_rhythm_grid: bool
     uses_primary_compound_beat_grid: bool
@@ -68,8 +65,6 @@ class SharedProjectionPolicy:
     """Immutable projection policy values assembled from semantic owners."""
 
     mixed_origin_four_voice_grid: bool = False
-    uses_primary_modified_ending_grid: bool = False
-    uses_primary_parallel_voice_denominator: bool = False
     uses_primary_lyric_parallel_grid: bool = False
     uses_compound_aligned_two_voice_lyric_grid: bool = False
     uses_compact_four_voice_grid: bool = False

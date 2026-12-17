@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from ....parser.ast import MusicTokenKind
 from ..grid.shared_grid_policies import (
-    uses_alternating_four_voice_lyric_grid,
     uses_lyric_unequal_slot_duration_grid,
     uses_single_lyric_unequal_slot_duration_grid,
     uses_two_voice_four_measure_compound_event_swap_grid,
@@ -61,9 +60,6 @@ def classify_shared_system(
     )
     uses_lyricless_four_voice_grid = (
         len(rows) == 4 and not any(visible_lyric_rows) and same_length and common_grid
-    )
-    uses_alternating_cjk_four_voice_grid = uses_alternating_four_voice_lyric_grid(
-        rows, visible_lyric_rows
     )
     uses_unequal_slot_duration_grid = (
         request.system_row_count == 2
@@ -157,10 +153,7 @@ def classify_shared_system(
         multi_voice_ascii_authority_indices=tuple(ascii_authority_indices),
         shared_leading_accidental_reserve=shared_leading_accidental_reserve,
         uses_directive_origin_grid=uses_directive_origin_grid,
-        uses_lyricless_four_voice_grid=uses_lyricless_four_voice_grid,
-        uses_alternating_cjk_four_voice_grid=uses_alternating_cjk_four_voice_grid,
         uses_unequal_slot_duration_grid=uses_unequal_slot_duration_grid,
-        uses_single_authority_four_voice_grid=uses_single_authority_four_voice_grid,
         uses_two_voice_dual_verse_ascii_grid=uses_two_voice_dual_verse_ascii_grid,
         uses_multi_voice_ascii_mixed_rhythm_grid=uses_multi_voice_ascii_mixed_rhythm_grid,
         uses_primary_compound_beat_grid=uses_primary_compound_beat_grid,

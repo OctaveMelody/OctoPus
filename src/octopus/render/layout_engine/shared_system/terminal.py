@@ -11,8 +11,6 @@ from ..reserves.interval_reserves import (
     allocate_continuation_boundary_reserve,
 )
 from ..rows.refined_projection import project_refined_shared_measure_widths
-from .accidental_alignment import restore_open_ending_accidental_onset_reserve
-from .parallel_refrain import apply_parallel_refrain_reserves
 
 
 def apply_terminal_reserve_policies(
@@ -46,8 +44,7 @@ def apply_terminal_reserve_policies(
                 final_bar_width=owner.final_bar_width,
                 denominator_adjustment=owner.denominator_adjustment,
             )
-    widths = restore_open_ending_accidental_onset_reserve(rows, widths)
-    return profiles, apply_parallel_refrain_reserves(rows, widths)
+    return profiles, widths
 
 
 __all__ = ["apply_terminal_reserve_policies"]

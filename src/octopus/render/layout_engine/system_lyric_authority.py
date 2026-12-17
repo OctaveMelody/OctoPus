@@ -12,7 +12,6 @@ from .lyrics.lyric_selection import is_supported_legacy_lyric_line
 from .lyrics.lyrics import _legacy_lyric_text_by_event, _single_voice_owner_by_line
 from .rows.row_signatures import shared_row_rhythm_signature
 from .shared_measure.slicing import row_barline_indices
-from .shared_system.parallel_refrain import uses_parallel_refrain_rows
 from .streams import uses_compound_meter
 from .system_state import _SystemLayoutState
 
@@ -86,11 +85,7 @@ def _collect_system_lyric_authorities(
         ),
     )
     left = state.system_note_start_x
-    shared = (
-        bilingual
-        or any(item.x < left for item in events)
-        or (verses >= 2 and uses_parallel_refrain_rows(rows))
-    )
+    shared = bilingual or any(item.x < left for item in events)
     texts = state.shared_lyric_text_by_voice
     gaps = state.shared_lyric_gap_by_voice
     if bilingual:

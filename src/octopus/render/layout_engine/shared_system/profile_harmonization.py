@@ -4,11 +4,10 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from ...core.layout_types import LayoutEvent, PageMetrics
-from ..intrinsic.builder import _has_single_cjk_lyric_anchor, build_legacy_intrinsic_profile
+from ...core.layout_types import PageMetrics
+from ..intrinsic.builder import build_legacy_intrinsic_profile
 from ..profile_widths import share_matching_measure_profile_widths
 from ..profiles import LegacyIntrinsicProfile
-from ..rows.row_signatures import row_lyric_profiles
 from .models import SharedSystemAdmission, SharedSystemClassification
 from .profile_building import SharedRawProfiles, build_shared_raw_profiles
 
@@ -23,7 +22,6 @@ def prepare_shared_profiles(
     rows = list(admission.rows)
     raw = build_shared_raw_profiles(admission, classification, metrics=metrics, left=left)
     profiles = list(raw.profiles)
-    lyrics = admission.lyric_text_by_voice
 
     def compact(index: int) -> LegacyIntrinsicProfile:
         profile = build_legacy_intrinsic_profile(
@@ -35,14 +33,6 @@ def prepare_shared_profiles(
             widths[-1] += reserve
         return replace(profile, interval_widths=tuple(widths))
 
-    if classification.uses_alternating_cjk_four_voice_grid:
-        for v, row in enumerate(rows):
-            texts = row_lyric_profiles(row, lyrics.get(row[0].voice, {}))
-            widths = list(profiles[v].interval_widths)
-            for i in range(min(len(widths), len(row) - 1)):
-                if _has_single_cjk_lyric_anchor(tuple(texts[i])):
-                    widths[i] += metrics.lyric_size / 2.0
-            profiles[v] = replace(profiles[v], interval_widths=tuple(widths))
     mixed = None
     if admission.mixed_origin_four_voice_grid:
         mixed = next(i for i, row in enumerate(rows) if row[0].x != left)
@@ -50,33 +40,7 @@ def prepare_shared_profiles(
     profiles = share_matching_measure_profile_widths(rows, profiles)
     if mixed is not None:
         profiles[mixed] = mixed_profile
-    if raw.policy.uses_parallel_two_voice_lyric_grid:
-        _transfer_parallel_accidental_excess(rows, profiles, list(raw.profiles))
     return raw, profiles
-
-
-def _transfer_parallel_accidental_excess(
-    rows: list[list[LayoutEvent]],
-    profiles: list[LegacyIntrinsicProfile],
-    raw_profiles: list[LegacyIntrinsicProfile],
-) -> None:
-    # The caller has already established two voices with identical rhythm signatures.
-    for v, row in enumerate(rows):
-        adjusted = list(profiles[v].interval_widths)
-        sibling = rows[1 - v]
-        for i, item in enumerate(row[:-2]):
-            other = sibling[i].event
-            if (
-                item.event.accidental is None
-                and other.accidental is not None
-                and other.duration_slashes
-                and i + 1 < len(adjusted)
-            ):
-                excess = adjusted[i] - raw_profiles[v].interval_widths[i]
-                if excess > 0:
-                    adjusted[i] -= excess
-                    adjusted[i + 1] += excess
-        profiles[v] = replace(profiles[v], interval_widths=tuple(adjusted))
 
 
 __all__ = ["prepare_shared_profiles"]

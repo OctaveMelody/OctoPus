@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
-from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent, PageMetrics
 from ..grid.shared_grid_policies import (
     uses_four_beat_refinement_grid,
-    uses_primary_modified_ending_grid,
-    uses_primary_parallel_voice_denominator_grid,
-    uses_primary_spanning_hook_grid,
 )
 from ..grid.union_grid import project_union_duration_grid
 from ..profile_widths import (
@@ -40,8 +36,6 @@ class SharedAuthorityState:
     visible_indices: list[int]
     uses_primary_ascii_dual_verse_dsb_grid: bool
     uses_primary_lyric_parallel_grid: bool
-    uses_primary_modified_ending_grid: bool
-    uses_primary_parallel_voice_denominator: bool
     uses_four_beat_refinement_grid: bool
 
 
@@ -120,25 +114,7 @@ def build_shared_authority_state(
         and shared_measure_durations_match(rows)
         and row_barline_indices(rows[0]) != row_barline_indices(rows[1])
     )
-    uses_modified = uses_primary_modified_ending_grid(rows, visible_indices)
-    uses_spanning = uses_primary_spanning_hook_grid(rows, visible_indices)
-    uses_primary_denominator = uses_primary_parallel_voice_denominator_grid(
-        rows, visible_indices
-    )
     uses_four_beat = uses_four_beat_refinement_grid(rows)
-    if uses_spanning:
-        primary_widths = list(profiles[0].interval_widths)
-        final_bar_index = max(
-            (
-                index
-                for index, item in enumerate(rows[0][:-1])
-                if item.event.kind == MusicTokenKind.BARLINE
-            ),
-            default=0,
-        )
-        if primary_widths:
-            primary_widths[min(final_bar_index, len(primary_widths) - 1)] += 9.0
-        profiles[0] = replace(profiles[0], interval_widths=tuple(primary_widths))
     if uses_multi_lyric_three:
         profiles = merge_shared_onset_reserves(rows, profiles)
     elif uses_shifted_onset:
@@ -160,9 +136,7 @@ def build_shared_authority_state(
             skip_connector_indices_by_row=list(raw.skip_connector_indices_by_row),
             uses_shifted_voice_grid=raw.policy.uses_shifted_voice_grid,
             uses_compact_four_voice_grid=raw.policy.uses_compact_four_voice_grid,
-            uses_primary_spanning_hook_grid=uses_spanning,
-            uses_primary_parallel_voice_denominator=uses_primary_denominator,
-            allows_partial_boundaries=uses_multi_lyric_three or uses_modified or uses_spanning,
+            allows_partial_boundaries=uses_multi_lyric_three,
             allows_shorter_measure_projection=len(rows) == 3 and left == 105.0,
         )
     )
@@ -183,8 +157,6 @@ def build_shared_authority_state(
         visible_indices=visible_indices,
         uses_primary_ascii_dual_verse_dsb_grid=uses_ascii_dsb,
         uses_primary_lyric_parallel_grid=uses_primary_parallel,
-        uses_primary_modified_ending_grid=uses_modified,
-        uses_primary_parallel_voice_denominator=uses_primary_denominator,
         uses_four_beat_refinement_grid=uses_four_beat,
     )
 

@@ -55,10 +55,6 @@ from octopus.render.layout_engine.shared_system.hidden_projection import (
     reproject_hidden_dsb_events,
 )
 from octopus.render.layout_engine.shared_system.models import SharedSystemRequest
-from octopus.render.layout_engine.shared_system.parallel_refrain import (
-    align_parallel_refrain_rows,
-    uses_parallel_refrain_rows,
-)
 from octopus.render.layout_engine.shared_system.pipeline import (
     SharedSystemPipelineRequest,
     run_shared_system_pipeline,
@@ -78,9 +74,6 @@ from octopus.render.layout_engine.system_state import (
     TERMINAL_MARK_CLEARANCE,
 )
 
-from .layout_engine.grid.shared_grid_policies import (  # noqa: F401 - compatibility re-export
-    uses_alternating_four_voice_lyric_grid as _uses_alternating_four_voice_lyric_grid,
-)
 from .layout_engine.grid.shared_grid_policies import (  # noqa: F401 - compatibility re-export
     uses_lyric_unequal_slot_duration_grid as _uses_lyric_unequal_slot_duration_grid,
 )
@@ -146,7 +139,6 @@ __all__ = [
     "TIMED_KINDS",
     "VoiceGroupModel",
     "VoiceModel",
-    "align_parallel_refrain_rows",
     "align_parallel_sustain_sentinel_rows",
     "build_syllabic_projection_plan",
     "compute_event_width",
@@ -159,7 +151,6 @@ __all__ = [
     "reconcile_hidden_rest_slots",
     "reproject_hidden_dsb_events",
     "run_shared_system_pipeline",
-    "uses_parallel_refrain_rows",
 ]
 
 visible_events_for_layout = _visible_events_for_layout

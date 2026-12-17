@@ -24,20 +24,6 @@ VoiceLyrics = Mapping[int, Mapping[tuple[int, int], Sequence[str]]]
 _PITCHED = {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
 
 
-def uses_primary_modified_ending_grid(
-    rows: Rows,
-    visible_lyric_profile_indices: Sequence[int],
-) -> bool:
-    return (
-        len(rows) == 2
-        and list(visible_lyric_profile_indices) == [0, 1]
-        and shared_measure_durations_match(rows)
-        and rows[0][-2].event.kind == MusicTokenKind.EXTENSION
-        and rows[1][-2].event.kind in _PITCHED
-        and any(":modifier:" in role for role in rows[1][-2].event.construct_roles)
-    )
-
-
 def uses_four_beat_refinement_grid(rows: Rows) -> bool:
     """Look for six- and four-event versions of the same four beats."""
     for measures in zip_longest(*(split_measures(row) for row in rows), fillvalue=[]):
@@ -53,47 +39,6 @@ def uses_four_beat_refinement_grid(rows: Rows) -> bool:
         if fine and coarse:
             return True
     return False
-
-
-def uses_primary_parallel_voice_denominator_grid(
-    rows: Rows,
-    visible_lyric_profile_indices: Sequence[int],
-) -> bool:
-    return (
-        len(rows) == 4
-        and list(visible_lyric_profile_indices) == [0, 1]
-        and len({len(row) for row in rows}) > 1
-        and shared_measure_durations_match(rows)
-        and shared_row_rhythm_signature(rows[0]) == shared_row_rhythm_signature(rows[2])
-    )
-
-
-def uses_primary_spanning_hook_grid(
-    rows: Rows,
-    visible_lyric_profile_indices: Sequence[int],
-) -> bool:
-    if (
-        len(rows) != 2
-        or list(visible_lyric_profile_indices) != [0, 1]
-        or not shared_measure_durations_match(rows)
-    ):
-        return False
-
-    def tail(row: Sequence[LayoutEvent]) -> Sequence[LayoutEvent]:
-        bars = row_barline_indices(row[:-1])
-        return row[bars[-1] + 1 if bars else 0 : -1]
-
-    primary, secondary = map(tail, rows)
-    return (
-        bool(primary)
-        and "ykh" in primary[-1].event.decorations
-        and any("zkh" in item.event.decorations for item in primary)
-        and bool(secondary)
-        and all(
-            item.event.kind in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
-            for item in secondary
-        )
-    )
 
 
 def uses_widest_compound_lyric_denominator(
@@ -340,16 +285,6 @@ def _aligned_bars(rows: Rows, minimum: int) -> bool:
     slots = row_barline_indices(rows[0])
     return len(slots) >= minimum and all(
         len(row) == len(rows[0]) and row_barline_indices(row) == slots for row in rows[1:]
-    )
-
-
-def uses_alternating_four_voice_lyric_grid(rows: Rows, visible_lyric_rows: Sequence[bool]) -> bool:
-    return (
-        len(rows) == 4
-        and tuple(visible_lyric_rows) == (True, False, True, False)
-        and _aligned_bars(rows, 8)
-        and all(row[0].event.kind != MusicTokenKind.BARLINE for row in rows)
-        and shared_measure_durations_match(rows)
     )
 
 

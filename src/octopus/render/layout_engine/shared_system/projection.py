@@ -17,7 +17,6 @@ from octopus.render.layout_engine.rows.projection import project_interval_prefix
 from octopus.render.layout_engine.spacing.system_spacing import VOICE_GROUP_GUTTER
 
 from ....parser.ast import MusicTokenKind
-from .dotted_tail_alignment import align_elevated_dotted_tail_subdivision
 from .dsb_continuation_widths import compute_dsb_continuation_widths
 from .dsb_gap_reserves import apply_dsb_gap_reserves
 from .dsb_multiblock_widths import hook_grid_rejected
@@ -104,11 +103,7 @@ def build_shared_projection_plan(
             policy.uses_compound_aligned_two_voice_lyric_grid
         ),
     )
-    primary = (
-        policy.uses_primary_modified_ending_grid
-        or policy.uses_primary_parallel_voice_denominator
-        or policy.uses_primary_lyric_parallel_grid
-    )
+    primary = policy.uses_primary_lyric_parallel_grid
     denominator = (
         profile_denominators[0]
         if primary and not uses_widest_compound_denominator
@@ -219,7 +214,6 @@ def project_shared_system(plan: SharedProjectionPlan) -> None:
                 item.x -= 3.6 * plan.scale
         row[-1].x = plan.right
     align_host_local_grace_measure_onsets(plan)
-    align_elevated_dotted_tail_subdivision(plan)
     _stamp_projection_scale(plan)
 
 

@@ -37,9 +37,6 @@ from octopus.render.layout_engine.shared_system.hidden_projection import (
     reproject_hidden_dsb_events,
 )
 from octopus.render.layout_engine.shared_system.models import SharedSystemRequest
-from octopus.render.layout_engine.shared_system.parallel_refrain import (
-    align_parallel_refrain_rows,
-)
 from octopus.render.layout_engine.streams import split_events_into_measures
 from octopus.render.layout_engine.streams import uses_compound_meter as _uses_compound_meter
 from octopus.render.layout_engine.system_lyric_authority import (
@@ -138,7 +135,6 @@ def _layout_system(
         request, metrics, system.voice_groups, system_verse_count, protect_lyrics,
     )
     align_parallel_sustain_sentinel_rows(system_layout_events)
-    align_parallel_refrain_rows(system_layout_events)
     reproject_hidden_dsb_events(system_hidden_events, shared_projection_plans)
     reproject_legacy_cell_rows(
         system_layout_events,
