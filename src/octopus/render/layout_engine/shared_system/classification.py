@@ -111,13 +111,6 @@ def classify_shared_system(
         and len(bar_slots) == 1
         and 1 < rhythm_signature_count < len(rows)
     )
-    uses_multi_voice_heterogeneous_authority_grid = (
-        len(rows) == 3
-        and sum(visible_lyric_rows) == 1
-        and len(bar_counts) == 1
-        and min(bar_counts, default=0) >= 2
-        and not durations_match
-    )
     compound = uses_compound_meter(time_sig)
     uses_primary_compound_beat_grid = (
         len(rows) == 2
@@ -170,9 +163,6 @@ def classify_shared_system(
         uses_single_authority_four_voice_grid=uses_single_authority_four_voice_grid,
         uses_two_voice_dual_verse_ascii_grid=uses_two_voice_dual_verse_ascii_grid,
         uses_multi_voice_ascii_mixed_rhythm_grid=uses_multi_voice_ascii_mixed_rhythm_grid,
-        uses_multi_voice_heterogeneous_authority_grid=(
-            uses_multi_voice_heterogeneous_authority_grid
-        ),
         uses_primary_compound_beat_grid=uses_primary_compound_beat_grid,
         uses_primary_dual_verse_compound_grid=uses_primary_dual_verse_compound_grid,
     )

@@ -38,7 +38,6 @@ from .models import (
     SharedProjectionPolicy,
     SharedSystemRequest,
 )
-from .phrase_patterns import apply_phrase_spacing
 from .post_authority import apply_post_authority_reserves
 from .profile_harmonization import prepare_shared_profiles
 from .projection import (
@@ -133,7 +132,7 @@ def run_shared_system_pipeline(
     preserve_terminal = uses_compound_dual_verse_terminal_reserve_grid(
         rows, uses_compound_dual_verse_lyric_profile_grid=dual_verse
     )
-    raw, profiles, single_rhythm = prepare_shared_profiles(
+    raw, profiles = prepare_shared_profiles(
         admission, classification, metrics=metrics, left=left
     )
     policy = raw.policy
@@ -146,13 +145,9 @@ def run_shared_system_pipeline(
         primary_system_verse_count=primary_system_verse_count,
         raw=raw,
         classification=classification,
-        uses_single_lyric_rhythm_grid=single_rhythm,
         preserve_compound_dual_verse_terminal_reserve=preserve_terminal,
     )
     profiles, widths = authority.profiles, authority.reconciled_widths
-    profiles, widths, two_rests = apply_phrase_spacing(
-        rows, profiles, widths, left, authority.visible_indices, lyrics,
-    )
     profiles, widths = apply_post_authority_reserves(
         rows,
         profiles,
@@ -170,8 +165,6 @@ def run_shared_system_pipeline(
         list(raw.profiles),
         widths,
         visible_lyric_profile_indices=authority.visible_indices,
-        uses_two_authority_dotted_grid=authority.uses_two_authority_dotted_grid,
-        uses_one_authority_terminal_grid=authority.uses_one_authority_terminal_grid,
         uses_merged_four_row_grid=admission.uses_merged_four_row_grid,
         uses_compact_four_voice_grid=policy.uses_compact_four_voice_grid,
     )
@@ -182,9 +175,7 @@ def run_shared_system_pipeline(
         mixed_origin_four_voice_grid=admission.mixed_origin_four_voice_grid,
         uses_primary_modified_ending_grid=authority.uses_primary_modified_ending_grid,
         uses_primary_parallel_voice_denominator=authority.uses_primary_parallel_voice_denominator,
-        uses_dominant_primary_lyric_grid=authority.uses_dominant_primary_lyric_grid,
         uses_primary_lyric_parallel_grid=authority.uses_primary_lyric_parallel_grid,
-        primary_call_response_starts_with_two_rests=two_rests,
         uses_compound_aligned_two_voice_lyric_grid=(
             policy.uses_compound_aligned_two_voice_lyric_grid
         ),
@@ -251,11 +242,14 @@ def _eligible_for_grid_owned_projection(
         return False
     if len(rows) >= 4:
         return True
-    # Two- and three-row pickups keep intrinsic spacing.
+    # Two-row pickups keep intrinsic spacing.
     full_measure = _full_measure_beats(time_sig)
     if full_measure is None:
         return False
-    return all(_first_measure_beats(row) == full_measure for row in rows)
+    opening = {_first_measure_beats(row) for row in rows}
+    return opening == {full_measure} or (
+        len(rows) == 3 and len(opening) == 1 and 0 < min(opening) < full_measure
+    )
 
 
 def _first_measure_beats(row: list[LayoutEvent]) -> Fraction:

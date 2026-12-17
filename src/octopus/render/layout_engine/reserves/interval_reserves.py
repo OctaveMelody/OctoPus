@@ -318,22 +318,6 @@ def apply_measured_reserves(
     return change
 
 
-def allocate_terminal_cadence_reserve(
-    interval_widths: tuple[float, ...],
-    *,
-    interval_index: int,
-    terminal_reserve: float,
-    interval_increase: float,
-    terminal_release: float,
-) -> IntervalTerminalReserveAllocation:
-    return allocate_interval_reserves_with_terminal_release(
-        interval_widths,
-        added_width_by_index={interval_index: interval_increase},
-        terminal_reserve=terminal_reserve,
-        terminal_release=terminal_release,
-    )
-
-
 def allocate_continuation_boundary_reserve(
     interval_widths: tuple[float, ...],
     *,
@@ -363,7 +347,6 @@ __all__ = [
     "allocate_interval_reserves_with_terminal_release",
     "allocate_continuation_boundary_reserve",
     "allocate_dotted_onset_reserves",
-    "allocate_terminal_cadence_reserve",
     "alternating_extension_hook_reserve",
     "release_interval_reserve_excess",
     "transfer_terminal_reserve_excess",

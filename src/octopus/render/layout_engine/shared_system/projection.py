@@ -107,7 +107,6 @@ def build_shared_projection_plan(
     primary = (
         policy.uses_primary_modified_ending_grid
         or policy.uses_primary_parallel_voice_denominator
-        or policy.uses_dominant_primary_lyric_grid
         or policy.uses_primary_lyric_parallel_grid
     )
     denominator = (
@@ -122,8 +121,6 @@ def build_shared_projection_plan(
         denominator += SHARED_DSB_PLACEHOLDER_RESERVE * sum(
             item.block == "dsb-placeholder" for row in rows for item in row
         )
-    if policy.primary_call_response_starts_with_two_rests:
-        denominator -= 9.0
     if (
         policy.uses_compound_aligned_two_voice_lyric_grid
         and not grace_timeline

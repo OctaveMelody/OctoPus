@@ -59,7 +59,6 @@ class SharedSystemClassification:
     uses_single_authority_four_voice_grid: bool
     uses_two_voice_dual_verse_ascii_grid: bool
     uses_multi_voice_ascii_mixed_rhythm_grid: bool
-    uses_multi_voice_heterogeneous_authority_grid: bool
     uses_primary_compound_beat_grid: bool
     uses_primary_dual_verse_compound_grid: bool
 
@@ -71,9 +70,7 @@ class SharedProjectionPolicy:
     mixed_origin_four_voice_grid: bool = False
     uses_primary_modified_ending_grid: bool = False
     uses_primary_parallel_voice_denominator: bool = False
-    uses_dominant_primary_lyric_grid: bool = False
     uses_primary_lyric_parallel_grid: bool = False
-    primary_call_response_starts_with_two_rests: bool = False
     uses_compound_aligned_two_voice_lyric_grid: bool = False
     uses_compact_four_voice_grid: bool = False
     uses_shared_first_onset_grace_anchor: bool = False

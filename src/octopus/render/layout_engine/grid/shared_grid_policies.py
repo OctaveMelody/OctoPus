@@ -55,38 +55,6 @@ def uses_four_beat_refinement_grid(rows: Rows) -> bool:
     return False
 
 
-def uses_dominant_primary_lyric_grid(
-    rows: Rows,
-    visible_lyric_profile_indices: Sequence[int],
-    lyric_text_by_voice: VoiceLyrics,
-) -> bool:
-    if len(rows) != 2 or not shared_measure_durations_match(rows):
-        return False
-    if not visible_lyric_profile_indices:
-        if len(rows[0]) < len(rows[1]) + 3:
-            return False
-    elif tuple(visible_lyric_profile_indices) == (0, 1):
-
-        def count(row: Sequence[LayoutEvent]) -> int:
-            return sum(
-                bool(t)
-                for group in lyric_text_by_voice.get(row[0].voice, {}).values()
-                for t in group
-            )
-
-        secondary = count(rows[1])
-        if not secondary or count(rows[0]) < 2 * secondary:
-            return False
-    else:
-        return False
-
-    def counts(row: Sequence[LayoutEvent]) -> list[int]:
-        return [sum(i.event.kind != MusicTokenKind.BARLINE for i in m) for m in split_measures(row)]
-
-    left, right = map(counts, rows)
-    return len(left) == len(right) and all(a >= b for a, b in zip(left, right, strict=True))
-
-
 def uses_primary_parallel_voice_denominator_grid(
     rows: Rows,
     visible_lyric_profile_indices: Sequence[int],

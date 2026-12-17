@@ -16,6 +16,7 @@ from octopus.render.core.layout_types import (
 from octopus.render.core.source_timing import source_onsets
 from octopus.render.layout_engine.group_projection import project_voice_groups
 from octopus.render.layout_engine.hidden.hidden_stream_layout import reproject_temporary_events
+from octopus.render.layout_engine.hidden.hidden_streams import event_duration_fraction
 from octopus.render.layout_engine.legacy_cell_projection import (
     reproject_legacy_cell_rows,
 )
@@ -45,6 +46,7 @@ from octopus.render.layout_engine.system_lyric_authority import (
     _collect_system_lyric_authorities,
 )
 from octopus.render.layout_engine.system_preparation import _prepare_system_layout
+from octopus.render.layout_engine.visibility import is_synthetic_hidden_rest_placeholder
 from octopus.render.layout_engine.voice import _layout_system_voices
 from octopus.render.layout_engine.voice_braces import (
     collect_voice_braces as _collect_voice_braces,
@@ -216,14 +218,32 @@ def _align_measures(rows: list[list[LayoutEvent]], hidden: list[LayoutEvent]) ->
     parts = [split_events_into_measures(row) for row in rows]
     if len(set(map(len, parts))) != 1:
         return
-    fixed = not shared_measure_durations_match(rows) or any(i.block for row in rows for i in row)
+    blocked = any(i.block for row in rows for i in row)
+    # Only generated padding can complete unequal measures for alignment.
+    fixed = blocked or any(
+        not shared_measure_durations_match(mm)
+        and (len(rows) != 2 or not any(
+            len(m) > 1 and is_synthetic_hidden_rest_placeholder(m[-2].event) for m in mm
+        ))
+        for mm in zip(*parts, strict=True)
+    )
     for measure in zip(*parts, strict=True):
-        # Interior spacers consume layout width but have no playback duration.
         if min(map(len, measure)) < 2 or any(
-            i.block not in (None, "dsb-tail") or (i.event.kind == spacer and i is not m[-2])
-            for m in measure for i in m
+            i.block not in (None, "dsb-tail") for m in measure for i in m
         ):
             continue
+        # One interior spacer reserves a gap without advancing the musical onset.
+        gaps = [
+            (m[j - 1], item, m[j + 1]) for m in measure
+            for j, item in enumerate(m[:-2]) if item.event.kind == spacer
+        ]
+        if gaps:
+            if blocked or any(m[0].event.kind == spacer for m in measure) or any(
+                a.event.kind == spacer or b.event.kind == spacer or event_duration_fraction(i.event)
+                for a, i, b in gaps
+            ):
+                continue
+            measure = tuple([i for i in m[:-2] if i.event.kind != spacer] + m[-2:] for m in measure)
         left = max(m[0].x for m in measure)
         right = max(m[-1].x for m in measure)
         # Reuse established boundaries. Unequal voices can have distinct entries.
@@ -282,3 +302,5 @@ def _align_measures(rows: list[list[LayoutEvent]], hidden: list[LayoutEvent]) ->
         for beat, pos in zip(beats, accumulate(steps, initial=0.0), strict=True):
             for item in by_time[beat]:
                 item.x = left + unit * pos
+        for previous, gap, following in gaps:
+            gap.x = (previous.x + following.x) / 2
