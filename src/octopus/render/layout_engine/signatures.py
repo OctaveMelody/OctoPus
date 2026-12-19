@@ -2,29 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Sequence
 from fractions import Fraction
 
 from ...parser.ast import MusicTokenKind
 from ..core.layout_types import LayoutEvent
-from .grid.grids import measure_grid_from_durations
 from .hidden.hidden_streams import event_duration_fraction
-
-
-@dataclass(frozen=True, slots=True)
-class NormalizedEventSignature:
-    """Source-independent event facts used by structural classifiers."""
-
-    kind: MusicTokenKind
-    duration: Fraction
-    duration_dots: int
-    duration_slashes: int
-    pitch: int | None
-    accidental: str | None
-    octave: int
-    attached_to_previous: bool
-    construct_roles: tuple[str, ...]
 
 
 def measure_durations(
@@ -85,23 +68,6 @@ def grid_event_signature(item: LayoutEvent) -> tuple[object, ...]:
     )
 
 
-def normalized_grid_event_signature(item: LayoutEvent) -> NormalizedEventSignature:
-    """Return normalized pitch-aware rhythm and construct topology."""
-
-    event = item.event
-    return NormalizedEventSignature(
-        kind=event.kind,
-        duration=event_duration_fraction(event),
-        duration_dots=event.duration_dots,
-        duration_slashes=event.duration_slashes,
-        pitch=event.pitch,
-        accidental=event.accidental,
-        octave=event.octave,
-        attached_to_previous=event.attached_to_previous,
-        construct_roles=construct_role_signature(item),
-    )
-
-
 def _normalized_construct_role(role: str) -> str:
     for semantic_kind in ("tie", "slur", "modifier"):
         marker = f":{semantic_kind}:"
@@ -116,25 +82,28 @@ def construct_role_signature(item: LayoutEvent) -> tuple[str, ...]:
     return tuple(_normalized_construct_role(role) for role in item.event.construct_roles)
 
 
+def duration_boundaries(durations: Iterable[Fraction | None]) -> tuple[Fraction, ...] | None:
+    """Build a strictly increasing timeline, starting at zero."""
+    boundaries = [Fraction()]
+    for duration in durations:
+        if duration is None or duration <= 0:
+            return None
+        boundaries.append(boundaries[-1] + duration)
+    return tuple(boundaries)
+
+
 def measure_duration_boundaries(row: Sequence[LayoutEvent]) -> tuple[Fraction, ...] | None:
-    grid = measure_grid_from_durations(
-        0,
-        (
-            event_duration_fraction(item.event)
-            for item in row
-            if item.event.kind != MusicTokenKind.BARLINE
-        ),
+    return duration_boundaries(
+        event_duration_fraction(i.event) for i in row if i.event.kind != MusicTokenKind.BARLINE
     )
-    return None if grid is None else grid.boundaries
 
 
 __all__ = [
-    "NormalizedEventSignature",
     "construct_role_signature",
     "event_signature",
     "grid_event_signature",
+    "duration_boundaries",
     "measure_duration_boundaries",
     "measure_durations",
-    "normalized_grid_event_signature",
     "terminal_signature",
 ]

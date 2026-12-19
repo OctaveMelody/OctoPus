@@ -6,30 +6,14 @@ from collections.abc import Iterator
 from dataclasses import replace
 
 from octopus.normalization.types import VoiceGroupModel
-from octopus.parser.ast import MusicTokenKind
 from octopus.render.core.layout_types import LayoutEvent, PageMetrics
-from octopus.render.layout_engine.grid.beat_grid import TIMED_KINDS
 from octopus.render.layout_engine.shared_system.models import SharedSystemRequest
 from octopus.render.layout_engine.shared_system.pipeline import (
+    GRID_KINDS,
     SharedSystemPipelineRequest,
     run_shared_system_pipeline,
 )
 from octopus.render.layout_engine.shared_system.projection import SharedProjectionPlan
-
-
-def _is_direct_grid_candidate(events: list[LayoutEvent]) -> bool:
-    """Four-voice groups can project independently, including decorated or lyricless rows."""
-    if len({item.voice for item in events}) != 4:
-        return False
-    allowed = {
-        MusicTokenKind.BARLINE,
-        *TIMED_KINDS,
-        MusicTokenKind.SPAN_START,
-        MusicTokenKind.SPAN_END,
-        MusicTokenKind.ANNOTATION,
-        MusicTokenKind.GRACE_GROUP,
-    }
-    return not any(item.event.kind not in allowed for item in events)
 
 
 def project_voice_groups(
@@ -55,13 +39,12 @@ def project_voice_groups(
             continue
         lines = set(group.source_lines)
         members = [i for i in system.events if i.event.span.start.line in lines]
-        if not _is_direct_grid_candidate(members):
-            continue
         voices = {i.voice for i in members}
+        if len(voices) != 4 or any(i.event.kind not in GRID_KINDS for i in members):
+            continue
         lyrics, gaps = system.lyric_text_by_voice, system.lyric_gap_by_voice
         request = replace(
             system, events=members, system_row_count=len(group.rows),
-            authoritative_group_index=group.index,
             lyric_text_by_voice={v: lyrics[v] for v in lyrics if v in voices},
             lyric_gap_by_voice={v: gaps[v] for v in gaps if v in voices},
             hidden_events=tuple(

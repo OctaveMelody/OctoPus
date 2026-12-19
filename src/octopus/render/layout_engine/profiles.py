@@ -55,38 +55,6 @@ class SharedGraceReserve:
 
 
 @dataclass(frozen=True, slots=True)
-class MeasureGrid:
-    """One measure's exact ordered rhythmic boundaries, including zero and its end."""
-
-    measure_index: int
-    boundaries: tuple[Fraction, ...]
-
-    def __post_init__(self) -> None:
-        if self.measure_index < 0:
-            raise ValueError("measure_index must be non-negative")
-        if not self.boundaries or self.boundaries[0] != 0:
-            raise ValueError("measure boundaries must start at zero")
-        if any(boundary < 0 for boundary in self.boundaries):
-            raise ValueError("measure boundaries must be non-negative")
-        if any(
-            left >= right
-            for left, right in zip(self.boundaries, self.boundaries[1:], strict=False)
-        ):
-            raise ValueError("measure boundaries must be strictly increasing")
-
-    @property
-    def segment_durations(self) -> tuple[Fraction, ...]:
-        return tuple(
-            right - left
-            for left, right in zip(self.boundaries, self.boundaries[1:], strict=False)
-        )
-
-    @property
-    def duration(self) -> Fraction:
-        return self.boundaries[-1]
-
-
-@dataclass(frozen=True, slots=True)
 class RowWidthAllocation:
     """Projected row widths and reserves governed by one conservation equation."""
 
@@ -197,42 +165,6 @@ class SystemSpacingProfile:
 
 
 @dataclass(frozen=True, slots=True)
-class SystemAnchorProfile:
-    """Row origins and first-onset grace reserves for one admitted shared grid."""
-
-    left: float
-    row_origins: tuple[float, ...]
-    first_onset_grace_widths: tuple[float, ...]
-
-    def __post_init__(self) -> None:
-        if len(self.row_origins) != len(self.first_onset_grace_widths):
-            raise ValueError("row origins and grace widths must have equal lengths")
-        if any(
-            not isfinite(value)
-            for value in (self.left, *self.row_origins, *self.first_onset_grace_widths)
-        ):
-            raise ValueError("system anchor values must be finite")
-        if any(width < 0.0 for width in self.first_onset_grace_widths):
-            raise ValueError("first-onset grace widths must be non-negative")
-
-    @property
-    def shared_first_onset_grace_width(self) -> float:
-        """Return the unique grace reserve that exactly explains one shifted origin."""
-        shifted_indices = tuple(
-            index
-            for index, origin in enumerate(self.row_origins)
-            if origin != self.left
-        )
-        if len(shifted_indices) != 1:
-            return 0.0
-        owner = shifted_indices[0]
-        width = self.first_onset_grace_widths[owner]
-        if width <= 0.0 or self.row_origins[owner] != self.left + width:
-            return 0.0
-        return width
-
-
-@dataclass(frozen=True, slots=True)
 class SystemEntranceProfile:
     """Overlapping clearance demands applied at the start of a page."""
 
@@ -311,11 +243,9 @@ class PageFitProfile:
 
 
 __all__ = [
-    "MeasureGrid",
     "LegacyIntrinsicProfile",
     "PageFitProfile",
     "RowWidthAllocation",
-    "SystemAnchorProfile",
     "SystemEntranceProfile",
     "SystemSpacingProfile",
     "SystemTransitionProfile",

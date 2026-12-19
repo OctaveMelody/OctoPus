@@ -9,8 +9,8 @@ from itertools import pairwise
 
 from ...parser.ast import MusicTokenKind as Kind
 from ..core.layout_types import LayoutEvent
-from .grid.grids import measure_grid_from_durations
 from .hidden.hidden_streams import event_duration_fraction
+from .signatures import duration_boundaries
 from .width_partition import partition_shared_measure_widths_by_partial_boundaries
 
 
@@ -20,9 +20,7 @@ def partition_shared_measure_widths_by_duration(
     target_items: Sequence[LayoutEvent],
     current_items: Sequence[LayoutEvent],
     *,
-    allow_current_rests: bool = False,
     allow_partial_boundaries: bool = False,
-    prefer_leading_deficit: bool = False,
     allow_shorter_current: bool = False,
 ) -> list[float] | None:
     """Map exact beat boundaries once, including omitted terminal intervals."""
@@ -33,7 +31,7 @@ def partition_shared_measure_widths_by_duration(
     target, current = target_items[int(bar) :], current_items[int(bar) :]
     widths, original = target_widths[int(bar) :], current_widths[int(bar) :]
     base = {Kind.NOTE, Kind.EXTENSION}
-    allowed = base | {Kind.REST, Kind.HIDDEN_REST} if allow_current_rests else base
+    allowed = base | {Kind.REST, Kind.HIDDEN_REST}
     if any(item.event.kind not in allowed for item in (*target, *current)):
         return None
     if not allow_partial_boundaries and len(target) < len(current) + 3:
@@ -53,16 +51,13 @@ def partition_shared_measure_widths_by_duration(
     if omitted not in (0, 1) or len(current) - len(original) != omitted:
         return None
 
-    def boundaries(items: Sequence[LayoutEvent]) -> tuple[Fraction, ...] | None:
-        def duration(item: LayoutEvent) -> Fraction | None:
-            if item.event.kind == Kind.EXTENSION:
-                return Fraction(1)
-            return event_duration_fraction(item.event) if item.event.duration is not None else None
+    def duration(item: LayoutEvent) -> Fraction | None:
+        if item.event.kind == Kind.EXTENSION:
+            return Fraction(1)
+        return event_duration_fraction(item.event) if item.event.duration is not None else None
 
-        grid = measure_grid_from_durations(0, map(duration, items))
-        return grid.boundaries if grid else None
-
-    source, dest = boundaries(target), boundaries(current)
+    source = duration_boundaries(map(duration, target))
+    dest = duration_boundaries(map(duration, current))
     if source is None or dest is None:
         return None
     if dest[-1] != source[-1]:
@@ -78,7 +73,7 @@ def partition_shared_measure_widths_by_duration(
         mapped = [indices[beat] for beat in dest]
     elif allow_partial_boundaries:
         result = partition_shared_measure_widths_by_partial_boundaries(
-            widths, original, source, dest, prefer_leading_deficit=prefer_leading_deficit
+            widths, original, source, dest
         )
         return None if result is None else prefix + result
     else:

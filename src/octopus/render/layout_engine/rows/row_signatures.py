@@ -23,15 +23,6 @@ def has_single_verse(profiles: Sequence[Sequence[str]]) -> bool:
     return any(any(p) for p in profiles) and all(len(p) <= 1 for p in profiles)
 
 
-def row_event_has_lyric(
-    row: Sequence[LayoutEvent],
-    index: int,
-    lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
-) -> bool:
-    item = row[index]
-    return bool(lyric_text_by_event.get((item.event.span.start.line, item.event.index), ()))
-
-
 def row_event_onsets(row: Sequence[LayoutEvent]) -> tuple[Fraction, ...]:
     onset = Fraction()
     result: list[Fraction] = []
@@ -59,7 +50,6 @@ def shared_measure_durations_match(
 
 
 __all__ = [
-    "row_event_has_lyric",
     "row_event_onsets",
     "shared_measure_durations_match",
     "shared_row_rhythm_signature",

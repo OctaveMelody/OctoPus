@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from math import isfinite
 from types import MappingProxyType
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
-from ..profiles import SystemAnchorProfile
 from ..rows.row_signatures import (
     row_lyric_profiles,
     shared_measure_durations_match,
@@ -28,6 +28,19 @@ def _freeze[K, V](
             if voices is None or v in voices
         }
     )
+
+
+def first_onset_grace_width(
+    left: float, origins: tuple[float, ...], widths: tuple[float, ...]
+) -> float:
+    """Only one shifted source may supply the shared grace reserve."""
+    if not all(map(isfinite, (left, *origins, *widths))) or any(w < 0 for w in widths):
+        raise ValueError("invalid system origin or grace reserve")
+    shifted = [(x, w) for x, w in zip(origins, widths, strict=True) if x != left]
+    if len(shifted) != 1:
+        return 0.0
+    x, width = shifted[0]
+    return width if left + width == x else 0.0
 
 
 def admit_shared_system(
@@ -79,21 +92,15 @@ def admit_shared_system(
         and origins.count(request.left) == 3
         and shared_measure_durations_match(candidates, ignore_dsb_placeholders=True)
     )
-    anchor_profile = SystemAnchorProfile(
-        left=request.left,
-        row_origins=origins,
-        first_onset_grace_widths=tuple(
-            7.0
-            * sum(
-                character in "1234567"
-                for character in request.grace_raw_by_voice.get(row[0].voice, {}).get(
-                    row[0].event.index, ""
-                )
-            )
+    grace_width = first_onset_grace_width(
+        request.left, origins,
+        tuple(
+            7.0 * sum(c in "1234567" for c in request.grace_raw_by_voice.get(
+                row[0].voice, {}
+            ).get(row[0].event.index, ""))
             for row in candidates
         ),
     )
-    grace_width = anchor_profile.shared_first_onset_grace_width
     grace_anchor = four and grace_width > 0 and shared_measure_durations_match(candidates)
     if mixed and not (mixed_four or grace_anchor):
         common = {

@@ -25,7 +25,6 @@ class SharedSystemRequest:
     lyric_gap_by_voice: LyricGapByVoice
     grace_raw_by_voice: GraceRawByVoice
     system_row_count: int | None
-    authoritative_group_index: int | None = None
     grid_lyric_text_by_voice: LyricTextByVoice | None = None
     hidden_events: Sequence[LayoutEvent] = ()
 

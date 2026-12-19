@@ -11,12 +11,6 @@ from octopus.render.core.layout_types import LayoutEvent
 from ...parser.ast import MusicTokenKind
 
 
-def duration_bucket(onset: Fraction, beat_unit: Fraction) -> int:
-    """Map an exact onset to its containing stream beat."""
-
-    return onset // beat_unit if beat_unit > 0 else onset // 1
-
-
 def first_meter(time_sig: str) -> tuple[int, int] | None:
     """Parse the first ``numerator/denominator`` meter token."""
 
@@ -76,7 +70,6 @@ def split_events_into_measures[T: (MusicEvent, LayoutEvent)](events: Sequence[T]
 
 __all__ = [
     "dsb_stream_beat_unit",
-    "duration_bucket",
     "first_meter",
     "full_measure_beats",
     "split_events_into_measures",

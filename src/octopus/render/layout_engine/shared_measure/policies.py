@@ -7,44 +7,25 @@ from collections.abc import Sequence
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
 from ..width_partition import is_terminal_non_ykh_reserve_event
-from .models import MeasureSlice
 
 
 def find_punctuation_reserve(
-    slices: Sequence[MeasureSlice],
+    slices: Sequence[slice],
     target_index: int,
     punctuation_indices_by_row: Sequence[frozenset[int]],
     skip_connector_indices_by_row: Sequence[frozenset[int]],
 ) -> tuple[int | None, int | None]:
     """Find the punctuation voice and target interval eligible for an 18px reserve."""
     for voice, span in enumerate(slices):
-        if span.end - 1 not in punctuation_indices_by_row[voice]:
+        if span.stop - 1 not in punctuation_indices_by_row[voice]:
             continue
         if voice != target_index:
             target = slices[target_index]
             for index in skip_connector_indices_by_row[target_index]:
-                if target.start <= index < target.end:
+                if target.start <= index < target.stop:
                     return voice, index
         return voice, None
     return None, None
-
-
-def apply_target_connector_reserve(
-    target_slice: MeasureSlice,
-    target_widths: Sequence[float],
-    reserve_index: int | None,
-    *,
-    reserve_width: float = 18.0,
-) -> tuple[list[float], MeasureSlice]:
-    """Apply a connector reserve and return the updated widths and refreshed slice."""
-    updated = list(target_widths)
-    if reserve_index is not None:
-        updated[reserve_index] += reserve_width
-    return updated, MeasureSlice(
-        target_slice.start,
-        target_slice.end,
-        tuple(updated[target_slice.start : target_slice.end]),
-    )
 
 
 def allocate_shared_measure_deficit(
@@ -113,7 +94,6 @@ def release_partial_boundary_reserves(
 
 __all__ = [
     "allocate_shared_measure_deficit",
-    "apply_target_connector_reserve",
     "find_punctuation_reserve",
     "release_partial_boundary_reserves",
     "transfer_terminal_cap_excess",

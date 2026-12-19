@@ -51,7 +51,6 @@ def project_refined_shared_measure_widths(
                     list(profiles[current_index].interval_widths[part]),
                     authority_items,
                     current_items,
-                    allow_current_rests=True,
                     allow_partial_boundaries=True,
                 )
                 if replacement is None:

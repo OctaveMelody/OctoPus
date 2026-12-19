@@ -15,7 +15,6 @@ from ..profiles import LegacyIntrinsicProfile
 from ..width_partition import partition_shared_measure_widths
 from .policies import (
     allocate_shared_measure_deficit,
-    apply_target_connector_reserve,
     find_punctuation_reserve,
     release_partial_boundary_reserves,
     transfer_terminal_cap_excess,
@@ -64,40 +63,41 @@ def reconcile_shared_measure_widths(
             terminal_punctuation_by_row=terminal,
             skip_connector_indices_by_row=connectors,
         )
-    for ordinal, slices in enumerate(iter_shared_measure_slices(bar_indices, widths)):
-        owner = select_target_measure_index(slices)
+    for ordinal, slices in enumerate(iter_shared_measure_slices(bar_indices)):
+        owner = select_target_measure_index(slices, widths)
         span = slices[owner]
         punct, reserve = find_punctuation_reserve(slices, owner, punctuation, connectors)
         if reserve is not None:
-            widths[owner], span = apply_target_connector_reserve(span, widths[owner], reserve)
-        target = span.widths
+            widths[owner][reserve] += 18.0
+        target = widths[owner][span]
         total = sum(target)
-        source_row = rows[owner][span.start:span.end]
+        source_row = rows[owner][span]
         first = int(source_row[0].event.kind == Kind.BARLINE) if source_row else 0
         content = source_row[first:]
         source = [item.event for item in content]
         dotted = bool(source and source[0].duration_dots)
         final = ordinal == len(bar_indices[0]) - 1
         for v, part in enumerate(slices):
-            deficit = total - sum(part.widths)
-            if v == owner or deficit <= GEOMETRY_EPSILON or not part.widths:
+            original = widths[v][part]
+            deficit = total - sum(original)
+            if v == owner or deficit <= GEOMETRY_EPSILON or not original:
                 continue
-            current = rows[v][part.start:part.end]
+            current = rows[v][part]
             lead = int(current[0].event.kind == Kind.BARLINE)
             events = [item.event for item in current[lead:]]
             kinds = tuple(e.kind for e in events)
             rests = bool(events) and all(k in {Kind.REST, Kind.HIDDEN_REST} for k in kinds)
-            extra = len(target) - len(part.widths)
-            result = list(part.widths)
+            extra = len(target) - len(original)
+            result = list(original)
             if final and terminal[v]:
                 pass
             elif (
                 punct is not None and events and events[0].duration_dots
-                and all(i in skipped[v] for i in range(part.start + lead + 1, part.end))
+                and all(i in skipped[v] for i in range(part.start + lead + 1, part.stop))
             ):
                 result[lead] += deficit
             elif (
-                events and len(source) >= 2 and part.end - 1 in punctuation[v]
+                events and len(source) >= 2 and part.stop - 1 in punctuation[v]
                 and "(" in events[0].code and events[0].pitch == source[0].pitch
                 and not events[0].duration_dots and dotted
             ):
@@ -106,11 +106,11 @@ def reconcile_shared_measure_widths(
                 result[-1] += deficit - addition
             elif (
                 shifted and len(events) == len(source) + 1 and dotted
-                and span.end - 1 in punctuation[owner]
+                and span.stop - 1 in punctuation[owner]
             ) or (
                 (shifted or compact) and extra == 0 and len(source) >= 2 and events
                 and source[-1].code.endswith(")") and "(" in source[-2].code
-                and span.end - 1 in skipped[owner]
+                and span.stop - 1 in skipped[owner]
             ):
                 result[lead] += deficit
             elif extra == 0 and (
@@ -123,7 +123,7 @@ def reconcile_shared_measure_widths(
                 # Preserve the incoming bar and omit any absent final interval.
                 split = lead + 2
                 result = [*target[:lead], sum(target[lead:split]), sum(target[split:])]
-                result = result[:len(part.widths)]
+                result = result[:len(original)]
             elif final and extra == 1 and (
                 rests and len(source) >= 2 and all(e.duration_slashes for e in source[-2:])
                 or kinds == (*_HELD_REST, Kind.HIDDEN_REST)
@@ -141,23 +141,23 @@ def reconcile_shared_measure_widths(
             ):
                 # The bare note after the short pair shares the second group column.
                 split = lead + 2
-                result = [*target[:split], total - sum(target[:split])][:len(part.widths)]
+                result = [*target[:split], total - sum(target[:split])][:len(original)]
             elif extra > 0:
                 result = partition_shared_measure_widths_by_duration(
-                    target, part.widths, source_row, current, allow_current_rests=True,
+                    target, original, source_row, current,
                     allow_partial_boundaries=compact or allows_partial_boundaries,
                     allow_shorter_current=allows_shorter_measure_projection,
-                ) or partition_shared_measure_widths(target, part.widths)
+                ) or partition_shared_measure_widths(target, original)
             else:
-                result = allocate_shared_measure_deficit(part.widths, deficit)
+                result = allocate_shared_measure_deficit(original, deficit)
             result = transfer_terminal_cap_excess(
                 result, current[lead:], content, raw_terminal_width=profiles[v].raw_terminal_width
             )
             if allows_partial_boundaries:
                 result = release_partial_boundary_reserves(
-                    result, rows[v], start=part.start, end=part.end
+                    result, rows[v], start=part.start, end=part.stop
                 )
-            widths[v][part.start:part.end] = result
+            widths[v][part] = result
     return [tuple(items) for items in widths]
 
 
@@ -182,11 +182,11 @@ def _merge_compatible_singleton_onset_widths(
         return
     onsets = [Fraction(), Fraction()]
     prior_match = True
-    for ordinal, slices in enumerate(iter_shared_measure_slices(bar_indices, widths)):
+    for ordinal, slices in enumerate(iter_shared_measure_slices(bar_indices)):
         durations: list[Fraction] = []
         starts: list[Fraction] = []
         for voice, (row, span) in enumerate(zip(rows, slices, strict=True)):
-            start, end = span.start, span.end
+            start, end = span.start, span.stop
             # A hidden or block event in the prefix disqualifies every later measure.
             if any(i.block is not None or i.event.kind == Kind.HIDDEN_REST for i in row[start:end]):
                 return
@@ -202,7 +202,7 @@ def _merge_compatible_singleton_onset_widths(
 
         preceding_equal = prior_match
         prior_match = prior_match and durations[0] == durations[1]
-        count = slices[0].end - slices[0].start - 1
+        count = slices[0].stop - slices[0].start - 1
         codes = frozenset(r[b.start].event.code for r, b in zip(rows, slices, strict=True))
         if (
             count < 1
@@ -216,14 +216,15 @@ def _merge_compatible_singleton_onset_widths(
         ):
             continue
         for voice, (row, span) in enumerate(zip(rows, slices, strict=True)):
-            start, end = span.start, span.end
+            start, end = span.start, span.stop
+            steps = widths[voice][span]
             events = tuple(item.event for item in row[start + 1 : end])
             if (
                 row[start].event.kind != Kind.BARLINE
                 or row[end].event.kind != Kind.BARLINE
                 or len(events) != count
-                or len(span.widths) != count + 1
-                or any(not isfinite(w) or w <= 0 for w in span.widths)
+                or len(steps) != count + 1
+                or any(not isfinite(w) or w <= 0 for w in steps)
                 or any(start <= i < end for i in skip_connector_indices_by_row[voice])
                 or any(event.index < 0 for event in events)
             ):
@@ -236,9 +237,10 @@ def _merge_compatible_singleton_onset_widths(
                 if columns is None or tuple(map(id, columns)) != tuple(map(id, events)):
                     break
         else:
-            shared = [max(pair) for pair in zip(slices[0].widths, slices[1].widths, strict=True)]
+            parts = (w[s] for w, s in zip(widths, slices, strict=True))
+            shared = list(map(max, zip(*parts, strict=True)))
             for row, row_widths, span in zip(rows, widths, slices, strict=True):
-                row_widths[span.start : span.end] = shared
+                row_widths[span] = shared
                 if count > 1:
-                    for column, item in enumerate(row[span.start + 1 : span.end]):
+                    for column, item in enumerate(row[span.start + 1 : span.stop]):
                         item.shared_beat_column = (ordinal, column)

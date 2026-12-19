@@ -9,7 +9,6 @@ from itertools import pairwise
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction
-from .models import MeasureSlice
 
 
 def row_barline_indices(row: Sequence[LayoutEvent]) -> list[int]:
@@ -43,23 +42,15 @@ def timed_intervals(
 
 def iter_shared_measure_slices(
     bar_indices: Sequence[Sequence[int]],
-    widths: Sequence[Sequence[float]],
-) -> Iterator[list[MeasureSlice]]:
-    """Yield per-measure row slices while advancing each row independently."""
-    measure_starts = [0 for _row in bar_indices]
-    for bar_ordinal in range(len(bar_indices[0])):
-        slices: list[MeasureSlice] = []
-        for voice_index, indices in enumerate(bar_indices):
-            end = indices[bar_ordinal]
-            start = measure_starts[voice_index]
-            slices.append(MeasureSlice(start, end, tuple(widths[voice_index][start:end])))
-            measure_starts[voice_index] = end
-        yield slices
+) -> Iterator[tuple[slice, ...]]:
+    """Each row starts its next interval at its own preceding barline."""
+    return zip(*(measure_spans(indices) for indices in bar_indices), strict=True)
 
 
-def select_target_measure_index(slices: Sequence[MeasureSlice]) -> int:
-    """Select the row with the largest current width as the measure authority."""
-    return max(range(len(slices)), key=lambda index: sum(slices[index].widths))
+def select_target_measure_index(
+    slices: Sequence[slice], widths: Sequence[Sequence[float]]
+) -> int:
+    return max(range(len(slices)), key=lambda i: sum(widths[i][slices[i]]))
 
 
 __all__ = [

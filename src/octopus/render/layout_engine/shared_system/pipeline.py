@@ -40,6 +40,11 @@ from .projection import (
     relative_origin_offset,
 )
 
+GRID_KINDS = TIMED_KINDS | {
+    MusicTokenKind.BARLINE, MusicTokenKind.SPAN_START, MusicTokenKind.SPAN_END,
+    MusicTokenKind.ANNOTATION, MusicTokenKind.GRACE_GROUP,
+}
+
 
 @dataclass(frozen=True, slots=True)
 class SharedSystemPipelineRequest:
@@ -145,13 +150,6 @@ def _eligible_for_grid_owned_projection(
     """Require distinct sources and a common bar topology before assigning grid columns."""
     if len(rows) < 2 or not all(rows) or len({row[0].voice for row in rows}) != len(rows):
         return False
-    allowed = TIMED_KINDS | {
-        MusicTokenKind.BARLINE,
-        MusicTokenKind.SPAN_START,
-        MusicTokenKind.SPAN_END,
-        MusicTokenKind.ANNOTATION,
-        MusicTokenKind.GRACE_GROUP,
-    }
     # Spans, annotations and grace groups take no column. A BZ tail is a real bar,
     # while synthetic DSB events require their own paired shadow topology.
     counts: set[int] = set()
@@ -159,7 +157,7 @@ def _eligible_for_grid_owned_projection(
         # An unquoted leading grace may already have moved the legacy origin.
         if row[0].x not in (left, left + row[0].event.grace_reservation):
             return False
-        if any(i.event.kind not in allowed or i.block not in (None, "bz-tail") for i in row):
+        if any(i.event.kind not in GRID_KINDS or i.block not in (None, "bz-tail") for i in row):
             return False
         counts.add(sum(i.event.kind == MusicTokenKind.BARLINE for i in row))
     if len(counts) != 1 or min(counts) < 2:

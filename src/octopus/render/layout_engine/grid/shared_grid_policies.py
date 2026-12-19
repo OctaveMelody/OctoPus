@@ -51,10 +51,6 @@ def majority_partition(rows: Rows, lyrics: VoiceLyrics) -> BeatShape | None:
     return four_voice_majority_beat_shape([[i.event for i in row] for row in rows])
 
 
-def uses_four_voice_majority_beat_grid(rows: Rows, lyric_text_by_voice: VoiceLyrics) -> bool:
-    return majority_partition(rows, lyric_text_by_voice) is not None
-
-
 def _swap_signature(
     rows: Rows, lyrics: Sequence[bool], *, both_sing: bool = False, measures: int, extra: int
 ) -> tuple[tuple[Fraction, ...], tuple[Fraction, ...], tuple[int, ...]] | None:
@@ -145,11 +141,6 @@ def synthetic_hidden_rest_pre_barline_release_index(
         ),
         None,
     )
-
-
-def uses_synthetic_hidden_rest_pre_barline_release(row: Sequence[LayoutEvent]) -> bool:
-    """Release seven units through nonfinal events on this row only, after projection."""
-    return synthetic_hidden_rest_pre_barline_release_index(row) is not None
 
 
 def uses_lyric_unequal_slot_duration_grid(rows: Rows, visible_lyric_rows: Sequence[bool]) -> bool:

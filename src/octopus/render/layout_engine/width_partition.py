@@ -65,8 +65,6 @@ def partition_shared_measure_widths_by_partial_boundaries(
     current_widths: Sequence[float],
     target_boundaries: Sequence[Fraction],
     current_boundaries: Sequence[Fraction],
-    *,
-    prefer_leading_deficit: bool = False,
 ) -> list[float] | None:
     shared_boundaries = sorted(set(target_boundaries) & set(current_boundaries))
     if (
@@ -97,8 +95,7 @@ def partition_shared_measure_widths_by_partial_boundaries(
             remaining = sum(target_widths[t0:t1]) - sum(replacement)
             if remaining < -GEOMETRY_EPSILON:
                 return None
-            order = range(len(replacement))
-            for i in order if prefer_leading_deficit else reversed(order):
+            for i in reversed(range(len(replacement))):
                 addition = min(18.0, remaining)
                 replacement[i] += addition
                 remaining -= addition
