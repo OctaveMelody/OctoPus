@@ -2,123 +2,67 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from octopus.render.core.layout_types import LayoutEvent, PageMetrics
 from octopus.render.layout_engine.grid.beat_grid import (
-    SharedGridProjection,
     SharedGridRow,
     compression_scale,
     project_shared_grid,
 )
-from octopus.render.layout_engine.grid.shared_grid_policies import (
-    majority_partition,
-)
+from octopus.render.layout_engine.grid.shared_grid_policies import majority_partition
 
 from .alternating_dsb_shadow_grid import build_trailing_dsb_shadow_grid
-from .dsb_shadow_grid import (
-    build_coherent_mixed_dsb_shadow_grid,
-    build_complete_midrow_dsb_shadow_grid,
-)
-from .models import (
-    DsbShadowGridProjection,
-    LyricTextByVoice,
-    SharedProjectionPlan,
-    SharedProjectionRequest,
-)
+from .dsb_shadow_grid import build_interior_dsb_shadow_grid
+from .models import LyricTextByVoice, SharedProjectionPlan, SharedProjectionRequest
 
 
-def build_grid_owned_projection_plan(
-    *,
-    rows: list[list[LayoutEvent]],
-    metrics: PageMetrics,
-    left: float,
-    lyric_text_by_voice: LyricTextByVoice,
-) -> SharedProjectionPlan | None:
-    if not rows or len({row[0].voice for row in rows if row}) != len(rows):
-        return None
-    grid_rows = tuple(
-        SharedGridRow(
-            row[0].voice,
-            tuple(item.event for item in row),
-            lyric_text_by_voice.get(row[0].voice, {}),
-        )
-        for row in rows
-    )
-    projection = project_shared_grid(
-        grid_rows, majority_beat_shape=majority_partition(rows, lyric_text_by_voice)
-    )
-    if not projection.barline_x_offsets:
-        return None
-    right = float(metrics.width - metrics.margin_right + 3)
-    # A grace marker on the system's first column moves the note-start x
-    # right by its stretched reservation (oracle-verified 2026-08-23, probes
-    # H1/H2 and Looking-Back p3 L93-L98: left edge 117 -> 124 for a [2]).
-    left = float(left) + projection.grace_left_delta
-    # Unquoted grace markers reserve stretched width in front of their host
-    # notes; the reference solves the compression scale with that width taken
-    # out of the available space (oracle-verified 2026-08-23, probe P1 and the
-    # stretched Looking-Back p1 rows 14-17 system).
-    scale = compression_scale(
-        right - left - projection.grace_reservation_total,
-        float(projection.natural_width),
-    )
-    return _grid_plan(rows, metrics, left, right, scale, lyric_text_by_voice, projection)
-
-
-def build_dsb_shadow_grid_projection_plan(
-    *,
-    rows: list[list[LayoutEvent]],
-    hidden_events: tuple[LayoutEvent, ...],
-    metrics: PageMetrics,
-    left: float,
-    lyric_text_by_voice: LyricTextByVoice,
-    grid_lyric_text_by_voice: LyricTextByVoice | None = None,
-) -> SharedProjectionPlan | None:
-    """Select the first supported temporary-voice grid and fit it to the system."""
-
-    if not hidden_events:
-        return None
-    shadow_grid = build_complete_midrow_dsb_shadow_grid(rows, hidden_events)
-    if shadow_grid is None:
-        shadow_grid = build_coherent_mixed_dsb_shadow_grid(rows, hidden_events)
-    if shadow_grid is None:
-        if grid_lyric_text_by_voice is not None:
-            lyric_text_by_voice = grid_lyric_text_by_voice
-        shadow_grid = build_trailing_dsb_shadow_grid(
-            rows, hidden_events, left=left, lyric_text_by_voice=lyric_text_by_voice
-        )
-    if shadow_grid is None:
-        return None
-    right = float(metrics.width - metrics.margin_right + 3)
-    denominator = shadow_grid.projection.natural_width + shadow_grid.total_reserve + 25
-    scale = (right - left + 14.0) / float(denominator)
-    if scale >= 20.0 / 13.0:
-        return None
-    return _grid_plan(
-        rows,
-        metrics,
-        left,
-        right,
-        scale,
-        lyric_text_by_voice,
-        shadow_grid.projection,
-        shadow=shadow_grid,
-        denominators=(float(denominator),) * len(rows),
-    )
-
-
-def _grid_plan(
-    rows: list[list[LayoutEvent]],
-    metrics: PageMetrics,
-    left: float,
-    right: float,
-    scale: float,
+def build_grid_plan(
+    rows: list[list[LayoutEvent]], metrics: PageMetrics, left: float, *,
+    direct: bool,
+    hidden: Sequence[LayoutEvent],
     lyrics: LyricTextByVoice,
-    projection: SharedGridProjection,
-    *,
-    shadow: DsbShadowGridProjection | None = None,
-    denominators: tuple[float, ...] = (),
-) -> SharedProjectionPlan:
-    """Both projections carry event keys. Each caller owns its own scale and admission."""
+    grid_lyrics: LyricTextByVoice,
+) -> SharedProjectionPlan | None:
+    """Try ordinary columns, then temporary voices. Each has a different scale contract."""
+    right = float(metrics.width - metrics.margin_right + 3)
+    shadow = None
+    denominators: tuple[float, ...] = ()
+    projection = None
+    if direct:
+        sources = tuple(
+            SharedGridRow(
+                row[0].voice, tuple(i.event for i in row), grid_lyrics.get(row[0].voice, {})
+            )
+            for row in rows
+        )
+        projection = project_shared_grid(
+            sources, majority_beat_shape=majority_partition(rows, grid_lyrics)
+        )
+    if projection is not None and projection.barline_x_offsets:
+        lyrics = grid_lyrics
+        left += projection.grace_left_delta
+        scale = compression_scale(
+            right - left - projection.grace_reservation_total, float(projection.natural_width)
+        )
+    else:
+        if not hidden:
+            return None
+        events = tuple(hidden)
+        shadow = build_interior_dsb_shadow_grid(rows, events)
+        if shadow is None:
+            lyrics = grid_lyrics
+            shadow = build_trailing_dsb_shadow_grid(
+                rows, events, left=left, lyric_text_by_voice=lyrics
+            )
+        if shadow is None:
+            return None
+        projection = shadow.projection
+        denominator = float(projection.natural_width + shadow.total_reserve + 25)
+        scale = (right - left + 14.0) / denominator
+        if scale >= 20.0 / 13.0:
+            return None
+        denominators = (denominator,) * len(rows)
     request = SharedProjectionRequest(
         rows=rows,
         profiles=[],
@@ -146,7 +90,4 @@ def _grid_plan(
     )
 
 
-__all__ = [
-    "build_dsb_shadow_grid_projection_plan",
-    "build_grid_owned_projection_plan",
-]
+__all__ = ["build_grid_plan"]

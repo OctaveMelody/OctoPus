@@ -43,7 +43,8 @@ def _blocks(
         item.event.grace_reservation for row in rows for item in row
     ):
         return None
-    counts = {len(row_barline_indices(row)) for row in rows}
+    bars_by_owner = {key: row_barline_indices(r) for key, r in owners.items()}
+    counts = {len(indices) for indices in bars_by_owner.values()}
     if len(counts) != 1 or min(counts) < 3:
         return None
     final = counts.pop() - 1
@@ -70,7 +71,7 @@ def _blocks(
         streams.sort(key=lambda stream: stream[0].event.span.start.offset)
         anchors = [
             (ordinal, index)
-            for ordinal, index in enumerate(row_barline_indices(row))
+            for ordinal, index in enumerate(bars_by_owner[owner])
             if "&dsb_a" in (row[index].event.code or "")
         ]
         if len(anchors) != len(streams):
@@ -84,28 +85,18 @@ def _blocks(
     return (blocks, final) if blocks else None
 
 
-def build_complete_midrow_dsb_shadow_grid(
+def build_interior_dsb_shadow_grid(
     rows: list[list[LayoutEvent]], hidden_events: tuple[LayoutEvent, ...]
 ) -> DsbShadowGridProjection | None:
     result = _blocks(rows, hidden_events, trailing=False)
     if result is None:
         return None
     blocks, final = result
-    if any(b.close != b.start + 1 or b.close >= final for b in blocks):
-        return None
-    return _project(rows, blocks, final, {})
-
-
-def build_coherent_mixed_dsb_shadow_grid(
-    rows: list[list[LayoutEvent]], hidden_events: tuple[LayoutEvent, ...]
-) -> DsbShadowGridProjection | None:
-    result = _blocks(rows, hidden_events, trailing=False)
-    if result is None:
-        return None
-    blocks, final = result
-    if len({b.bars for b in blocks}) < 2 or len({b.close for b in blocks}) != 1:
-        return None
-    return _project(rows, blocks, final, {}, mixed=True)
+    if all(b.close == b.start + 1 and b.close < final for b in blocks):
+        return _project(rows, blocks, final, {})
+    if len({b.bars for b in blocks}) > 1 and len({b.close for b in blocks}) == 1:
+        return _project(rows, blocks, final, {}, mixed=True)
+    return None
 
 
 def _project(
@@ -218,6 +209,5 @@ __all__ = [
     "DSB_BOUNDARY_RESERVE",
     "MIXED_CLOSE_CARRY",
     "MIXED_PLACEHOLDER_AFTER_HIDDEN",
-    "build_coherent_mixed_dsb_shadow_grid",
-    "build_complete_midrow_dsb_shadow_grid",
+    "build_interior_dsb_shadow_grid",
 ]

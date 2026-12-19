@@ -26,10 +26,7 @@ from ..streams import full_measure_beats as _full_measure_beats
 from .admission import admit_shared_system
 from .authority import resolve_profile_widths
 from .classification import classify_shared_system
-from .grid_projection_plans import (
-    build_dsb_shadow_grid_projection_plan,
-    build_grid_owned_projection_plan,
-)
+from .grid_projection_plans import build_grid_plan
 from .models import (
     SharedProjectionPolicy,
     SharedSystemRequest,
@@ -67,6 +64,7 @@ def run_shared_system_pipeline(
         return None
     rows = list(admission.rows)
     grid_lyrics = system.grid_lyric_text_by_voice or admission.lyric_text_by_voice
+    direct = False
     if _eligible_for_grid_owned_projection(rows, left=left, time_sig=metrics.time_sig):
         # Interior spacers reserve width without consuming playback time.
         direct = len(rows) >= 4 or (
@@ -80,22 +78,10 @@ def run_shared_system_pipeline(
                 or uses_two_voice_single_lyric_event_swap_grid(rows, singing)
                 or uses_two_voice_terminal_duration_swap_grid(rows, singing)
             )
-        if direct:
-            plan = build_grid_owned_projection_plan(
-                rows=rows, metrics=metrics, left=left, lyric_text_by_voice=grid_lyrics
-            )
-            if plan is not None:
-                project_shared_system(plan)
-                return plan
-
     lyrics = admission.lyric_text_by_voice
-    plan = build_dsb_shadow_grid_projection_plan(
-        rows=rows,
-        hidden_events=tuple(request.system.hidden_events),
-        metrics=metrics,
-        left=left,
-        lyric_text_by_voice=lyrics,
-        grid_lyric_text_by_voice=grid_lyrics,
+    plan = build_grid_plan(
+        rows, metrics, left, direct=direct, hidden=system.hidden_events,
+        lyrics=lyrics, grid_lyrics=grid_lyrics,
     )
     if plan is not None:
         project_shared_system(plan)

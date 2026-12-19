@@ -71,9 +71,7 @@ def _model_segment(
     rows: list[list[LayoutEvent]],
     segments_by_row: list[list[list[int]]],
     ordinal: int,
-    *,
-    is_first: bool,
-    is_dsb_zone: bool,
+    block_zone: int,
     assigned: dict[tuple[int, int], float],
 ) -> tuple[float, float] | None:
     """Resolve shared columns, then place each voice against its own chain and binding floor."""
@@ -161,33 +159,14 @@ def _model_segment(
                 if duration != Fraction(3, 2) or not any(beat < t < int(beat) + 1 for t in beats):
                     spans.append((beat, duration))
     gap = 0.0
-    if not is_first:
-        gap = _DSB_ZONE_GAP if is_dsb_zone else _LEADING_GAP
+    if ordinal:
+        gap = _DSB_ZONE_GAP if ordinal == block_zone else _LEADING_GAP
         if any(
             e.event.accidental is not None and e.event.kind in _CHAIN_KINDS
             for _, _, e in groups[first]
         ):
             gap += _ACCIDENTAL_UNIT
     return column, gap
-
-
-def _chain_step(
-    previous_onset: Fraction,
-    onset: Fraction,
-    union_onsets: list[Fraction],
-) -> float:
-    """Width of a row's own chain step between two of its onsets.
-
-    The destination onset always carries its base width; intermediate union
-    onsets add their base width only at half-beat granularity, so sixteenth
-    positions are subdivisions that do not add width when a row skips over
-    them (oracle-verified 2026-08-25: As-Wished p1 zone b0->b1 steps 45
-    across the half beat while b1.5->b2 steps 27 across the sixteenth
-    position; consecutive sixteenths in p2 m1 still step 18 each).
-    """
-    return _base_step(onset) + sum(
-        _base_step(u) for u in union_onsets if previous_onset < u < onset and u.denominator <= 2
-    )
 
 
 def _gap_step(
@@ -197,7 +176,10 @@ def _gap_step(
     event: MusicEvent,
     accidental_debt: bool,
 ) -> float:
-    step = _chain_step(previous_onset, onset, union_onsets)
+    # Skipped subdivisions finer than half a beat do not extend the chain.
+    step = _base_step(onset) + sum(
+        _base_step(u) for u in union_onsets if previous_onset < u < onset and u.denominator <= 2
+    )
     if event.accidental is not None:
         step += _ACCIDENTAL_UNIT
     if accidental_debt and onset.denominator == 1:

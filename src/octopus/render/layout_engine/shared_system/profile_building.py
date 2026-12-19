@@ -91,14 +91,8 @@ def build_shared_raw_profiles(
         uses_mixed_note_origins=admission.uses_mixed_note_origins,
     )
     results = [
-        _build_row_profile(
-            row, metrics=metrics, left=left,
-            lyric_text_by_event=dict(lyrics.get(row[0].voice, {})),
-            lyric_gap_by_event=dict(admission.lyric_gap_by_voice.get(row[0].voice, {})),
-            policy=policy, is_primary=index == 0,
-            shares_barline_columns=len(rows) > 1,
-        )
-        for index, row in enumerate(rows)
+        _build_row_profile(row, admission, policy, metrics, left, is_primary=i == 0)
+        for i, row in enumerate(rows)
     ]
     return SharedRawProfiles(
         visible_indices=visible,
@@ -112,39 +106,28 @@ def build_shared_raw_profiles(
 
 
 def _build_row_profile(
-    row: list[LayoutEvent],
-    *,
-    metrics: PageMetrics,
-    left: float,
-    lyric_text_by_event: dict[tuple[int, int], tuple[str, ...]],
-    lyric_gap_by_event: dict[tuple[int, int], int],
-    policy: SharedRawProfilePolicy,
-    is_primary: bool,
-    shares_barline_columns: bool = False,
+    row: list[LayoutEvent], admission: SharedSystemAdmission, policy: SharedRawProfilePolicy,
+    metrics: PageMetrics, left: float, *, is_primary: bool,
 ) -> tuple[LegacyIntrinsicProfile, frozenset[int], bool, frozenset[int], frozenset[int]]:
+    voice = row[0].voice
+    lyric_text_by_event = dict(admission.lyric_text_by_voice.get(voice, {}))
+    lyric_gap_by_event = admission.lyric_gap_by_voice.get(voice, {})
     profile = build_legacy_intrinsic_profile(
         row,
         metrics=metrics,
         left=left,
         lyric_text_by_event=lyric_text_by_event,
-        shares_barline_columns=shares_barline_columns,
+        shares_barline_columns=policy.row_count > 1,
     )
     if policy.uses_primary_compound_beat_grid and is_primary:
         profile = apply_compound_beat_boundary_reserves(row, profile)
     interval_widths = list(profile.interval_widths)
-    if policy.uses_primary_dual_verse_compound_grid and not is_primary:
-        _apply_dual_verse_compound_accidental_tail_reserve(row, interval_widths)
-    for index, item in enumerate(row[1:-2], start=1):
-        if (
-            item.event.accidental == "#"
-            and item.event.duration_slashes == 1
-            and row[index - 1].event.pitch == 3
-            and row[index - 1].event.duration_slashes == 1
-            and row[index + 1].event.pitch == 3
-            and row[index + 1].event.duration_slashes == 1
-        ):
-            interval_widths[index] -= 3.6
-            interval_widths[index + 1] += 3.6
+    dual = policy.uses_primary_dual_verse_compound_grid
+    compact = policy.uses_compact_four_voice_grid
+    shifted = policy.uses_shifted_voice_grid
+    compact_five = compact and policy.uses_five_measure_grid
+    rests = {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
+    _apply_accidentals(row, interval_widths, secondary_dual=dual and not is_primary)
     punctuation_indices: set[int] = set()
     skip_indices: set[int] = set()
     skip_connector_indices: set[int] = set()
@@ -152,11 +135,59 @@ def _build_row_profile(
     lyric_rows = tuple(
         lyric_text_by_event.get((item.event.span.start.line, item.event.index), ()) for item in row
     )
+
+    def apply_compact_and_shifted(
+        index: int, texts: tuple[str, ...], next_texts: tuple[str, ...]
+    ) -> None:
+        event = row[index].event
+        following = row[index + 1].event.kind
+        if compact_five and any(texts):
+            if (
+                any(not ch.isascii() for text in texts for ch in text)
+                and event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
+                and event_duration_fraction(event) == 1
+                and (following in rests or following == MusicTokenKind.EXTENSION)
+            ):
+                minimum = 45.0 if following == MusicTokenKind.EXTENSION else 63.0
+                interval_widths[index] = max(interval_widths[index], minimum)
+        if texts and not any(texts) and ")" in event.code:
+            if compact_five:
+                if following in rests:
+                    if policy.uses_mixed_note_origins:
+                        interval_widths[index] = 36.0 if event.duration_dots else 27.0
+                    else:
+                        interval_widths[index] = max(interval_widths[index], 45.0)
+                if any(
+                    lyric_gap_by_event.get((later.event.span.start.line, later.event.index), 0) >= 3
+                    for later in row[index + 1 : index + 3]
+                ):
+                    interval_widths[index] = max(interval_widths[index], 27.0)
+            if index > 0 and (shifted or compact):
+                previous = row[index - 1].event
+                if shifted and following == MusicTokenKind.BARLINE and "(" in previous.code:
+                    interval_widths[index] += 18.0
+                if previous.kind == MusicTokenKind.BARLINE and (
+                    following != MusicTokenKind.EXTENSION
+                    or sum(i.event.kind == MusicTokenKind.BARLINE for i in row[index + 1 :]) >= 2
+                ):
+                    interval_widths[index] += 9.0
+        if (
+            shifted
+            and _has_fullwidth_trailing_punctuation(texts)
+            and next_texts
+            and not any(next_texts)
+            and index + 1 < len(interval_widths)
+            and index + 2 < len(row)
+            and row[index + 2].event.kind == MusicTokenKind.BARLINE
+        ):
+            interval_widths[index + 1] += 18.0
+            punctuation_indices.add(index + 1)
+
     for index in range(len(interval_widths)):
         texts, next_texts = lyric_rows[index], lyric_rows[index + 1]
         previous_texts = lyric_rows[index - 1] if index else ()
         if (
-            policy.uses_primary_dual_verse_compound_grid
+            dual
             and row[index].event.duration_dots
             and row[index].event.duration_slashes == 1
             and "~" in row[index].event.code
@@ -168,19 +199,19 @@ def _build_row_profile(
             if aligned_punctuation_transfer >= 9.0:
                 aligned_punctuation_transfer -= 9.0
         if (
-            policy.uses_primary_dual_verse_compound_grid
+            dual
             and _has_two_cjk_extension_lyric(row[index].event.code, texts)
             and interval_widths[index] > 40.0
         ):
             interval_widths[index] = 40.0
         comma_text = next((text for text in texts if text.endswith(",")), None)
-        if policy.uses_compact_four_voice_grid and comma_text is not None:
+        if compact and comma_text is not None:
             interval_widths[index] -= 12.0 if len(comma_text.removesuffix(",")) < 3 else 10.0
         if texts and not any(texts):
             skip_indices.add(index)
         if (
             (
-                policy.uses_compact_four_voice_grid
+                compact
                 or policy.row_count == 3 and left == 105.0
                 or policy.uses_directive_origin_grid
             )
@@ -201,20 +232,11 @@ def _build_row_profile(
                 interval_widths[index + 1] += 3.6
             else:
                 interval_widths[index] += 9.0
-        _apply_compact_and_shifted_reserves(
-            row,
-            index=index,
-            texts=texts,
-            next_texts=next_texts,
-            lyric_gap_by_event=lyric_gap_by_event,
-            interval_widths=interval_widths,
-            punctuation_indices=punctuation_indices,
-            policy=policy,
-        )
+        apply_compact_and_shifted(index, texts, next_texts)
         if row[index + 1].event.kind == MusicTokenKind.BARLINE and (
             _has_fullwidth_trailing_punctuation(texts)
         ):
-            if policy.uses_primary_dual_verse_compound_grid:
+            if dual:
                 aligned_punctuation_transfer += 18.0
             elif not (
                 policy.uses_parallel_two_voice_lyric_grid
@@ -238,8 +260,7 @@ def _build_row_profile(
             18.0
             if _has_fullwidth_trailing_punctuation(terminal_texts)
             else 36.0
-            if policy.uses_compact_four_voice_grid
-            and policy.uses_five_measure_grid
+            if compact_five
             and row[-2].event.kind == MusicTokenKind.EXTENSION
             and any(lyric_rows[-3])
             else profile.terminal_width
@@ -255,33 +276,33 @@ def _build_row_profile(
     )
 
 
-def _apply_dual_verse_compound_accidental_tail_reserve(
-    row: list[LayoutEvent],
-    interval_widths: list[float],
+def _apply_accidentals(
+    row: list[LayoutEvent], interval_widths: list[float], *, secondary_dual: bool
 ) -> None:
-    """Keep an accidental reserve after a dotted continuation tail.
-
-    In the dual-verse compound owner, a one-slash accidental followed by a
-    dotted one-slash continuation and a two-slash close keeps its trailing
-    reserve at the close of that source group.  The secondary row contributes
-    the reserve to the shared profile when the primary row has no accidental.
-    """
-    for index, item in enumerate(row[:-3]):
-        following = row[index + 1].event
-        continuation = row[index + 2].event
+    if secondary_dual:
+        # A tied accidental keeps its reserve after the dotted continuation.
+        for index, item in enumerate(row[:-3]):
+            first, middle, last = item.event, row[index + 1].event, row[index + 2].event
+            if (
+                first.accidental is not None
+                and first.duration_slashes == middle.duration_slashes == 1
+                and "~" in first.code and "~" in middle.code and middle.duration_dots
+                and last.duration_slashes == 2 and first.pitch == middle.pitch == last.pitch
+                and row[index + 3].event.kind == MusicTokenKind.BARLINE
+                and index + 2 < len(interval_widths)
+            ):
+                interval_widths[index + 2] += _ACCIDENTAL_RESERVE
+    for index, item in enumerate(row[1:-2], start=1):
         if (
-            item.event.accidental is not None
+            item.event.accidental == "#"
             and item.event.duration_slashes == 1
-            and "~" in item.event.code
-            and following.duration_dots
-            and following.duration_slashes == 1
-            and "~" in following.code
-            and continuation.duration_slashes == 2
-            and row[index + 3].event.kind == MusicTokenKind.BARLINE
-            and item.event.pitch == following.pitch == continuation.pitch
-            and index + 2 < len(interval_widths)
+            and row[index - 1].event.pitch == 3
+            and row[index - 1].event.duration_slashes == 1
+            and row[index + 1].event.pitch == 3
+            and row[index + 1].event.duration_slashes == 1
         ):
-            interval_widths[index + 2] += _ACCIDENTAL_RESERVE
+            interval_widths[index] -= 3.6
+            interval_widths[index + 1] += 3.6
 
 
 def _has_two_cjk_extension_lyric(code: str, texts: tuple[str, ...]) -> bool:
@@ -290,65 +311,6 @@ def _has_two_cjk_extension_lyric(code: str, texts: tuple[str, ...]) -> bool:
         and all(unicodedata.east_asian_width(character) in {"W", "F"} for character in text)
         for text in texts
     )
-
-
-def _apply_compact_and_shifted_reserves(
-    row: list[LayoutEvent],
-    *,
-    index: int,
-    texts: tuple[str, ...],
-    next_texts: tuple[str, ...],
-    lyric_gap_by_event: dict[tuple[int, int], int],
-    interval_widths: list[float],
-    punctuation_indices: set[int],
-    policy: SharedRawProfilePolicy,
-) -> None:
-    event = row[index].event
-    following = row[index + 1].event.kind
-    compact = policy.uses_compact_four_voice_grid
-    shifted = policy.uses_shifted_voice_grid
-    rests = {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
-    if compact and policy.uses_five_measure_grid and any(texts):
-        if (
-            any(not ch.isascii() for text in texts for ch in text)
-            and event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-            and event_duration_fraction(event) == 1
-            and (following in rests or following == MusicTokenKind.EXTENSION)
-        ):
-            minimum = 45.0 if following == MusicTokenKind.EXTENSION else 63.0
-            interval_widths[index] = max(interval_widths[index], minimum)
-    if texts and not any(texts) and ")" in event.code:
-        if compact and policy.uses_five_measure_grid:
-            if following in rests:
-                if policy.uses_mixed_note_origins:
-                    interval_widths[index] = 36.0 if event.duration_dots else 27.0
-                else:
-                    interval_widths[index] = max(interval_widths[index], 45.0)
-            if any(
-                lyric_gap_by_event.get((later.event.span.start.line, later.event.index), 0) >= 3
-                for later in row[index + 1 : index + 3]
-            ):
-                interval_widths[index] = max(interval_widths[index], 27.0)
-        if index > 0 and (shifted or compact):
-            previous = row[index - 1].event
-            if shifted and following == MusicTokenKind.BARLINE and "(" in previous.code:
-                interval_widths[index] += 18.0
-            if previous.kind == MusicTokenKind.BARLINE and (
-                following != MusicTokenKind.EXTENSION
-                or sum(i.event.kind == MusicTokenKind.BARLINE for i in row[index + 1 :]) >= 2
-            ):
-                interval_widths[index] += 9.0
-    if (
-        policy.uses_shifted_voice_grid
-        and _has_fullwidth_trailing_punctuation(texts)
-        and next_texts
-        and not any(next_texts)
-        and index + 1 < len(interval_widths)
-        and index + 2 < len(row)
-        and row[index + 2].event.kind == MusicTokenKind.BARLINE
-    ):
-        interval_widths[index + 1] += 18.0
-        punctuation_indices.add(index + 1)
 
 
 __all__ = ["SharedRawProfilePolicy", "SharedRawProfiles", "build_shared_raw_profiles"]

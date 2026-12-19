@@ -35,15 +35,11 @@ class TwoOwnerTrailingDsbTopology:
 
 
 def two_owner_trailing_dsb_topology(
-    rows: list[list[LayoutEvent]],
+    rows: list[list[LayoutEvent]], bars: list[list[int]] | None = None
 ) -> TwoOwnerTrailingDsbTopology | None:
     """Only the lower two rows share the third anchor and both generated closing bars."""
-    return _two_owners(rows, [_barline_event_indices(row) for row in rows])
-
-
-def _two_owners(
-    rows: list[list[LayoutEvent]], bars: list[list[int]]
-) -> TwoOwnerTrailingDsbTopology | None:
+    if bars is None:
+        bars = measure_barline_indices(rows)
     if len(rows) != 4 or not all(rows) or len({row[0].x for row in rows}) != 1:
         return None
     for v, (row, indices) in enumerate(zip(rows, bars, strict=True)):
@@ -59,36 +55,6 @@ def _two_owners(
     if bars[2][2] != bars[3][2]:
         return None
     return TwoOwnerTrailingDsbTopology(bars[2][2], 2, (2, 3))
-
-
-def apply_two_owner_trailing_dsb_widths(
-    rows: list[list[LayoutEvent]],
-    reconciled_widths: list[tuple[float, ...]],
-) -> list[tuple[float, ...]] | None:
-    return _transfer(rows, measure_barline_indices(rows), reconciled_widths)
-
-
-def _transfer(
-    rows: list[list[LayoutEvent]], bars: list[list[int]], widths: list[tuple[float, ...]]
-) -> list[tuple[float, ...]] | None:
-    topology = _two_owners(rows, bars)
-    if topology is None or len(widths) != len(rows):
-        return None
-    pitched_or_rest = {
-        MusicTokenKind.NOTE,
-        MusicTokenKind.REST,
-        MusicTokenKind.RHYTHM_NOTE,
-        MusicTokenKind.HIDDEN_REST,
-    }
-    adjusted = [list(w) for w in widths]
-    for row, indices, steps in zip(rows, bars, adjusted, strict=True):
-        anchor = indices[topology.anchor_ordinal]
-        source = anchor - 1 - int(row[anchor - 1].event.kind in pitched_or_rest)
-        if anchor >= len(steps):
-            return None
-        steps[source] -= TWO_OWNER_DSB_PRE_ANCHOR_TRANSFER
-        steps[anchor] += TWO_OWNER_DSB_POST_ANCHOR_RESERVE
-    return [tuple(w) for w in adjusted]
 
 
 def _dsb_structure(
@@ -128,9 +94,20 @@ def apply_dsb_gap_reserves(
     if four_beat_refinement_owned:
         return profiles, reconciled_widths
     bars = measure_barline_indices(rows)
-    paired = _transfer(rows, bars, reconciled_widths)
-    if paired is not None:
-        return profiles, paired
+    pair = two_owner_trailing_dsb_topology(rows, bars)
+    if pair is not None and len(reconciled_widths) == len(rows):
+        adjusted = [list(w) for w in reconciled_widths]
+        pitched_or_rest = {MusicTokenKind.NOTE, MusicTokenKind.REST,
+                           MusicTokenKind.RHYTHM_NOTE, MusicTokenKind.HIDDEN_REST}
+        for row, indices, steps in zip(rows, bars, adjusted, strict=True):
+            anchor = indices[pair.anchor_ordinal]
+            if anchor >= len(steps):
+                break
+            source = anchor - 1 - int(row[anchor - 1].event.kind in pitched_or_rest)
+            steps[source] -= TWO_OWNER_DSB_PRE_ANCHOR_TRANSFER
+            steps[anchor] += TWO_OWNER_DSB_POST_ANCHOR_RESERVE
+        else:
+            return profiles, [tuple(w) for w in adjusted]
     start, end, inline = _dsb_structure(rows, bars)
     if start is None and not inline:
         return profiles, reconciled_widths
@@ -144,9 +121,13 @@ def apply_dsb_gap_reserves(
             delta += _widen(widths, indices[start], DSB_BLOCK_START_AFTER_GAP)
         if end is not None and end < len(indices) and 2 <= indices[end] - 1 < len(widths):
             delta += _widen(widths, indices[end] - 1, DSB_BLOCK_END_BEFORE_GAP)
-            step = _first_pair_exit_step(row, indices, indices[end])
-            if step is not None and step < len(widths):
-                delta += _widen(widths, step, DSB_PAIR_EXIT_STEP)
+            # The first closing note followed by a note owns the exit gap.
+            for step in range(indices[end - 1], indices[end] - 1):
+                previous = row[step].event
+                if (previous.kind == row[step + 1].event.kind == MusicTokenKind.NOTE
+                        and (previous.code or "").endswith(")")):
+                    delta += _widen(widths, step, DSB_PAIR_EXIT_STEP)
+                    break
         for ordinal in inline:
             if ordinal < len(indices) and 1 <= indices[ordinal] - 1 < len(widths):
                 delta += _widen(widths, indices[ordinal] - 1, DSB_INLINE_CLOSE_BEFORE_GAP)
@@ -158,39 +139,11 @@ def apply_dsb_gap_reserves(
     return adjusted_profiles, [tuple(widths) for widths in adjusted_widths]
 
 
-def _first_pair_exit_step(
-    row: list[LayoutEvent],
-    barlines: list[int],
-    closer: int,
-) -> int | None:
-    """Index of the step leaving the first closed parenthetical pair.
-
-    Only the narrow shape observed in the reference is matched: a note whose
-    code ends with ``)`` followed by another note inside the block-end
-    measure. The returned index addresses the reconciled width between those
-    two events.
-    """
-    position = barlines.index(closer)
-    if position == 0:
-        return None
-    start = barlines[position - 1] + 1
-    for index in range(start, closer):
-        item = row[index]
-        previous = row[index - 1]
-        if (
-            item.event.kind == MusicTokenKind.NOTE
-            and previous.event.kind == MusicTokenKind.NOTE
-            and (previous.event.code or "").endswith(")")
-        ):
-            return index - 1
-    return None
-
-
 __all__ = [
+    "_barline_event_indices",
     "TWO_OWNER_DSB_POST_ANCHOR_RESERVE",
     "TWO_OWNER_DSB_PRE_ANCHOR_TRANSFER",
     "TwoOwnerTrailingDsbTopology",
     "apply_dsb_gap_reserves",
-    "apply_two_owner_trailing_dsb_widths",
     "two_owner_trailing_dsb_topology",
 ]
