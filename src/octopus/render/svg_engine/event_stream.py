@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+from ...normalization.brackets import is_visible_music_token as is_visible_event
 from ...parser.ast import MusicTokenKind
 from ..core.elements import RenderElement
 from ..core.layout_types import LayoutEvent, LayoutMark, LayoutPage
-from ..layout_engine.visibility import is_visible_event
 from . import event_policy as policy
 from .marks import _inline_time_signature_elements, _marks_by_host
 

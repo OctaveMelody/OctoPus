@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from itertools import pairwise
 
-from octopus.normalization.types import LyricLineModel, SystemModel
+from octopus.normalization.types import LyricLineModel
 from octopus.render.core.layout_types import LayoutEvent, LayoutPage, PageMetrics
 
 from .grid.grid_policies import uses_parallel_first_ending_bilingual_grid
@@ -61,18 +61,16 @@ def _include_aligned_lyricless_voice_authorities(
 
 
 def _collect_system_lyric_authorities(
-    system: SystemModel,
-    metrics: PageMetrics,
     layout: LayoutPage,
     state: _SystemLayoutState,
     events: list[LayoutEvent],
+    by_line: dict[int, list[LayoutEvent]],
     associations: dict[int, list[LyricLineModel]],
 ) -> tuple[dict[int, dict[tuple[int, int], tuple[str, ...]]], int, bool]:
+    system, metrics = state.system, state.metrics
     rows: list[list[LayoutEvent]] = [[] for _ in system.voices]
-    by_line: dict[int, list[LayoutEvent]] = {}
     for item in events:
         rows[item.voice].append(item)
-        by_line.setdefault(item.event.span.start.line, []).append(item)
     owners = _single_voice_owner_by_line(system)
     voice_for_line = {
         line: i for i, voice in enumerate(system.voices) for line in voice.music_line_numbers

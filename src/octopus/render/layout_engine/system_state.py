@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from octopus.normalization.types import MusicEvent
+from octopus.normalization.types import MusicEvent, SystemModel
+from octopus.render.core.layout_types import PageMetrics
 from octopus.render.layout_engine.spacing.system_spacing import (
     DSB_INCOMING_CLEARANCE as _SYSTEM_DSB_INCOMING_CLEARANCE,
 )
@@ -45,6 +46,10 @@ class _SourceRow:
 
 @dataclass
 class _SystemLayoutState:
+    system: SystemModel
+    metrics: PageMetrics
+    page_index: int
+    page_uses_legacy_intrinsic_grid: bool
     current_y: float
     max_voice_y: float
     voice_spacing: float

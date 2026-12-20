@@ -7,17 +7,6 @@ from octopus.normalization.types import MusicEvent
 from ...parser.ast import MusicTokenKind
 
 
-def is_visible_event(event: MusicEvent) -> bool:
-    return event.kind in {
-        MusicTokenKind.NOTE,
-        MusicTokenKind.REST,
-        MusicTokenKind.HIDDEN_REST,
-        MusicTokenKind.RHYTHM_NOTE,
-        MusicTokenKind.BARLINE,
-        MusicTokenKind.EXTENSION,
-    }
-
-
 def is_bz_placeholder_event(event: MusicEvent) -> bool:
     return event.raw in {"{bz-placeholder}", "{bz-host-placeholder}"}
 

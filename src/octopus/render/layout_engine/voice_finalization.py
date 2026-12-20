@@ -2,16 +2,11 @@
 
 from __future__ import annotations
 
-from octopus.normalization.types import (
-    LyricLineModel,
-    SystemModel,
-    VoiceModel,
-)
+from octopus.normalization.types import LyricLineModel
 from octopus.parser.ast import MusicTokenKind
 from octopus.render.core.layout_types import (
     LayoutEvent,
     LayoutPage,
-    PageMetrics,
 )
 from octopus.render.layout_engine.constructs import collect_constructs as _collect_constructs
 from octopus.render.layout_engine.hidden.bz_layout import bz_spill_placeholder_owner_spans
@@ -29,20 +24,17 @@ from .lyrics.lyrics import _legacy_lyric_text_by_event, _single_voice_owner_by_l
 
 
 def _finalize_layout_voice(
-    *,
-    page_index: int,
-    system: SystemModel,
-    voice: VoiceModel,
-    voice_index: int,
-    voice_note_start_x: float,
-    metrics: PageMetrics,
     layout: LayoutPage,
     state: _SystemLayoutState,
+    voice_index: int,
+    voice_note_start_x: float,
+    *,
     voice_event_start: int,
     tail_barlines: list[LayoutEvent],
     lyrics_by_music_line: dict[int, list[LyricLineModel]],
-    page_uses_legacy_intrinsic_grid: bool,
 ) -> None:
+    system, metrics, page_index = state.system, state.metrics, state.page_index
+    voice = system.voices[voice_index]
     laid_out = layout.events[voice_event_start:]
     bz_spill_placeholder_spans = bz_spill_placeholder_owner_spans(
         state.visible_events_by_voice.get(voice_index, []),
@@ -56,32 +48,12 @@ def _finalize_layout_voice(
         if construct.kind == "grace" and construct.host_event_index is not None
     }
     state.shared_grace_raw_by_voice[voice_index] = raw
-    legacy_source_lines = (
-        selection.legacy_intrinsic_source_lines(lyrics_by_music_line)
-        if len(system.voices) == 1 or voice_note_start_x == metrics.note_start_x
-        else (
-            frozenset(item.event.span.start.line for item in laid_out)
-            if laid_out
-            and laid_out[-1].event.code == "|j"
-            and len({item.event.span.start.line for item in laid_out}) == 1
-            else frozenset()
-        )
+    legacy_source_lines = selection.intrinsic_lines(
+        laid_out, lyrics_by_music_line,
+        single=len(system.voices) == 1,
+        default_left=voice_note_start_x == metrics.note_start_x,
+        include_lyricless=state.page_uses_legacy_intrinsic_grid,
     )
-    legacy_source_lines = selection.include_interior_music_source_lines(
-        legacy_source_lines,
-        laid_out,
-        include_lyricless=page_uses_legacy_intrinsic_grid,
-    )
-    legacy_source_lines = selection.include_trailing_cross_row_hook_source_lines(
-        legacy_source_lines,
-        laid_out,
-    )
-    if len(system.voices) == 1:
-        legacy_source_lines = selection.include_terminal_hidden_rest_source_lines(
-            legacy_source_lines,
-            laid_out,
-            lyrics_by_music_line,
-        )
     intrinsic_tail_lines = frozenset(
         group.line
         for group in state.rows_by_voice[voice_index]

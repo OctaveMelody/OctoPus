@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from fractions import Fraction
 
+from octopus.normalization.brackets import is_visible_music_token
 from octopus.normalization.types import MusicEvent, SemanticConstruct
 from octopus.parser.ast import MusicTokenKind
 from octopus.parser.source import SourceSpan
@@ -15,7 +16,6 @@ from octopus.render.layout_engine.streams import split_events_into_measures
 from octopus.render.layout_engine.visibility import (
     is_bz_placeholder_event,
     is_dsb_placeholder_event,
-    is_visible_event,
 )
 
 from .leading_dsb import is_leading_dsb_construct
@@ -114,7 +114,7 @@ def block_events(
     block: SemanticConstruct, source: dict[int, MusicEvent],
 ) -> list[MusicEvent]:
     return [
-        source[i] for i in block.event_indices if i in source and is_visible_event(source[i])
+        source[i] for i in block.event_indices if i in source and is_visible_music_token(source[i])
     ]
 
 

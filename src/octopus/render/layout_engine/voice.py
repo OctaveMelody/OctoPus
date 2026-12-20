@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from octopus.normalization.types import LyricLineModel, SystemModel
+from octopus.normalization.types import LyricLineModel
 from octopus.parser.ast import MusicTokenKind
 from octopus.render.core.layout_types import (
     LayoutEvent,
@@ -10,16 +10,11 @@ from octopus.render.core.layout_types import (
     PageMetrics,
     _SyntheticIndexAllocator,
 )
-from octopus.render.core.layout_widths import (
-    BARLINE_EXTRA_GAP,
-    MEASURE_GAP,
-    REST_WIDTH,
-    _is_zero_space_barline,
-    compute_event_width,
-)
+from octopus.render.core.layout_widths import REST_WIDTH
 
 from .hidden import hidden_streams as streams
 from .lyrics.lyric_selection import associate_lyrics
+from .rows.row_sizing import event_bounds
 from .spacing import system_spacing as spacing
 from .system_state import (
     DSB_GENERATED_TAIL_PLACEHOLDER_INDEX_START,
@@ -45,15 +40,8 @@ def _single_row_height(
     )
 
 
-def _layout_system_voices(
-    *,
-    page_index: int,
-    system: SystemModel,
-    metrics: PageMetrics,
-    layout: LayoutPage,
-    page_uses_legacy_intrinsic_grid: bool,
-    state: _SystemLayoutState,
-) -> None:
+def _layout_system_voices(layout: LayoutPage, state: _SystemLayoutState) -> None:
+    system, metrics, page_index = state.system, state.metrics, state.page_index
     single = len(system.voices) == 1
     for i, voice in enumerate(system.voices):
         left = metrics.note_start_x if voice.voice == 0 else state.system_note_start_x
@@ -106,17 +94,14 @@ def _layout_system_voices(
                 slot = 0
                 previous_bar = False
                 for event in chunk:
-                    bar = event.kind == MusicTokenKind.BARLINE
-                    spaced = bar and not _is_zero_space_barline(event)
-                    if spaced:
-                        x += MEASURE_GAP if previous_bar else BARLINE_EXTRA_GAP
-                    previous_bar = bar
+                    position, x = event_bounds(event, x, previous_bar)
+                    previous_bar = event.kind == MusicTokenKind.BARLINE
                     if identity.advances_slot(event, bz_reserve_slots=single):
                         slot += 1
                     layout.events.append(
                         LayoutEvent(
                             event=event,
-                            x=x,
+                            x=position,
                             y=y,
                             page_index=page_index,
                             voice=i,
@@ -125,9 +110,6 @@ def _layout_system_voices(
                             block=identity.block_for_event(event),
                         )
                     )
-                    x += compute_event_width(event)
-                    if spaced:
-                        x += MEASURE_GAP
                 if not chunk:
                     continue
                 state.max_voice_y = max(state.max_voice_y, y)
@@ -154,16 +136,8 @@ def _layout_system_voices(
                 metrics, previous_lyrics, previous_repeat
             )
         _finalize_layout_voice(
-            page_index=page_index,
-            system=system,
-            voice=voice,
-            voice_index=i,
-            voice_note_start_x=left,
-            metrics=metrics,
-            layout=layout,
-            state=state,
+            layout, state, i, left,
             voice_event_start=start,
             tail_barlines=tails,
             lyrics_by_music_line=lyrics,
-            page_uses_legacy_intrinsic_grid=page_uses_legacy_intrinsic_grid,
         )

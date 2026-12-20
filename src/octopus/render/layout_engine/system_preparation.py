@@ -26,6 +26,7 @@ def _prepare_system_layout(
     metrics: PageMetrics,
     current_y: float,
     visual_line: int,
+    page_uses_legacy_intrinsic_grid: bool,
 ) -> _SystemLayoutState:
     systems = model.pages[page_index].systems
     previous = systems[system_index - 2] if system_index > 1 else None
@@ -98,6 +99,10 @@ def _prepare_system_layout(
             system
         ) - REPEAT_ENDING_CLEARANCE * vertical._multi_voice_dsb_terminal_gap_count(system)
     return _SystemLayoutState(
+        system=system,
+        metrics=metrics,
+        page_index=page_index,
+        page_uses_legacy_intrinsic_grid=page_uses_legacy_intrinsic_grid,
         current_y=current_y,
         max_voice_y=current_y,
         voice_spacing=step,

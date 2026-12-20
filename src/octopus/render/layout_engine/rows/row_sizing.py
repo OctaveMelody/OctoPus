@@ -16,50 +16,44 @@ from octopus.render.core.layout_widths import (
 OVERSIZED_ROW_WIDTH_THRESHOLD = 2.5
 
 
+def event_bounds(event: MusicEvent, x: float, previous_barline: bool) -> tuple[float, float]:
+    """Return the drawn position and the next cursor, including both barline gaps."""
+    spaced = event.kind == MusicTokenKind.BARLINE and not _is_zero_space_barline(event)
+    if spaced:
+        x += MEASURE_GAP if previous_barline else BARLINE_EXTRA_GAP
+    return x, x + compute_event_width(event) + (MEASURE_GAP if spaced else 0)
+
+
 def measure_width(events: Sequence[MusicEvent], previous_barline: bool) -> float:
     width = 0.0
-    prev_was_barline = previous_barline
     for event in events:
-        if event.kind == MusicTokenKind.BARLINE and not _is_zero_space_barline(event):
-            width += MEASURE_GAP if prev_was_barline else BARLINE_EXTRA_GAP
-        width += compute_event_width(event)
-        if event.kind == MusicTokenKind.BARLINE and not _is_zero_space_barline(event):
-            width += MEASURE_GAP
-        prev_was_barline = event.kind == MusicTokenKind.BARLINE
+        _, width = event_bounds(event, width, previous_barline)
+        previous_barline = event.kind == MusicTokenKind.BARLINE
     return width
 
 
 def split_oversized_source_line(
-    events: Sequence[MusicEvent],
-    available_width: float,
+    events: Sequence[MusicEvent], available_width: float,
 ) -> list[list[MusicEvent]]:
-    source_events = list(events)
-    if (
-        measure_width(source_events, False)
-        <= available_width * OVERSIZED_ROW_WIDTH_THRESHOLD
-    ):
-        return [source_events]
+    if measure_width(events, False) <= available_width * OVERSIZED_ROW_WIDTH_THRESHOLD:
+        return [list(events)]
     chunks: list[list[MusicEvent]] = []
-    current: list[MusicEvent] = []
-    for event in source_events:
-        candidate_width = measure_width((*current, event), previous_barline=False)
-        if current and candidate_width > available_width:
-            chunks.append(current)
-            current = []
-        current.append(event)
-        current_width = measure_width(current, previous_barline=False)
-        # A barline carries both leading and trailing measure gaps.  Account
-        # for those gaps when deciding whether this event starts a new chunk.
-        if event.kind == MusicTokenKind.BARLINE and current_width > available_width:
-            chunks.append(current)
-            current = []
-    if current:
-        chunks.append(current)
+    start, width = 0, 0.0
+    for i, event in enumerate(events):
+        previous_bar = i > start and events[i - 1].kind == MusicTokenKind.BARLINE
+        _, width = event_bounds(event, width, previous_bar)
+        if i > start and width > available_width:
+            chunks.append(list(events[start:i]))
+            start = i
+            _, width = event_bounds(event, 0.0, False)
+    if start < len(events):
+        chunks.append(list(events[start:]))
     return chunks
 
 
 __all__ = [
     "OVERSIZED_ROW_WIDTH_THRESHOLD",
+    "event_bounds",
     "measure_width",
     "split_oversized_source_line",
 ]

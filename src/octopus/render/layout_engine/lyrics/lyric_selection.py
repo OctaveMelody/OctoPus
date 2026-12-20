@@ -73,13 +73,46 @@ def numbered_lyric_source_lines(
     )
 
 
-def include_interior_music_source_lines(
-    lyric_source_lines: frozenset[int],
+def intrinsic_lines(
     events: Sequence[LayoutEvent],
+    lyrics: dict[int, list[LyricLineModel]],
     *,
-    include_lyricless: bool = False,
+    single: bool,
+    default_left: bool,
+    include_lyricless: bool,
 ) -> frozenset[int]:
+    """Choose base lines, extend through closing hooks, then admit solo sentinels."""
     rows = _source_rows(events)
+    selected = frozenset[int]()
+    if single or default_left:
+        selected = legacy_intrinsic_source_lines(lyrics)
+    elif len(rows) == 1 and events[-1].event.code == "|j":
+        selected = frozenset(rows)
+    selected = _interior_lines(selected, rows, events, include_lyricless)
+    result = set(selected)
+    closer = None
+    for line in sorted(rows, reverse=True):
+        row = rows[line]
+        marks = {mark for item in row for mark in item.event.decorations}
+        if closer is not None and line in selected and "zkh" in marks and "ykh" not in marks:
+            result.update(n for n in rows if line < n <= closer)
+        if any(
+            "ykh" in item.event.decorations
+            and item.event.kind in {MusicTokenKind.EXTENSION, MusicTokenKind.HIDDEN_REST}
+            for item in row
+        ):
+            closer = line
+        if single and _terminal_sentinel(row, lyrics.get(line, ())):
+            result.add(line)
+    return frozenset(result)
+
+
+def _interior_lines(
+    lyric_source_lines: frozenset[int],
+    rows: dict[int, list[LayoutEvent]],
+    events: Sequence[LayoutEvent],
+    include_lyricless: bool,
+) -> frozenset[int]:
     if not lyric_source_lines:
         if include_lyricless or not events:
             return frozenset(rows)
@@ -112,55 +145,16 @@ def _source_rows(events: Sequence[LayoutEvent]) -> dict[int, list[LayoutEvent]]:
     return rows
 
 
-def include_terminal_hidden_rest_source_lines(
-    source_lines: frozenset[int],
-    events: Sequence[LayoutEvent],
-    lyrics_by_music_line: Mapping[int, Sequence[LyricLineModel]],
-) -> frozenset[int]:
-    """Admit lyricless rows ending in a visible hidden-rest sentinel to the intrinsic path."""
-    events_by_source_line = _source_rows(events)
-
-    result = set(source_lines)
-    for source_line, row in events_by_source_line.items():
-        if source_line in result or len(row) < 2:
-            continue
-        if any(line.tokens for line in lyrics_by_music_line.get(source_line, ())):
-            continue
-        terminal, closing = row[-2:]
-        if (
-            terminal.event.kind == MusicTokenKind.HIDDEN_REST
-            and terminal.event.pitch == 8
-            and terminal.event.duration is None
-            and "ykh" in terminal.event.decorations
-            and closing.event.kind == MusicTokenKind.BARLINE
-            and closing.event.code == "|"
-        ):
-            result.add(source_line)
-    return frozenset(result)
-
-
-def include_trailing_cross_row_hook_source_lines(
-    source_lines: frozenset[int],
-    events: Sequence[LayoutEvent],
-) -> frozenset[int]:
-    if not source_lines:
-        return source_lines
-    events_by_source_line = _source_rows(events)
-    # Every unclosed opener includes rows through its next eligible closer.
-    result = set(source_lines)
-    closer = None
-    for line in sorted(events_by_source_line, reverse=True):
-        row = events_by_source_line[line]
-        marks = {mark for item in row for mark in item.event.decorations}
-        if closer is not None and line in source_lines and "zkh" in marks and "ykh" not in marks:
-            result.update(n for n in events_by_source_line if line < n <= closer)
-        if any(
-            "ykh" in item.event.decorations
-            and item.event.kind in {MusicTokenKind.EXTENSION, MusicTokenKind.HIDDEN_REST}
-            for item in row
-        ):
-            closer = line
-    return frozenset(result)
+def _terminal_sentinel(row: list[LayoutEvent], lyrics: Sequence[LyricLineModel]) -> bool:
+    if len(row) < 2 or any(line.tokens for line in lyrics):
+        return False
+    terminal, closing = row[-2].event, row[-1].event
+    return (
+        terminal.kind == MusicTokenKind.HIDDEN_REST
+        and terminal.pitch == 8 and terminal.duration is None
+        and "ykh" in terminal.decorations
+        and closing.kind == MusicTokenKind.BARLINE and closing.code == "|"
+    )
 
 
 def is_supported_legacy_lyric_line(line: LyricLineModel) -> bool:
@@ -196,9 +190,7 @@ def fixed_lyric_connector_positions(
 __all__ = [
     "associate_lyrics",
     "fixed_lyric_connector_positions",
-    "include_interior_music_source_lines",
-    "include_terminal_hidden_rest_source_lines",
-    "include_trailing_cross_row_hook_source_lines",
+    "intrinsic_lines",
     "is_supported_legacy_lyric_line",
     "legacy_intrinsic_source_lines",
     "numbered_lyric_source_lines",

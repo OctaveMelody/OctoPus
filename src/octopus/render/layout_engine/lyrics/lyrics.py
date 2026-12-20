@@ -32,18 +32,27 @@ from .lyrics_placement import (
 )
 
 
+def _layout_empty_standalone_lyric_spacers(
+    layout: LayoutPage, lyrics: list[LyricLineModel], previous: list[LayoutEvent],
+) -> None:
+    """Empty verses continue the last visible row without a new source span."""
+    if not previous or not lyrics or any(line.tokens for line in lyrics):
+        return
+    addresses = {item.address.notepos for item in previous}
+    last = max((lyric.verse for lyric in layout.lyrics if lyric.cipos in addresses), default=0)
+    hosts = _lyric_consumable_events(previous)
+    bottom = max(item.y for item in previous)
+    for verse in range(last + 1, last + 1 + len(lyrics)):
+        _append_empty_lyric_placeholders(layout, hosts, verse, bottom)
+
+
 def _layout_lyrics(
     layout: LayoutPage,
     system: SystemModel,
-    system_line_start: int,
-    system_rows: int,
+    by_source_line: dict[int, list[LayoutEvent]],
     associations: dict[int, list[LyricLineModel]],
 ) -> None:
     source_voice_owner_by_line = _single_voice_owner_by_line(system)
-    by_source_line = _source_rows([
-        item for item in layout.events
-        if system_line_start <= item.line < system_line_start + system_rows
-    ])
     for source_line, lyrics in associations.items():
         line_events = by_source_line.get(source_line, [])
         # Start at the bottom row, then use only this verse's visible lyric hosts.

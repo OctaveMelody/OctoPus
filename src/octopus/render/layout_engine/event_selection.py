@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
+from octopus.normalization.brackets import is_visible_music_token
 from octopus.normalization.types import MusicEvent, SemanticConstruct
 from octopus.render.layout_engine.hidden.hidden_streams import (
     with_bz_placeholders,
     with_dsb_placeholders,
 )
-
-from .visibility import is_visible_event
 
 
 def visible_events_for_layout(
@@ -17,7 +16,7 @@ def visible_events_for_layout(
     *,
     bz_reserve_slots: bool = True,
 ) -> list[MusicEvent]:
-    visible_events = [event for event in events if is_visible_event(event)]
+    visible_events = [event for event in events if is_visible_music_token(event)]
     suppressed_event_indices = {
         event_index
         for construct in constructs
