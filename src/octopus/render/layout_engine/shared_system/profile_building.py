@@ -10,10 +10,8 @@ from ...core.layout_types import LayoutEvent, PageMetrics
 from ..grid.grid_classifiers import uses_shifted_voice_measure_grid
 from ..grid.shared_grid_policies import uses_single_lyric_compound_grid
 from ..hidden.hidden_streams import event_duration_fraction
-from ..intrinsic.builder import (
-    _has_fullwidth_trailing_punctuation,
-    build_legacy_intrinsic_profile,
-)
+from ..intrinsic.builder import build_legacy_intrinsic_profile
+from ..intrinsic.terminal import has_fullwidth_trailing_punctuation
 from ..profiles import LegacyIntrinsicProfile
 from ..reserves.compound_reserves import (
     apply_compound_beat_boundary_reserves,
@@ -173,7 +171,7 @@ def _build_row_profile(
                     interval_widths[index] += 9.0
         if (
             shifted
-            and _has_fullwidth_trailing_punctuation(texts)
+            and has_fullwidth_trailing_punctuation(texts)
             and next_texts
             and not any(next_texts)
             and index + 1 < len(interval_widths)
@@ -222,9 +220,9 @@ def _build_row_profile(
         ):
             if (
                 (
-                    _has_fullwidth_trailing_punctuation(texts)
+                    has_fullwidth_trailing_punctuation(texts)
                     or ")" in row[index].event.code
-                    and _has_fullwidth_trailing_punctuation(previous_texts)
+                    and has_fullwidth_trailing_punctuation(previous_texts)
                 )
                 and index + 1 < len(interval_widths)
             ):
@@ -234,7 +232,7 @@ def _build_row_profile(
                 interval_widths[index] += 9.0
         apply_compact_and_shifted(index, texts, next_texts)
         if row[index + 1].event.kind == MusicTokenKind.BARLINE and (
-            _has_fullwidth_trailing_punctuation(texts)
+            has_fullwidth_trailing_punctuation(texts)
         ):
             if dual:
                 aligned_punctuation_transfer += 18.0
@@ -258,7 +256,7 @@ def _build_row_profile(
         interval_widths=tuple(interval_widths),
         terminal_width=(
             18.0
-            if _has_fullwidth_trailing_punctuation(terminal_texts)
+            if has_fullwidth_trailing_punctuation(terminal_texts)
             else 36.0
             if compact_five
             and row[-2].event.kind == MusicTokenKind.EXTENSION
@@ -270,7 +268,7 @@ def _build_row_profile(
     return (
         profile,
         frozenset(punctuation_indices),
-        _has_fullwidth_trailing_punctuation(terminal_texts),
+        has_fullwidth_trailing_punctuation(terminal_texts),
         frozenset(skip_indices),
         frozenset(skip_connector_indices),
     )

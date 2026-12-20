@@ -41,7 +41,6 @@ class IntrinsicWidthContext:
     uses_latin_dual_verse_clearance: bool = False
     uses_compound_meter: bool = False
     shares_barline_columns: bool = False
-    lyric_host_positions: frozenset[int] = frozenset()
 
 def _lyric_counts(text: str) -> tuple[str, int, int]:
     text = text.rstrip("，。！？、；：")
@@ -98,6 +97,7 @@ def intrinsic_event_width(
     lyric_texts: tuple[str, ...],
     next_lyric_texts: tuple[str, ...],
     context: IntrinsicWidthContext,
+    closed_reserve: bool,
 ) -> float:
     """Return one intrinsic interval width while preserving source branch order."""
     compact = context.uses_compact_latin_bilingual_profile
@@ -129,7 +129,7 @@ def intrinsic_event_width(
             ))
         ):
             width += 9.0
-    elif _uses_closed_extension_reserve(row, index, context=context):
+    elif closed_reserve:
         width = 45.0
     elif (
         next_event.code == "|w"
@@ -255,15 +255,10 @@ def _inside_dsb_block(row: Sequence[LayoutEvent], index: int) -> bool:
     return False
 
 
-def is_closed_extension_span(row: Sequence[LayoutEvent], index: int) -> bool:
-    """Return whether an extension has the legacy closed-span syntax."""
-    return _closed_extension_span_indices(row, index) is not None
-
-
-def _closed_extension_span_indices(
+def closed_extension_host(
     row: Sequence[LayoutEvent],
     index: int,
-) -> tuple[int, int] | None:
+) -> int | None:
     host_index = index - 1 if row[index].event.kind == MusicTokenKind.EXTENSION else index
     closing_index = host_index + 2
     if host_index < 0 or closing_index >= len(row):
@@ -279,90 +274,22 @@ def _closed_extension_span_indices(
         and (opening_count >= 2 or "'" in row[host_index].event.code)
     ):
         return None
-    return host_index, closing_index
-
-
-def _uses_closed_extension_reserve(
-    row: Sequence[LayoutEvent],
-    index: int,
-    *,
-    context: IntrinsicWidthContext,
-) -> bool:
-    """Admit the 45-unit span reserve only for lyric/shared projection owners."""
-    indices = _closed_extension_span_indices(row, index)
-    if indices is None:
-        return False
-    host_index, _closing_index = indices
-    return (
-        context.shares_barline_columns
-        or host_index in context.lyric_host_positions
-    )
-
-
-def closed_extension_terminal_release(
-    row: Sequence[LayoutEvent],
-    lyric_texts_by_position: Sequence[tuple[str, ...]],
-    *,
-    shares_barline_columns: bool,
-) -> float:
-    """Return interior span width released into the terminal filler budget."""
-    if shares_barline_columns:
-        return 0.0
-    return 18.0 * sum(
-        1 for i in range(len(row) - 1)
-        if (span := _closed_extension_span_indices(row, i)) is not None
-        and (span[0] >= len(lyric_texts_by_position) or not any(lyric_texts_by_position[span[0]]))
-    )
+    return host_index
 
 
 def assemble_intrinsic_widths(
-    row: Sequence[LayoutEvent],
-    lyric_texts_by_position: Sequence[tuple[str, ...]],
-    *,
-    duration_group_members: frozenset[int],
-    duration_group_terminals: frozenset[int],
-    lyric_size: int,
-    connector_split_positions: frozenset[int],
-    left_hook_group_terminals: frozenset[int],
-    row_spanning_hooks: bool,
-    uses_compact_latin_bilingual_profile: bool,
-    uses_latin_dual_verse_clearance: bool,
-    uses_compound_meter: bool,
-    shares_barline_columns: bool = False,
-) -> list[float]:
-    """Assemble widths for every non-terminal event interval in source order."""
-    context = IntrinsicWidthContext(
-        duration_group_members=duration_group_members,
-        duration_group_terminals=duration_group_terminals,
-        lyric_size=lyric_size,
-        connector_split_positions=connector_split_positions,
-        left_hook_group_terminals=left_hook_group_terminals,
-        row_spanning_hooks=row_spanning_hooks,
-        uses_compact_latin_bilingual_profile=uses_compact_latin_bilingual_profile,
-        uses_latin_dual_verse_clearance=uses_latin_dual_verse_clearance,
-        uses_compound_meter=uses_compound_meter,
-        shares_barline_columns=shares_barline_columns,
-        lyric_host_positions=frozenset(
-            index for index, texts in enumerate(lyric_texts_by_position) if any(texts)
-        ),
-    )
-    return [
-        intrinsic_event_width(
-            row,
-            index,
-            lyric_texts=lyric_texts_by_position[index],
-            next_lyric_texts=lyric_texts_by_position[index + 1],
-            context=context,
-        )
-        for index in range(len(row) - 1)
-    ]
-
-__all__ = [
-    "IntrinsicWidthContext",
-    "assemble_intrinsic_widths",
-    "closed_extension_terminal_release",
-    "intrinsic_event_width",
-    "is_closed_extension_span",
-    "lyric_clearance",
-    "terminal_event_width",
-]
+    row: Sequence[LayoutEvent], lyrics: Sequence[tuple[str, ...]], context: IntrinsicWidthContext,
+) -> tuple[list[float], float]:
+    """Each closed interval either owns its reserve or releases it to the terminal."""
+    widths = []
+    release = 0.0
+    for i in range(len(row) - 1):
+        host = closed_extension_host(row, i)
+        reserved = host is not None and (context.shares_barline_columns or any(lyrics[host]))
+        if host is not None and not reserved:
+            release += 18.0
+        widths.append(intrinsic_event_width(
+            row, i, lyric_texts=lyrics[i], next_lyric_texts=lyrics[i + 1],
+            context=context, closed_reserve=reserved,
+        ))
+    return widths, release

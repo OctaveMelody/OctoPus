@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ....parser.ast import MusicTokenKind
 from ..dotted.dotted_temporary_meter import restored_meter_borrowed_cursor_indices
-from ..intrinsic.terminal import uses_compact_terminal_lyric_run
+from ..intrinsic.terminal import compact_terminal_run
 from ..rows.row_signatures import row_lyric_profiles
 from .grace import build_syllabic_grace_state
 from .models import SyllabicProjectionPlan, SyllabicRowRequest
@@ -66,7 +66,7 @@ def build_syllabic_projection_plan(
             row, time_sig=request.metrics.time_sig
         ),
         compact_terminal=not state.uses_compound_meter
-        and uses_compact_terminal_lyric_run(row, request.lyric_text_by_event),
+        and compact_terminal_run(row, lyrics),
         dotted_tail=bool(
             sounded and sounded.duration_dots and row[-2].event.kind == MusicTokenKind.EXTENSION
         ),

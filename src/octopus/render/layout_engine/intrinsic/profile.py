@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import unicodedata
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
 from fractions import Fraction
 
 from ....parser.ast import MusicTokenKind
@@ -38,17 +37,6 @@ def classify_intrinsic_lyric_flags(
         any(len(texts) >= 2 for texts in lyric_text_by_event.values()),
     )
 
-def terminal_lyric_texts(
-    row: Sequence[LayoutEvent],
-    lyric_text_by_event: Mapping[tuple[int, int], tuple[str, ...]],
-) -> tuple[str, ...]:
-    """Return terminal-event lyric text using the intrinsic source key."""
-    terminal_event = row[-2].event
-    return lyric_text_by_event.get(
-        (terminal_event.span.start.line, terminal_event.index),
-        (),
-    )
-
 def uses_pickup_second_ending_overlay(row: Sequence[LayoutEvent]) -> bool:
     """Return whether the row starts with a pickup second-ending overlay."""
     return (
@@ -68,30 +56,16 @@ def apply_cjk_dual_verse_width_adjustments(
     if not enabled:
         return
     for index, texts in enumerate(lyric_texts_by_position[:-1]):
-        wide_character_counts = [
-            sum(
-                unicodedata.east_asian_width(char) in {"W", "F"}
-                for char in text.rstrip("，。！？、；：")
-            )
-            for text in texts
-            if not (text.startswith("(") or text.endswith(")"))
-        ]
-        width_adjustments = [
-            max(20.0 * count + lyric_size / 2.0 - 23.6 * count, 0.0)
-            for count in wide_character_counts
-            if count >= 2
-        ]
-        if width_adjustments:
-            widths[index] -= max(width_adjustments)
+        correction = 0.0
+        for text in texts:
+            if text.startswith("(") or text.endswith(")"):
+                continue
+            count = sum(unicodedata.east_asian_width(c) in {"W", "F"}
+                        for c in text.rstrip("，。！？、；："))
+            if count >= 2:
+                correction = max(correction, 20.0 * count + lyric_size / 2.0 - 23.6 * count)
+        widths[index] -= correction
 
-def apply_pickup_overlay_width_correction(
-    widths: list[float],
-    *,
-    enabled: bool,
-) -> None:
-    """Suppress the generated second-ending slot immediately after collection."""
-    if enabled:
-        widths[1] = 0.0
 
 def apply_dsb_overlay_width_corrections(
     widths: list[float],
@@ -230,45 +204,44 @@ def apply_late_terminal_width_corrections(
         widths[bar - 1] -= 1.8
 
 
-@dataclass(frozen=True, slots=True)
-class AccidentalReserveDestination:
-    """Ordered destinations selected for one accidental reserve."""
-
-    hook_end: int | None
-    inside_same_measure_hook: bool
-    trailing_reserve_index: int
-
-def apply_accidental_reserve_mutation(
-    widths: list[float],
-    row: Sequence[LayoutEvent],
-    index: int,
-    destination: AccidentalReserveDestination,
-    *,
-    lyric_texts_by_position: Sequence[tuple[str, ...]],
-    uses_compact_latin_bilingual_profile: bool,
-    terminal_accidental_reserve: float,
-) -> float:
-    """Apply one classified accidental reserve and return its terminal total."""
-    widths[index - 1] += 3.6
-    lyric_clearance_suppresses_trailing_reserve = any(
-        lyric_texts_by_position[index]
-    ) and (
-        uses_compact_latin_bilingual_profile
-        or row[-1].event.code == "|]/"
-        and any(prior.event.code.startswith("|[") for prior in row[:index])
+def has_single_cjk_lyric_anchor(texts: tuple[str, ...]) -> bool:
+    visible_texts = tuple(text for text in texts if text)
+    return bool(visible_texts) and all(
+        len(text) == 1 and unicodedata.east_asian_width(text) in {"W", "F"}
+        for text in visible_texts
     )
-    if (
-        not lyric_clearance_suppresses_trailing_reserve
-        and not destination.inside_same_measure_hook
-    ):
-        if destination.trailing_reserve_index == len(row) - 2:
-            terminal_accidental_reserve += 3.6
+
+
+def apply_accidental_reserves(
+    widths: list[float], row: Sequence[LayoutEvent], lyrics: Sequence[tuple[str, ...]],
+    terminals: frozenset[int], *, left: float, compound: bool, compact: bool,
+) -> float:
+    """Keep the incoming half, then send the other half to its actual owner."""
+    reserve = 0.0
+    for i in range(1, len(row) - 1):
+        if row[i].event.accidental is None:
+            continue
+        widths[i - 1] += 3.6
+        end = next((j for j in range(i + 1, len(row))
+                    if row[j].event.kind == MusicTokenKind.BARLINE), len(row) - 1)
+        if compound:
+            close = next((j for j in range(i + 1, end) if "ykh" in row[j].event.decorations), None)
+            start = next((j for j in range(i - 1, -1, -1)
+                          if row[j].event.kind == MusicTokenKind.BARLINE), -1)
+            if close is not None and any("zkh" in x.event.decorations for x in row[start + 1:i]):
+                widths[i - 1] += 18.0
+                widths[close] -= 5.4
+                continue
+        if any(lyrics[i]) and (compact or row[-1].event.code == "|]/"
+                               and any(x.event.code.startswith("|[") for x in row[:i])):
+            continue
+        target = _trailing_interval(row, lyrics, terminals, i, end, left, compound, compact)
+        if target == len(row) - 2:
+            reserve += 3.6
         else:
-            widths[destination.trailing_reserve_index] += 3.6
-    if destination.inside_same_measure_hook and destination.hook_end is not None:
-        widths[index - 1] += 18.0
-        widths[destination.hook_end] -= 5.4
-    return terminal_accidental_reserve
+            widths[target] += 3.6
+    return reserve
+
 
 def apply_compound_accidental_continuation_correction(
     widths: list[float],
@@ -296,72 +269,43 @@ def apply_compound_accidental_continuation_correction(
             widths[index + 1] += 5.4
             widths[index + 2] += 3.6
 
-def classify_accidental_reserve_destination(
-    row: Sequence[LayoutEvent],
-    index: int,
-    *,
-    duration_group_terminals: frozenset[int],
-    lyric_texts_by_position: Sequence[tuple[str, ...]],
-    uses_compound_meter: bool,
-    uses_compact_latin_bilingual_profile: bool,
-    left: float,
-    has_single_cjk_lyric_anchor: Callable[[tuple[str, ...]], bool],
-) -> AccidentalReserveDestination:
-    """Classify hook and trailing destinations without mutating profile widths."""
+
+def _trailing_interval(
+    row: Sequence[LayoutEvent], lyrics: Sequence[tuple[str, ...]], terminals: frozenset[int],
+    index: int, end: int, left: float, compound: bool, compact: bool,
+) -> int:
     event = row[index].event
-    end = next(
-        (j for j in range(index + 1, len(row)) if row[j].event.kind == MusicTokenKind.BARLINE),
-        len(row) - 1,
-    )
-    hook_end = next(
-        (j for j in range(index + 1, end) if "ykh" in row[j].event.decorations), None
-    )
-    inside_hook = False
-    if uses_compound_meter and hook_end is not None:
-        for j in range(index - 1, -1, -1):
-            prior = row[j].event
-            if prior.kind == MusicTokenKind.BARLINE:
+    # Compound continuations take precedence over any subdivision boundary.
+    short = event.duration_slashes
+    if compound and short and "~" in event.code and index + 2 < len(row):
+        return index + 1
+    if short:
+        elapsed = event_duration_fraction(event)
+        syllabic = has_single_cjk_lyric_anchor(lyrics[index])
+        for j in range(index + 1, end):
+            other = row[j].event
+            syllabic = syllabic and has_single_cjk_lyric_anchor(lyrics[j])
+            if other.duration_slashes <= short or (other.pitch != event.pitch and not syllabic):
                 break
-            if "zkh" in prior.decorations:
-                inside_hook = True
+            elapsed += event_duration_fraction(other)
+            if elapsed.denominator == 1:
+                if j >= index + 2:
+                    return j
                 break
-
-    def destination() -> int:
-        # Compound continuations take precedence over any subdivision boundary.
-        short = event.duration_slashes
-        if (not inside_hook and uses_compound_meter and short
-                and "~" in event.code and index + 2 < len(row)):
-            return index + 1
-        if short:
-            elapsed = event_duration_fraction(event)
-            syllabic = has_single_cjk_lyric_anchor(lyric_texts_by_position[index])
-            for j in range(index + 1, end):
-                other = row[j].event
-                syllabic = syllabic and has_single_cjk_lyric_anchor(lyric_texts_by_position[j])
-                if other.duration_slashes <= short or (other.pitch != event.pitch and not syllabic):
-                    break
-                elapsed += event_duration_fraction(other)
-                if elapsed.denominator == 1:
-                    if j >= index + 2:
-                        return j
-                    break
-        if index + 2 >= len(row):
-            return index
-        following, second = row[index + 1].event, row[index + 2].event
-        if (event.accidental != "=" and index + 1 in duration_group_terminals
-                and following.duration_slashes == short and second.kind == MusicTokenKind.BARLINE):
-            return index + 1
-        if not short:
-            return index
-        compact = uses_compact_latin_bilingual_profile
-        if index + 3 < len(row):
-            if "~" in following.code and following.kind in {
-                MusicTokenKind.EXTENSION, MusicTokenKind.HIDDEN_REST,
-            }:
-                return index + 2
-            if (not compact and following.duration_slashes and "(" in second.code
-                    and (left == 105.0 or second.duration_slashes)):
-                return index + 2
-        return index + 1 if not compact and "(" in following.code else index
-
-    return AccidentalReserveDestination(hook_end, inside_hook, destination())
+    if index + 2 >= len(row):
+        return index
+    following, second = row[index + 1].event, row[index + 2].event
+    if (event.accidental != "=" and index + 1 in terminals
+            and following.duration_slashes == short and second.kind == MusicTokenKind.BARLINE):
+        return index + 1
+    if not short:
+        return index
+    if index + 3 < len(row):
+        if "~" in following.code and following.kind in {
+            MusicTokenKind.EXTENSION, MusicTokenKind.HIDDEN_REST,
+        }:
+            return index + 2
+        if (not compact and following.duration_slashes and "(" in second.code
+                and (left == 105.0 or second.duration_slashes)):
+            return index + 2
+    return index + 1 if not compact and "(" in following.code else index
