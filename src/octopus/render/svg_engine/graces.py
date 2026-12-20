@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import html
-from itertools import groupby
+from itertools import groupby, product
 from types import MappingProxyType
 
 from octopus.render.core.elements import SvgElement, _format_reference_number
 from octopus.render.core.layout_types import LayoutPage
 
 from ...normalization.types import MusicEvent
-from ...parser.ast import MusicTokenKind
+from ...parser.ast import TIMED_EVENT_KINDS
 from .primitives import use_element as _use_element
 from .types import GraceRenderPlan
 
@@ -143,37 +143,14 @@ def _grace_render_plan(layout: LayoutPage, page_index: int) -> GraceRenderPlan:
 def _uses_catalog_grace_glyphs(layout: LayoutPage) -> bool:
     """Recognize a complete homogeneous grace sample row from its structure."""
 
-    if not layout.graces:
+    hosts = {(g.host.voice, g.host.line, g.host.slot) for g in layout.graces}
+    timed = {(e.voice, e.line, e.slot) for e in layout.events if e.event.kind in TIMED_EVENT_KINDS}
+    raw = {g.raw for g in layout.graces}
+    if hosts != timed or len(raw) != len(layout.graces) or not raw <= _SIMPLE_GRACE_GLYPHS.keys():
         return False
-    musical_host_keys = {
-        (item.voice, item.line, item.slot)
-        for item in layout.events
-        if item.event.kind
-        in {
-            MusicTokenKind.NOTE,
-            MusicTokenKind.REST,
-            MusicTokenKind.RHYTHM_NOTE,
-            MusicTokenKind.HIDDEN_REST,
-            MusicTokenKind.EXTENSION,
-        }
-    }
-    raw_values = tuple(grace.raw for grace in layout.graces)
-    hosts = tuple((grace.host.voice, grace.host.line, grace.host.slot) for grace in layout.graces)
-    if (
-        set(hosts) != musical_host_keys
-        or len(set(raw_values)) != len(raw_values)
-        or not all(raw in _SIMPLE_GRACE_GLYPHS for raw in raw_values)
-    ):
-        return False
-
     coverage = {(g.raw.startswith("[h"), len(g.children)) for g in layout.graces}
-    max_arity = max((arity for _, arity in coverage), default=0)
-    if max_arity < 2:
-        return False
-    required_coverage = {
-        (is_half, arity) for arity in range(1, max_arity + 1) for is_half in (False, True)
-    }
-    return coverage == required_coverage
+    largest = max((arity for _, arity in coverage), default=0)
+    return largest >= 2 and coverage == set(product((False, True), range(1, largest + 1)))
 
 
 __all__ = [

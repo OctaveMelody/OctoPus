@@ -7,17 +7,15 @@ from octopus.normalization.types import MusicEvent
 from ...parser.ast import MusicTokenKind
 from ..core.annotations import _inline_time_signature
 from ..core.elements import RenderElement, SvgElement, _format_reference_number
-from ..core.glyphs import get_decoration_glyph
 from ..core.layout_types import (
     DEFAULT_SCORE_TEXT_FONT,
     GEOMETRY_EPSILON,
     LayoutMark,
     LayoutPage,
 )
-from .accessories import decoration_placement, is_dynamic_decoration
+from .accessories import decoration_element
 from .primitives import attrs as _attrs
 from .primitives import text_element as _text_element
-from .primitives import use_element as _use_element
 
 _Host = tuple[int, int, int]
 
@@ -35,8 +33,10 @@ def _marks_by_host(
         if _inline_time_signature(mark) is not None:
             meters[key] = mark
         elif not meters_only and mark.placement != "ending-label":
-            group = decorations if _is_standalone_glyph_decoration_mark(mark) else local
-            group.setdefault(key, []).extend(_mark_element(mark))
+            for element in _mark_element(mark):
+                glyph = element.glyph_id
+                group = decorations if glyph and not glyph.startswith("lidu_") else local
+                group.setdefault(key, []).append(element)
     return meters, decorations, local
 
 
@@ -59,16 +59,6 @@ def _inline_time_signature_x(mark: LayoutMark, layout: LayoutPage) -> float:
         return host.x + (20 if scale is None else 25.0 * scale)
     gap = 72.5 if any("zkh" in d for d in follower.event.decorations) else 60.0
     return host.x + (follower.x - host.x) * (25.0 / gap)
-
-
-def _is_standalone_glyph_decoration_mark(mark: LayoutMark) -> bool:
-    e = mark.event
-    if e.kind != MusicTokenKind.DECORATION or not e.decorations:
-        return False
-    first = e.decorations[0]
-    return first == "ykh" or (
-        get_decoration_glyph(first) is not None and not is_dynamic_decoration(first)
-    )
 
 
 def _inline_time_signature_elements(
@@ -135,25 +125,11 @@ def _mark_element(mark: LayoutMark) -> list[SvgElement]:
         return []
     ending = mark.placement == "ending-label"
     if decoration and not ending:
-        hook = decoration == "ykh"
-        glyph = "kuohu_you" if hook else get_decoration_glyph(decoration)
-        if glyph:
-            placement = decoration_placement(
-                host.event,
-                decoration,
-                decorations=tuple(dict.fromkeys((*host.event.decorations, *event.decorations))),
-                starts_upper_span=mark.starts_upper_span,
-            )
-            return [
-                _use_element(
-                    glyph,
-                    x=_format_reference_number(host.x if hook else host.x + placement.x_offset),
-                    y=int(host.y) + placement.y_offset,
-                    layer="decoration",
-                    source_event_index=event.index,
-                    construct_ids=() if hook else event.construct_ids,
-                )
-            ]
+        element = decoration_element(
+            host, event, decoration, detached=True, starts_upper_span=mark.starts_upper_span,
+        )
+        if element is not None:
+            return [element]
     if ending:
         # The label follows the shifted bracket corner at a leading repeat.
         x = host.x + (-3 if (host.event.code or "").startswith("|n") else 5)
@@ -177,7 +153,6 @@ def _mark_element(mark: LayoutMark) -> list[SvgElement]:
 __all__ = [
     "_inline_time_signature",
     "_inline_time_signature_elements",
-    "_is_standalone_glyph_decoration_mark",
     "_mark_element",
     "_marks_by_host",
     "score_text_attrs",

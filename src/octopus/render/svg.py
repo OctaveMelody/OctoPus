@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import tempfile
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from pathlib import Path
 
 from octopus.normalization.types import ScoreModel
@@ -28,14 +28,12 @@ from .svg_engine.custom import custom_elements as _custom_elements
 from .svg_engine.custom import safe_custom_elements as _safe_custom_elements
 from .svg_engine.defs import render_defs as _render_defs
 from .svg_engine.document import wrap_html
-from .svg_engine.event_stream import (
-    _render_event_elements,
-)
+from .svg_engine.event_stream import _render_event_elements
 from .svg_engine.graces import _grace_render_plan
 from .svg_engine.page import page_elements
 from .svg_engine.pipeline import render_svg_document as _render_svg_document
 from .svg_engine.serialize import SerializationProfile
-from .svg_engine.serialize import render_svg_element as _serialize_svg_element
+from .svg_engine.serialize import render_svg_element as _render_svg_element
 
 _wrap_html = wrap_html
 
@@ -64,21 +62,10 @@ def render_score_model_pages(
 ) -> list[str]:
     """Render only the requested pages in the caller's requested order."""
     _validate_render_options(export_mode, serialization_profile)
-    custom_elements = _safe_custom_elements if export_mode == "safe-source" else _custom_elements
-    rendered: list[str] = []
-    for page_index in page_indices:
-        if type(page_index) is not int or not 0 <= page_index < len(model.pages):
-            raise ValueError(f"page_index must identify an existing page: {page_index!r}")
-        layout = layout_page(model, page_index)
-        rendered.append(
-            _render_page(
-                model,
-                layout,
-                page_index,
-                custom_elements=custom_elements,
-                serialization_profile=serialization_profile,
-            )
-        )
+    rendered = [
+        _render_page(model, index, export_mode, serialization_profile)[0]
+        for index in page_indices
+    ]
     return export_svg_pages(rendered, export_mode)
 
 
@@ -92,14 +79,7 @@ def render_score_model_page_with_layout(
     if type(page_index) is not int or not 0 <= page_index < len(model.pages):
         raise ValueError("page_index must identify an existing page")
     _validate_render_options(DEFAULT_EXPORT_MODE, serialization_profile)
-    layout = layout_page(model, page_index)
-    svg = _render_page(
-        model,
-        layout,
-        page_index,
-        custom_elements=_safe_custom_elements,
-        serialization_profile=serialization_profile,
-    )
+    svg, layout = _render_page(model, page_index, "safe-source", serialization_profile)
     return export_svg_pages([svg], "safe-source")[0], layout
 
 
@@ -152,13 +132,14 @@ def render_page_body_elements(
 
 
 def _render_page(
-    model: ScoreModel,
-    layout: LayoutPage,
-    page_index: int,
-    *,
-    custom_elements: Callable[[ScoreModel, int], list[SvgElement]],
+    model: ScoreModel, page_index: int, export_mode: ExportMode,
     serialization_profile: SerializationProfile,
-) -> str:
+) -> tuple[str, LayoutPage]:
+    if type(page_index) is not int or not 0 <= page_index < len(model.pages):
+        raise ValueError(f"page_index must identify an existing page: {page_index!r}")
+    layout = layout_page(model, page_index)
+    custom_elements = _safe_custom_elements if export_mode == "safe-source" else _custom_elements
+    compact = serialization_profile == "compact"
     metrics = layout.metrics
     grace_plan = _grace_render_plan(layout, page_index)
     body_elements = page_elements(
@@ -169,7 +150,7 @@ def _render_page(
         body_elements,
         grace_plan.defs,
         note_size=metrics.note_size,
-        compact_profile=serialization_profile == "compact",
+        compact_profile=compact,
     )
     return _render_svg_document(
         width=metrics.width,
@@ -177,10 +158,8 @@ def _render_page(
         background=background,
         definitions=definitions,
         score_elements=score_elements,
-        serialize=lambda element: _render_svg_element(
-            element, compact_profile=serialization_profile == "compact"
-        ),
-    )
+        serialize=lambda element: _render_svg_element(element, compact_profile=compact),
+    ), layout
 
 
 def _validate_render_options(
@@ -191,9 +170,6 @@ def _validate_render_options(
         raise ValueError(f"Unknown export mode: {export_mode!r}")
     if serialization_profile not in {"spaced", "compact"}:
         raise ValueError(f"Unknown serialization profile: {serialization_profile!r}")
-
-
-_render_svg_element = _serialize_svg_element
 
 
 def render_jps(

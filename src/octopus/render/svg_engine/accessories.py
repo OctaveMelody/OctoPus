@@ -119,7 +119,7 @@ def event_accessories(
                 continue
             if mark == "fine":
                 mark = "f"
-        element = _decoration_element(item, event, mark)
+        element = decoration_element(item, event, mark)
         if element is None:
             continue
         if mark == "zkh":
@@ -140,9 +140,12 @@ def event_accessories(
     return group, dynamics
 
 
-def _decoration_element(item: LayoutEvent, event: MusicEvent, decoration: str) -> SvgElement | None:
+def decoration_element(
+    item: LayoutEvent, event: MusicEvent, decoration: str, *,
+    detached: bool = False, starts_upper_span: bool = False,
+) -> SvgElement | None:
     glyph: str | None
-    if decoration == "zkh":
+    if decoration == "zkh" and not detached:
         glyph = "kuohu_zuo_bian" if item.block in {"bz", "bz-hidden"} else "kuohu_zuo"
     elif decoration == "ykh":
         glyph = "kuohu_you"
@@ -150,12 +153,17 @@ def _decoration_element(item: LayoutEvent, event: MusicEvent, decoration: str) -
         glyph = get_decoration_glyph(decoration)
         if not glyph:
             return None
-    placement = decoration_placement(event, decoration, decorations=event.decorations)
+    # Clearance uses the tallest ornament, so repeated marks do not add lanes.
+    marks = item.event.decorations + event.decorations if detached else event.decorations
+    placement = decoration_placement(
+        item.event, decoration, decorations=marks, starts_upper_span=starts_upper_span,
+    )
     return use_element(
         glyph,
         x=_format_reference_number(item.x + placement.x_offset),
         y=int(item.y) + placement.y_offset,
         layer="decoration",
+        construct_ids=event.construct_ids if detached and decoration != "ykh" else (),
         source_event_index=event.index,
     )
 

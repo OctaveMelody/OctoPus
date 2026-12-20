@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import xml.etree.ElementTree as ET
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -13,17 +14,14 @@ from ...parser.ast import MusicTokenKind
 # Assets live at the octopus package root (octopus/assets/glyphs) — this
 # module sits two levels below it now that the render kernel is in core/.
 _GLYPH_DIR = Path(__file__).parent.parent.parent / "assets" / "glyphs"
-_REGISTRY: dict[str, str] | None = None
-_GLYPH_CACHE: dict[str, str] | None = None
+_GLYPH_CACHE: dict[str, str] = {}
 _SMALL_NOTE_GLYPH = re.compile(r"shuzi_([abc])_bian_([0-9x])")
 
 
+@cache
 def _load_registry() -> dict[str, str]:
-    global _REGISTRY
-    if _REGISTRY is None:
-        reg_path = _GLYPH_DIR / "registry.json"
-        _REGISTRY = json.loads(reg_path.read_text(encoding="utf-8"))
-    return _REGISTRY  # type: ignore[return-value]
+    registry: dict[str, str] = json.loads((_GLYPH_DIR / "registry.json").read_text("utf-8"))
+    return registry
 
 
 def _replace_final_self_closing_tag(xml: str, replacement: str) -> str:
@@ -36,17 +34,13 @@ def _replace_final_self_closing_tag(xml: str, replacement: str) -> str:
 
 
 def load_glyph(glyph_id: str) -> str | None:
-    global _GLYPH_CACHE
-    if _GLYPH_CACHE is None:
-        _GLYPH_CACHE = {}
     if glyph_id in _GLYPH_CACHE:
         return _GLYPH_CACHE[glyph_id]
-    registry = _load_registry()
-    if glyph_id not in registry:
-        generated = _missing_note_glyph(glyph_id)
-        if generated is not None:
-            _GLYPH_CACHE[glyph_id] = generated
-        return generated
+    if glyph_id not in _load_registry():
+        xml = _missing_note_glyph(glyph_id)
+        if xml is not None:
+            _GLYPH_CACHE[glyph_id] = xml
+        return xml
     svg_path = _GLYPH_DIR / f"{glyph_id}.svg"
     if not svg_path.exists():
         return None
@@ -105,21 +99,12 @@ def _missing_note_glyph(glyph_id: str) -> str | None:
 
 
 def load_all_glyphs() -> dict[str, str]:
-    registry = _load_registry()
-    result: dict[str, str] = {}
-    for gid in registry:
-        xml = load_glyph(gid)
-        if xml is not None:
-            result[gid] = xml
-    for style in "abc":
-        for digit in range(10):
-            for gid in (f"shuzi_{style}_{digit}", f"shuzi_{style}_bian_{digit}"):
-                if gid not in result and (xml := load_glyph(gid)) is not None:
-                    result[gid] = xml
-        for gid in (f"shuzi_{style}_x", f"shuzi_{style}_bian_x"):
-            if (xml := load_glyph(gid)) is not None:
-                result[gid] = xml
-    return result
+    digits = (
+        f"shuzi_{style}_{size}{digit}"
+        for style in "abc" for digit in "0123456789x" for size in ("", "bian_")
+    )
+    names = dict.fromkeys((*_load_registry(), *digits))
+    return {gid: xml for gid in names if (xml := load_glyph(gid)) is not None}
 
 
 def note_glyph_id(pitch: int, font_style: str = "b") -> str:
@@ -130,8 +115,7 @@ def barline_glyph_id(code: str, source_code: str | None = None) -> str:
     # Span openers can produce `|(*`; keep the source `|*` hidden in that case.
     if source_code == "|*":
         return "xiaojiexian_weibu"
-    mapping: dict[str, str] = {
-        "|": "xiaojiexian",
+    return {
         "|n": "xiaojiexian_none",
         "|w": "xiaojiexian_weibu",
         "|s": "xiaojiexian_shuangxian",
@@ -139,11 +123,7 @@ def barline_glyph_id(code: str, source_code: str | None = None) -> str:
         "|z": "xunhuan_zuo",
         "|y": "xunhuan_you",
         "|j": "jieshufu",
-    }
-    for prefix in ("|n", "|w", "|s", "|l", "|z", "|y", "|j"):
-        if code.startswith(prefix):
-            return mapping[prefix]
-    return mapping.get(code, "xiaojiexian")
+    }.get(code[:2], "xiaojiexian")
 
 
 def event_to_glyph_id(
@@ -166,20 +146,9 @@ def event_to_glyph_id(
 
 
 DECORATION_GLYPH_MAP: dict[str, str] = {
-    "mp": "lidu_mp",
-    "mf": "lidu_mf",
-    "f": "lidu_f",
-    "p": "lidu_p",
-    "ff": "lidu_ff",
-    "fff": "lidu_fff",
-    "pp": "lidu_pp",
-    "ppp": "lidu_ppp",
-    "rit": "lidu_rit",
-    "dim": "lidu_dim",
-    "cresc": "lidu_cresc",
-    "sf": "lidu_sf",
-    "fp": "lidu_fp",
-    "sfp": "lidu_sfp",
+    **{key: f"lidu_{key}" for key in (
+        "mp", "mf", "f", "p", "ff", "fff", "pp", "ppp", "rit", "dim", "cresc", "sf", "fp", "sfp",
+    )},
     "tempo": "lidu_atempo",
     "atempo": "lidu_atempo",
     "a tempo": "lidu_atempo",
@@ -226,14 +195,9 @@ def get_key_glyphs(key_value: str) -> list[dict[str, Any]]:
         return []
     items: list[dict[str, Any]] = [{"glyph": "diaohao_fu", "offset_x": 0}]
     accidental = ""
-    if key_value.endswith(("$", "#")):
-        accidental = key_value[-1]
-        key_value = key_value[:-1]
-    elif key_value.endswith("b") and len(key_value) > 1:
-        # Flat spelled with a trailing lowercase b (the corpus uses $; accepted
-        # for symmetry with ACCIDENTAL_GLYPH_MAP, which maps "b" to the flat).
-        accidental = "$"
-        key_value = key_value[:-1]
+    # A lone b is the letter B. A trailing b on a letter is a flat, like $.
+    if key_value[-1] in "$#" or (len(key_value) > 1 and key_value.endswith("b")):
+        key_value, accidental = key_value[:-1], key_value[-1]
     if not key_value:
         return items  # a bare accidental carries no letter glyph
     if key_value.startswith("b") and len(key_value) > 1:

@@ -2,14 +2,8 @@
 
 from __future__ import annotations
 
-from ..core.elements import SvgElement, _format_reference_number
+from ..core.elements import SvgElement, _format_reference_number, attrs, use_attrs
 from ..core.layout_types import LayoutConstruct
-
-
-def attrs(*items: tuple[str, object | None]) -> tuple[tuple[str, str], ...]:
-    """Convert optional SVG attribute values to serialized string pairs."""
-
-    return tuple((key, str(value)) for key, value in items if value is not None)
 
 
 def curve_element(
@@ -83,13 +77,7 @@ def use_element(
         tag="use",
         layer=layer,
         source_event_index=source_event_index,
-        attrs=(
-            ("x", str(x)),
-            ("y", str(y)),
-            ("xlink:href", f"#{glyph_id}"),
-            *extra_attrs,
-            ("xmlns:xlink", "http://www.w3.org/1999/xlink"),
-        ),
+        attrs=use_attrs(glyph_id, x, y, extra_attrs),
         construct_ids=construct_ids,
         synthetic=synthetic,
     )

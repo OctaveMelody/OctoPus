@@ -15,7 +15,19 @@ def _format_reference_number(value: float) -> str:
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
-def _optional_attrs(
+_STANDARD_ATTRS = frozenset("x y xlink:href href time audio notepos code xmlns:xlink".split())
+
+
+def use_attrs(
+    glyph_id: str, x: str | float, y: str | float, extra: tuple[tuple[str, str], ...],
+) -> tuple[tuple[str, str], ...]:
+    return (
+        ("x", str(x)), ("y", str(y)), ("xlink:href", f"#{glyph_id}"),
+        *extra, ("xmlns:xlink", "http://www.w3.org/1999/xlink"),
+    )
+
+
+def attrs(
     *items: tuple[str, object | None],
 ) -> tuple[tuple[str, str], ...]:
     return tuple((key, str(value)) for key, value in items if value is not None)
@@ -62,18 +74,7 @@ class SvgElement:
 
     @property
     def attributes(self) -> tuple[tuple[str, str], ...]:
-        compatibility_names = {
-            "x",
-            "y",
-            "xlink:href",
-            "href",
-            "time",
-            "audio",
-            "notepos",
-            "code",
-            "xmlns:xlink",
-        }
-        return tuple((key, value) for key, value in self.attrs if key not in compatibility_names)
+        return tuple(pair for pair in self.attrs if pair[0] not in _STANDARD_ATTRS)
 
     def attr(self, name: str) -> str | None:
         for key, value in self.attrs:
@@ -100,23 +101,9 @@ class RenderElement(SvgElement):
         synthetic: bool = False,
         attributes: tuple[tuple[str, str], ...] = (),
     ) -> None:
-        attrs = (
-            ("x", _format_reference_number(x)),
-            ("y", str(int(y))),
-            ("xlink:href", f"#{glyph_id}"),
-            *_optional_attrs(
-                ("time", time),
-                ("audio", audio),
-                ("notepos", notepos),
-                ("code", code),
-            ),
-            *attributes,
-            ("xmlns:xlink", "http://www.w3.org/1999/xlink"),
+        metadata = attrs(("time", time), ("audio", audio), ("notepos", notepos), ("code", code))
+        super().__init__(
+            tag="use", source_event_index=source_event_index, layer=layer,
+            attrs=use_attrs(glyph_id, _format_reference_number(x), int(y), metadata + attributes),
+            construct_ids=construct_ids, synthetic=synthetic,
         )
-        object.__setattr__(self, "tag", "use")
-        object.__setattr__(self, "layer", layer)
-        object.__setattr__(self, "source_event_index", source_event_index)
-        object.__setattr__(self, "attrs", attrs)
-        object.__setattr__(self, "text", None)
-        object.__setattr__(self, "construct_ids", construct_ids)
-        object.__setattr__(self, "synthetic", synthetic)

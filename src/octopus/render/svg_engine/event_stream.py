@@ -28,10 +28,36 @@ def _event_item_elements(
 ) -> list[RenderElement]:
     if not is_visible_event(item.event) or policy.is_suppressed_dsb_hidden_slur_rest(layout, item):
         return []
-    element = _render_event_element(layout, item, previous_musical_by_event_id)
-    elements = [element] if element is not None else []
+    event = item.event
+    elements: list[RenderElement] = []
+
+    def emit(
+        glyph: str, code: str | None, time: str | None, audio: str | None,
+        notepos: str | None, *, placeholder: bool = False,
+    ) -> None:
+        elements.append(RenderElement(
+            glyph, code, time, audio, item.x, item.y + (40 if placeholder else 0), notepos,
+            source_event_index=event.index if event.index >= 0 else None,
+            layer="bz-placeholder" if placeholder else "event",
+            construct_ids=event.construct_ids, synthetic=placeholder or event.index < 0,
+        ))
+
+    glyph = policy.event_glyph_id(layout, item)
+    if glyph and not _should_suppress_hidden_extension_glyph(layout, item):
+        hidden = item.block in {"bz-hidden", "dsb-hidden", "dsb-hidden-tail"}
+        bar = event.kind == MusicTokenKind.BARLINE
+        if bar and (hidden or item.block in {"bz", "bz-tail", "dsb-tail"}):
+            if not hidden or _visible_tail_for_hidden_block_endpoint(layout, item) is None:
+                # Visible closing bars keep their address but carry no sound or time.
+                address = None if hidden or item.block == "bz" else item.address.notepos
+                emit(glyph, None, None, None, address)
+        else:
+            code = policy.event_render_code(layout, item)
+            audio = policy.effective_event_audio(layout, item, previous_musical_by_event_id)
+            address = f"{item.page_index}__" if hidden else item.address.notepos
+            emit(glyph, None if bar and not code else code, event.time, audio, address)
     if item.block == "bz" and item.block_index > 0 and item.block_index % 2 == 0:
-        elements.append(_render_bz_placeholder_element(item))
+        emit("shuzi_b_", "", "1", "", "placeholder", placeholder=True)
     mark = marks_by_host.get((item.voice, item.line, item.slot))
     if mark is not None:
         elements.extend(_inline_time_signature_elements(mark, layout))
@@ -46,9 +72,7 @@ def _should_suppress_hidden_extension_glyph(
     if not (
         event.kind == MusicTokenKind.EXTENSION
         and event.index >= 0
-        and event.raw == "-"
-        and event.code == "-"
-        and event.source_code == "-"
+        and event.raw == event.code == event.source_code == "-"
         and event.span.start.offset >= 0
         and event.span.end.offset == event.span.start.offset + 1
     ):
@@ -87,63 +111,6 @@ def _should_suppress_hidden_extension_glyph(
         and item.line == previous.line
         and item.y == previous.y
         and item.x == previous.x
-    )
-
-
-def _render_event_element(
-    layout: LayoutPage,
-    item: LayoutEvent,
-    previous_musical_by_event_id: dict[int, LayoutEvent | None],
-) -> RenderElement | None:
-    event = item.event
-    if _should_suppress_hidden_extension_glyph(layout, item):
-        return None
-    glyph_id = policy.event_glyph_id(layout, item)
-    if glyph_id is None:
-        return None
-    hidden = item.block in {"bz-hidden", "dsb-hidden", "dsb-hidden-tail"}
-    bar = event.kind == MusicTokenKind.BARLINE
-    if bar and (hidden or item.block in {"bz", "bz-tail", "dsb-tail"}):
-        if hidden and _visible_tail_for_hidden_block_endpoint(layout, item) is not None:
-            return None
-        # A visible closing bar retains its address but carries no sound or time.
-        notepos = None if hidden or item.block == "bz" else item.address.notepos
-        code = audio = time = None
-    else:
-        notepos = f"{item.page_index}__" if hidden else item.address.notepos
-        code = policy.event_render_code(layout, item)
-        if bar and not code:
-            code = None
-        audio = policy.effective_event_audio(layout, item, previous_musical_by_event_id)
-        time = event.time
-    return RenderElement(
-        glyph_id=glyph_id,
-        code=code,
-        time=time,
-        audio=audio,
-        x=item.x,
-        y=float(int(item.y)),
-        notepos=notepos,
-        source_event_index=event.index if event.index >= 0 else None,
-        layer="event",
-        construct_ids=event.construct_ids,
-        synthetic=event.index < 0,
-    )
-
-
-def _render_bz_placeholder_element(item: LayoutEvent) -> RenderElement:
-    return RenderElement(
-        glyph_id="shuzi_b_",
-        code="",
-        time="1",
-        audio="",
-        x=item.x,
-        y=float(int(item.y + 40)),
-        notepos="placeholder",
-        source_event_index=item.event.index if item.event.index >= 0 else None,
-        layer="bz-placeholder",
-        construct_ids=item.event.construct_ids,
-        synthetic=True,
     )
 
 
