@@ -145,7 +145,7 @@ def transfer_non_partitioned_terminal_reserves(
                 raw_terminal_reserve=p.raw_terminal_width,
                 terminal_reserve=p.terminal_width,
             )
-            if moved.transferred_width:
+            if moved.added_interval_width:
                 result[i] = moved.interval_widths
                 adjusted[i] = replace(p, terminal_width=moved.terminal_reserve)
     return adjusted, result

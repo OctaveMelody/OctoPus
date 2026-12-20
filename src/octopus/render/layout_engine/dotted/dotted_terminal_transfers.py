@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 
 from ...core.layout_types import LayoutEvent
 from ..keys import SourceEventKey, source_event_key
@@ -14,27 +13,10 @@ from ..signatures import (
 from .dotted_reserves import _at_dotted_onsets, _dotted_eighths, _three_bars
 
 
-@dataclass(frozen=True, slots=True)
-class LyriclessDottedTerminalTransfer:
-    """Stable interval owners and conserved terminal release for one row."""
-
-    reserve_event_keys: tuple[SourceEventKey, SourceEventKey]
-    reserve_width: float = 9.0
-    terminal_release: float = 18.0
-
-    def __post_init__(self) -> None:
-        if len(set(self.reserve_event_keys)) != 2:
-            raise ValueError("dotted terminal reserve keys must be unique")
-        if self.reserve_width <= 0 or self.terminal_release <= 0:
-            raise ValueError("dotted terminal transfer widths must be positive")
-        if self.terminal_release != len(self.reserve_event_keys) * self.reserve_width:
-            raise ValueError("dotted terminal transfer must conserve total width")
-
-
 def lyricless_dotted_terminal_transfer(
     row: Sequence[LayoutEvent],
     lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
-) -> LyriclessDottedTerminalTransfer | None:
+) -> tuple[SourceEventKey, SourceEventKey] | None:
     """Classify the three-measure lyricless row with two internal dotted owners."""
 
     if (
@@ -59,12 +41,8 @@ def lyricless_dotted_terminal_transfer(
     if roles != expected:
         return None
 
-    return LyriclessDottedTerminalTransfer(
-        reserve_event_keys=(
-            source_event_key(row[dotted_positions[0]]),
-            source_event_key(row[dotted_positions[1]]),
-        )
-    )
+    first, second, _ = dotted_positions
+    return source_event_key(row[first]), source_event_key(row[second])
 
 
 def dotted_lyric_terminal_release_indices(
@@ -87,7 +65,6 @@ def dotted_lyric_terminal_release_indices(
 
 
 __all__ = [
-    "LyriclessDottedTerminalTransfer",
     "dotted_lyric_terminal_release_indices",
     "lyricless_dotted_terminal_transfer",
 ]

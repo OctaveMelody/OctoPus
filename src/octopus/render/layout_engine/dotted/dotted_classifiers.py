@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
@@ -13,21 +12,10 @@ from ..shared_measure.slicing import row_barline_indices
 _SOUNDED = {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
 
 
-@dataclass(frozen=True, slots=True)
-class HiddenSentinelDottedTerminalCorrection:
-    """Reserve owners around a hidden-rest tie and a terminal dotted tie."""
-
-    reserve_event_keys: tuple[SourceEventKey, SourceEventKey, SourceEventKey]
-
-    def __post_init__(self) -> None:
-        if len(set(self.reserve_event_keys)) != 3:
-            raise ValueError("hidden-rest dotted reserve keys must be unique")
-
-
 def hidden_sentinel_dotted_terminal_reserve_indices(
     row: Sequence[LayoutEvent],
     lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
-) -> HiddenSentinelDottedTerminalCorrection | None:
+) -> tuple[SourceEventKey, SourceEventKey, SourceEventKey] | None:
     """Find lyric owners around a hidden-rest tie and final-measure dotted tie.
 
     Selection uses only the local construct topology and lyric ownership. Pitch,
@@ -94,16 +82,9 @@ def hidden_sentinel_dotted_terminal_reserve_indices(
     if len(dotted_ties) != 1:
         return None
 
-    return HiddenSentinelDottedTerminalCorrection(
-        reserve_event_keys=(
-            source_event_key(release),
-            source_event_key(transfer),
-            source_event_key(row[dotted_ties[0]]),
-        ),
+    return (
+        source_event_key(release), source_event_key(transfer), source_event_key(row[dotted_ties[0]])
     )
 
 
-__all__ = [
-    "HiddenSentinelDottedTerminalCorrection",
-    "hidden_sentinel_dotted_terminal_reserve_indices",
-]
+__all__ = ["hidden_sentinel_dotted_terminal_reserve_indices"]

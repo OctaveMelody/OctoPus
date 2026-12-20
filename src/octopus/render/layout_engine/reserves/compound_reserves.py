@@ -20,13 +20,9 @@ def apply_compound_beat_boundary_reserves(
     keeps_pickup_reserve: bool = False,
 ) -> LegacyIntrinsicProfile:
     widths = list(profile.interval_widths)
-    internal_temporary_meter_indices = [
-        index
-        for index, item in enumerate(row[1:-1], start=1)
-        if "'p:" in item.event.code
-    ]
-    if len(internal_temporary_meter_indices) >= 2:
-        widths[internal_temporary_meter_indices[0]] -= 9.0
+    changes = [i for i, item in enumerate(row[1:-1], 1) if "'p:" in item.event.code]
+    if len(changes) >= 2:
+        widths[changes[0]] -= 9.0
     if (
         len(row) > 1
         and row[0].event.kind == MusicTokenKind.BARLINE
@@ -37,7 +33,8 @@ def apply_compound_beat_boundary_reserves(
         widths[0] -= 9.0
     beat = Fraction(3, 2)
     elapsed = Fraction()
-    internal_beat_positions: list[int] = []
+    hook = next((i for i, item in enumerate(row[:-1]) if "zkh" in item.event.decorations), None)
+    boundary = None
     for index, item in enumerate(row[:-2]):
         if item.event.kind == MusicTokenKind.BARLINE:
             elapsed = Fraction()
@@ -54,7 +51,8 @@ def apply_compound_beat_boundary_reserves(
                 and row[index - 1].event.duration_dots
                 else index
             )
-            internal_beat_positions.append(reserve_index)
+            if boundary is None and hook is not None and reserve_index >= hook:
+                boundary = reserve_index
             if widths[reserve_index] == 18.0:
                 widths[reserve_index] += 9.0
                 if (
@@ -64,34 +62,14 @@ def apply_compound_beat_boundary_reserves(
                 ):
                     widths[reserve_index + 1] -= 9.0
 
-    hook_opener_index = next(
-        (index for index, item in enumerate(row[:-1]) if "zkh" in item.event.decorations),
-        None,
-    )
-    if hook_opener_index is not None and internal_beat_positions:
-        hook_beat_position = next(
-            (position for position in internal_beat_positions if position >= hook_opener_index),
-            None,
-        )
-        first_bar_index = next(
-            (
-                index
-                for index, item in enumerate(row)
-                if index > hook_opener_index and item.event.kind == MusicTokenKind.BARLINE
-            ),
-            None,
-        )
-        if (
-            first_bar_index is not None
-            and hook_beat_position is not None
-            and (not keeps_pickup_reserve or first_bar_index > hook_opener_index + 1)
-            # Beat-based duration grouping already carries the left-hook
-            # reserve at the beat boundary (36.0 = 27.0 terminal + 9.0 hook);
-            # transferring again would double-count it.
-            and widths[hook_beat_position] != 36.0
-        ):
-            widths[hook_beat_position] += 9.0
-            widths[first_bar_index - 1] -= 9.0
+    # A 36-unit beat already includes the hook. Never charge it twice.
+    if hook is not None and boundary is not None and widths[boundary] != 36.0:
+        for bar in range(hook + 1, len(row)):
+            if row[bar].event.kind == MusicTokenKind.BARLINE:
+                if not keeps_pickup_reserve or bar > hook + 1:
+                    widths[boundary] += 9.0
+                    widths[bar - 1] -= 9.0
+                break
     return replace(profile, interval_widths=tuple(widths))
 
 

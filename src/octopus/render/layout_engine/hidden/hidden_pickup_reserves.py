@@ -11,11 +11,7 @@ from ..dotted.dotted_policy_types import SourceIntervalRetention
 from ..dotted.dotted_reserves import _bracket, _ending_cadence, _ending_sentinel
 from ..keys import resolve_source_event_key_indices, source_event_key
 from ..profiles import LegacyIntrinsicProfile
-from ..reserves.interval_reserves import (
-    add_interval_reserve,
-    allocate_interval_reserves_with_terminal_release,
-    release_interval_reserve_excess,
-)
+from ..reserves.interval_reserves import allocate, cap_interval
 from ..reserves.reserve_classifiers import (
     decorated_post_rest_prebar_release_indices,
     four_beat_leading_dotted_tie_reserve_index,
@@ -123,33 +119,19 @@ def apply_hidden_pickup_reserves(
                 f"hidden pickup base width drift for {retention.event_key}: expected "
                 f"{retention.expected_width}, actual {actual_width}"
             )
-        release = release_interval_reserve_excess(
-            profile.interval_widths,
-            interval_index=release_index,
-            retained_width=retention.retained_width,
-        )
+        release = cap_interval(profile.interval_widths, release_index, retention.retained_width)
         profile = replace(profile, interval_widths=release.interval_widths)
     pickup_reserves = four_beat_leading_tied_pickup_reserves(row, time_sig=time_sig)
     if pickup_reserves:
-        allocation = allocate_interval_reserves_with_terminal_release(
-            profile.interval_widths,
-            added_width_by_index=pickup_reserves,
-            terminal_reserve=profile.terminal_width,
-            terminal_release=sum(pickup_reserves.values()),
-        )
-        profile = replace(
-            profile,
-            interval_widths=allocation.interval_widths,
-            terminal_width=allocation.terminal_reserve,
-        )
-    dotted_tie_index = four_beat_leading_dotted_tie_reserve_index(row, time_sig=time_sig)
-    if dotted_tie_index is not None:
-        dotted_tie_allocation = add_interval_reserve(
-            profile.interval_widths,
-            interval_index=dotted_tie_index,
-            added_width=9.0,
-        )
-        profile = replace(profile, interval_widths=dotted_tie_allocation.interval_widths)
+        profile = allocate(
+            profile.interval_widths, profile.terminal_width,
+            add=pickup_reserves, release=sum(pickup_reserves.values()),
+        ).apply_to(profile)
+    tie = four_beat_leading_dotted_tie_reserve_index(row, time_sig=time_sig)
+    if tie is not None:
+        profile = allocate(
+            profile.interval_widths, profile.terminal_width, add={tie: 9.0}
+        ).apply_to(profile)
     return profile
 
 
@@ -170,11 +152,7 @@ def apply_decorated_prebar_reserves(
                 f"decorated pre-bar base width drift at interval {release_index}: "
                 f"expected 27.0 or an existing 25.2 retention, actual {current_width}"
             )
-        release = release_interval_reserve_excess(
-            profile.interval_widths,
-            interval_index=release_index,
-            retained_width=25.2,
-        )
+        release = cap_interval(profile.interval_widths, release_index, 25.2)
         profile = replace(profile, interval_widths=release.interval_widths)
     return profile
 

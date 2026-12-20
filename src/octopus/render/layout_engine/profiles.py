@@ -5,9 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import cached_property
-from math import fsum, isclose, isfinite
-
-from ..core.layout_types import GEOMETRY_EPSILON
+from math import fsum, isfinite
 
 
 @dataclass(frozen=True)
@@ -52,52 +50,6 @@ class SharedGraceReserve:
     # across the boundary; oracle-verified 2026-09-06 on Looking-Back p1
     # system 3 vs City-of-Light p1, where the same shape ends at a barline).
     payback_onset: Fraction | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class RowWidthAllocation:
-    """Projected row widths and reserves governed by one conservation equation."""
-
-    interval_widths: tuple[float, ...]
-    terminal_reserve: float
-    fixed_gap_width: float
-    available_width: float
-
-    def __post_init__(self) -> None:
-        values = (
-            *self.interval_widths,
-            self.terminal_reserve,
-            self.fixed_gap_width,
-            self.available_width,
-        )
-        if any(not isfinite(value) or value < 0 for value in values):
-            raise ValueError("row widths and reserves must be finite and non-negative")
-
-    @property
-    def occupied_width(self) -> float:
-        return fsum(
-            (
-                *self.interval_widths,
-                self.terminal_reserve,
-                self.fixed_gap_width,
-            )
-        )
-
-    @property
-    def residual(self) -> float:
-        return self.available_width - self.occupied_width
-
-    def is_conserved(self, *, tolerance: float = GEOMETRY_EPSILON) -> bool:
-        return isclose(
-            self.occupied_width,
-            self.available_width,
-            rel_tol=0.0,
-            abs_tol=tolerance,
-        )
-
-    def require_conserved(self, *, tolerance: float = GEOMETRY_EPSILON) -> None:
-        if not self.is_conserved(tolerance=tolerance):
-            raise ValueError(f"row width allocation residual is {self.residual}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,7 +197,6 @@ class PageFitProfile:
 __all__ = [
     "LegacyIntrinsicProfile",
     "PageFitProfile",
-    "RowWidthAllocation",
     "SystemEntranceProfile",
     "SystemSpacingProfile",
     "SystemTransitionProfile",
