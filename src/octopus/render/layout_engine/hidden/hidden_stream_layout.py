@@ -19,7 +19,7 @@ from octopus.render.layout_engine.spacing.system_spacing import DSB_INCOMING_CLE
 from octopus.render.layout_engine.streams import dsb_stream_beat_unit, split_events_into_measures
 
 from .bz_layout import layout_bz_events
-from .hidden_streams import align_dsb_measure, block_events, outer_bz_constructs
+from .hidden_streams import align_dsb_measure, block_events, outer_bz_constructs, starts_slur_group
 from .leading_dsb import (
     is_leading_dsb_construct,
     layout_leading_dsb_events,
@@ -52,10 +52,7 @@ def hidden_dsb_events_for_layout(
         hidden_block_events = [
             e for e in block_events(construct, source_by_index) if e.index not in visible
         ]
-        construct_events = [
-            event for event in hidden_block_events if event.kind != MusicTokenKind.BARLINE
-        ]
-        if not construct_events:
+        if not any(e.kind != MusicTokenKind.BARLINE for e in hidden_block_events):
             continue
 
         if construct.value == "bz":
@@ -80,17 +77,26 @@ def hidden_dsb_events_for_layout(
             hidden_events.extend(aligned)
             continue
 
-        anchor = _previous_visible_event(construct.start_event_index, construct, laid_out)
-        tail = _first_barline_after(construct.end_event_index, laid_out)
-        right = tail.x if tail else _synthetic_tail_x(construct, laid_out)
-        if anchor is None or right is None or right <= anchor.x:
+        # An incomplete pairing still needs the entire upper melody, even a single note.
+        start, end = construct.start_event_index, construct.end_event_index
+        if start is None or end is None:
             continue
-        # Interpolate from the preceding main-voice event, including its width.
-        items = [
-            LayoutEvent(e, 0.0, anchor.y - 28.0, page_index, voice, anchor.line, anchor.slot,
-                        block="dsb-hidden")
-            for e in construct_events
-        ]
+        origin = construct.source_span.start
+        anchor = next((
+            i for i in reversed(laid_out) if 0 <= i.event.index < start
+            and i.event.span.start.line == origin.line and i.event.span.start.offset < origin.offset
+        ), None)
+        if anchor is None:
+            continue
+        tail = _first_barline_after(end, laid_out)
+        right = tail.x if tail else next((
+            i.x + NOTE_WIDTH for i in reversed(laid_out) if i.event.index > end
+            and i.event.kind != MusicTokenKind.BARLINE and _after_block(i, construct)
+        ), None)
+        if right is None or right <= anchor.x:
+            continue
+        notes = [e for e in hidden_block_events if e.kind != MusicTokenKind.BARLINE]
+        items = _upper_row(notes, anchor, page_index, voice)
         weights = [event_duration_weight(anchor), *(event_duration_weight(i) for i in items)]
         total = sum(weights)
         if total <= 0:
@@ -169,11 +175,7 @@ def _measure_aligned_hidden_dsb_events(
         if width <= 0:
             return []
         host = target[0]
-        items = [
-            LayoutEvent(event, 0.0, host.y - 28.0, page_index, voice, host.line, host.slot,
-                        block="dsb-hidden")
-            for event in measure
-        ]
+        items = _upper_row(measure, host, page_index, voice)
         for prev, item in pairwise(items):
             item.x = prev.x + event_duration_weight(prev)
         if items[-1].x <= items[0].x:
@@ -290,22 +292,30 @@ def _justify_hidden_measure(
     _justify_measure_by_duration(items, left, target_width / natural_width)
 
 
+def _upper_row(
+    events: list[MusicEvent], host: LayoutEvent, page_index: int, voice: int,
+) -> list[LayoutEvent]:
+    return [
+        LayoutEvent(e, 0.0, host.y - 28.0, page_index, voice, host.line, host.slot,
+                    block="dsb-hidden")
+        for e in events
+    ]
+
+
 def _has_suppressed_leading_sentinel(items: list[LayoutEvent]) -> bool:
     if len(items) < 4:
         return False
     first, second = items[:2]
     return (
-        first.event.kind == MusicTokenKind.HIDDEN_REST
-        and first.event.code.startswith("8")
+        first.event.kind == MusicTokenKind.HIDDEN_REST and first.event.code.startswith("8")
         and second.event.kind == MusicTokenKind.NOTE
-        and (
-            any(
-                ":slur:" in role and role.endswith(":start")
-                for role in (*first.event.construct_roles, *second.event.construct_roles)
-            )
-            or "(" in second.event.code
-        )
+        and (starts_slur_group(first) or starts_slur_group(second) or "(" in second.event.code)
     )
+
+
+def _after_block(item: LayoutEvent, construct: SemanticConstruct) -> bool:
+    start, end = item.event.span.start, construct.source_span.end
+    return start.line == end.line and start.offset >= end.offset
 
 
 def _following_visible_measures_after_construct(
@@ -314,48 +324,15 @@ def _following_visible_measures_after_construct(
 ) -> list[list[LayoutEvent]]:
     if construct.end_event_index is None:
         return []
-    following = [
-        item
-        for item in laid_out
-        if (
+    return split_events_into_measures([
+        item for item in laid_out if _after_block(item, construct) and (
             item.event.index > construct.end_event_index
-            or (item.event.index < 0 and item.block in {"dsb-placeholder", "dsb-tail"})
-            or (item.event.index < 0 and item.event.kind == MusicTokenKind.BARLINE)
+            or (item.event.index < 0 and (
+                item.block in {"dsb-placeholder", "dsb-tail"}
+                or item.event.kind == MusicTokenKind.BARLINE
+            ))
         )
-        and item.event.span.start.line == construct.source_span.end.line
-        and item.event.span.start.offset >= construct.source_span.end.offset
-    ]
-    return split_events_into_measures(following)
-
-
-def _synthetic_tail_x(construct: SemanticConstruct, laid_out: list[LayoutEvent]) -> float | None:
-    if construct.end_event_index is None:
-        return None
-    for item in reversed(laid_out):
-        event = item.event
-        if (
-            event.index > construct.end_event_index
-            and event.span.start.line == construct.source_span.end.line
-            and event.span.start.offset >= construct.source_span.end.offset
-            and event.kind != MusicTokenKind.BARLINE
-        ):
-            return item.x + NOTE_WIDTH
-    return None
-
-
-def _previous_visible_event(
-    event_index: int | None,
-    construct: SemanticConstruct,
-    laid_out: list[LayoutEvent],
-) -> LayoutEvent | None:
-    if event_index is None:
-        return None
-    return next((
-        item for item in reversed(laid_out)
-        if 0 <= item.event.index < event_index
-        and item.event.span.start.line == construct.source_span.start.line
-        and item.event.span.start.offset < construct.source_span.start.offset
-    ), None)
+    ])
 
 
 __all__ = [

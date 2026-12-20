@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fractions import Fraction
+from itertools import chain
 
 from octopus.normalization.types import MusicEvent, SemanticConstruct
 from octopus.parser.ast import MusicTokenKind
@@ -58,14 +59,9 @@ def bz_spill_placeholder_owner_spans(
             item.event.index for measure in _target_measures(block, laid_out)[:measures]
             for item in measure if item.event.index >= 0
         )
-    if not candidates:
-        return frozenset()
-    source_by_index = {event.index: event for event in visible_events if event.index >= 0}
-    return frozenset(
-        (source_by_index[index].span.start.offset, source_by_index[index].span.end.offset)
-        for index in candidates - covered
-        if index in source_by_index
-    )
+    spill = candidates - covered
+    spans = {e.index: e.span for e in visible_events if e.index in spill} if spill else {}
+    return frozenset((span.start.offset, span.end.offset) for span in spans.values())
 
 
 def layout_bz_events(
@@ -85,53 +81,45 @@ def layout_bz_events(
         return []
     result: list[LayoutEvent] = []
     block_index = 0
-    for index, target in enumerate(targets[:len(hidden_measures)]):
-        # If the melody ends first, retain the remaining accompaniment on the
-        # final available span. Such unequal measure counts need source review.
-        measure = (
-            [event for remaining in hidden_measures[index:] for event in remaining]
-            if index == len(targets) - 1
-            else hidden_measures[index]
-        )
-        notes = [event for event in measure if event.kind != MusicTokenKind.BARLINE]
-        slots = [item for item in target if item.event.kind != MusicTokenKind.BARLINE]
+    single = len(hidden_measures) == 1
+    # Preserve excess accompaniment measures on the final available host span.
+    if len(hidden_measures) > len(targets):
+        last = len(targets) - 1
+        hidden_measures[last:] = [list(chain.from_iterable(hidden_measures[last:]))]
+    for index, (measure, target) in enumerate(zip(hidden_measures, targets, strict=False)):
+        slots = [i for i in target if i.event.kind != MusicTokenKind.BARLINE]
         previous_target = targets[index - 1][-1] if index > 0 else None
         empty_left = (
             previous_target.x + MEASURE_GAP
             if previous_target is not None and previous_target.line == target[0].line
             else metrics.note_start_x
         )
-        tail = next((item for item in target if item.event.kind == MusicTokenKind.BARLINE), None)
+        closing = measure[-1].kind == MusicTokenKind.BARLINE
+        count = len(measure) - int(closing)
         legacy = (
             preserve_legacy_slots
-            and len(hidden_measures) == 1
+            and single
             and bool(slots)
-            and len(notes) <= len(slots)
+            and count <= len(slots)
             and all(item.line == slots[0].line for item in slots)
             and slots[0].event.span.start.line == block.source_span.end.line
             and slots[0].event.raw != "{bz-host-placeholder}"
         )
         if legacy:
-            positions = [(item.x, item) for item in slots[:len(notes)]]
+            positions = [(item.x, item) for item in slots[:count]]
+            if closing and target[-1].event.kind == MusicTokenKind.BARLINE:
+                positions.append((target[-1].x, target[-1]))
+            elif closing:
+                measure = measure[:-1]
         else:
             positions = _duration_positions(measure, target, metrics, empty_left=empty_left)
-        position_index = 0
         measure_start = len(result)
-        for event in measure:
-            block_index += int(event.kind != MusicTokenKind.BARLINE)
-            if event.kind == MusicTokenKind.BARLINE and legacy:
-                if tail is None:
-                    continue
-                x, anchor = tail.x, tail
-            else:
-                x, anchor = positions[position_index]
-                position_index += 1
-            item = LayoutEvent(
-                event=event, x=x, y=anchor.y - 40.0, page_index=page_index,
-                voice=voice, line=anchor.line, slot=anchor.slot,
+        for event, (x, anchor) in zip(measure, positions, strict=True):
+            block_index += event.kind != MusicTokenKind.BARLINE
+            result.append(LayoutEvent(
+                event, x, anchor.y - 40.0, page_index, voice, anchor.line, anchor.slot,
                 block="bz-hidden", block_index=block_index,
-            )
-            result.append(item)
+            ))
         _assign_stream_slots(result[measure_start:], target, legacy=legacy)
     return result
 
@@ -155,14 +143,12 @@ def _duration_positions(
     events: list[MusicEvent], target: list[LayoutEvent], metrics: PageMetrics,
     *, empty_left: float,
 ) -> list[tuple[float, LayoutEvent]]:
-    notes = [item for item in target if item.event.kind != MusicTokenKind.BARLINE]
-    tail = next((item for item in target if item.event.kind == MusicTokenKind.BARLINE), None)
+    tail = target[-1] if target[-1].event.kind == MusicTokenKind.BARLINE else None
     if all(event.kind == MusicTokenKind.BARLINE for event in events):
         anchor = tail or target[-1]
-        return [(anchor.x, anchor) for _event in events]
-    bare_target = not notes
-    if bare_target:
-        notes = [target[0]]
+        return [(anchor.x, anchor)] * len(events)
+    bare_target = bool(tail and len(target) == 1)
+    notes = target[:-1] if tail and not bare_target else target
     musical = [item for item in notes if item.block != "bz-placeholder"] or notes
     duration = sum((event_duration_fraction(event) for event in events), Fraction(0))
     if duration <= 0:

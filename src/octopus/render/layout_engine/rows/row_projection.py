@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from ....parser.ast import MusicTokenKind
+from itertools import pairwise
+
+from ....parser.ast import DURATION_BEARING_KINDS, MusicTokenKind
 from ...core.layout_types import LayoutEvent, LayoutMark
 from ...core.layout_widths import event_duration_weight
 from ...core.source_timing import duration_fraction
@@ -45,38 +47,27 @@ def project_ordinary_row(
     grace_raw_by_host: dict[int, str],
 ) -> None:
     measures = split_row_into_measures(row)
+    available = right - target_left
     if len(measures) <= 1:
-        scale = (right - target_left) / (natural_right - natural_left)
+        scale = available / (natural_right - natural_left)
         for event in row:
             event.x = target_left + (event.x - natural_left) * scale
-            event.projection_scale = scale
-            event.projection_kind = "ordinary"
-        return
-    measure_width = sum(measure[-1].x - measure[0].x for measure in measures)
-    measure_gaps = [
-        measures[index + 1][0].x - measure[-1].x
-        for index, measure in enumerate(measures[:-1])
-    ]
-    available = right - target_left
-    projected_measure_width = available - sum(measure_gaps)
-    if projected_measure_width <= 0:
-        projected_measure_width = available
-    running_x = target_left
-    scale = projected_measure_width / measure_width if measure_width > 0 else 1.0
-    for index, measure in enumerate(measures):
-        justify_measure_by_duration(measure, running_x, scale)
-        running_x = measure[-1].x
-        if index < len(measure_gaps):
-            running_x += measure_gaps[index]
+    else:
+        width = sum(measure[-1].x - measure[0].x for measure in measures)
+        gaps = [b[0].x - a[-1].x for a, b in pairwise(measures)]
+        projected = available - sum(gaps)
+        scale = (projected if projected > 0 else available) / width if width > 0 else 1.0
+        running_x = target_left
+        for measure, gap in zip(measures, [*gaps, 0.0], strict=True):
+            justify_measure_by_duration(measure, running_x, scale)
+            running_x = measure[-1].x + gap
     for event in row:
         event.projection_scale = scale
         event.projection_kind = "ordinary"
-    apply_catalog_grace_row_template(
-        row,
-        target_left=target_left,
-        right=right,
-        grace_raw_by_host=grace_raw_by_host,
-    )
+    if len(measures) > 1:
+        apply_catalog_grace_row_template(
+            row, target_left=target_left, right=right, grace_raw_by_host=grace_raw_by_host,
+        )
 
 
 def project_short_plain_rows(
@@ -129,11 +120,8 @@ def project_short_plain_rows(
         ]
         adjacent_gaps: dict[int, float] = {}
         if len(group) == 1:
-            row = group[0]
-            for index in range(1, len(row)):
-                previous, current = row[index - 1:index + 1]
-                if (previous.event.kind != MusicTokenKind.BARLINE
-                        or current.event.kind != MusicTokenKind.BARLINE):
+            for index, (previous, current) in enumerate(pairwise(group[0]), 1):
+                if not previous.event.kind == current.event.kind == MusicTokenKind.BARLINE:
                     continue
                 if previous.event.raw == "|" and previous.event.code == "|":
                     break
@@ -192,29 +180,27 @@ def project_short_plain_rows(
                 bar_index += is_bar
 
 
+_PLAIN_NOTES = DURATION_BEARING_KINDS | {MusicTokenKind.HIDDEN_REST}
+
+
 def _plain_row(row: list[LayoutEvent], *, multi_voice: bool) -> bool:
-    return not (
-        row[0].event.kind not in {
-            MusicTokenKind.NOTE, MusicTokenKind.REST, MusicTokenKind.RHYTHM_NOTE,
-            MusicTokenKind.HIDDEN_REST,
-        }
-        or row[-1].event.kind != MusicTokenKind.BARLINE
-        or any(
-            item.event.kind not in {
-                MusicTokenKind.NOTE, MusicTokenKind.REST, MusicTokenKind.RHYTHM_NOTE,
-                MusicTokenKind.HIDDEN_REST, MusicTokenKind.BARLINE,
-            }
-            or (item.block is not None and not (multi_voice and item.block == "bz-tail"))
-            or is_synthetic_hidden_rest_placeholder(item.event)
-            or (item.event.duration_slashes and not multi_voice) or item.event.accidental
-            or any(
-                "decoration" not in role and ":slur:" not in role
-                for role in item.event.construct_roles
-            )
-            or '"' in item.event.raw
-            for item in row
-        )
-    )
+    if row[0].event.kind not in _PLAIN_NOTES or row[-1].event.kind != MusicTokenKind.BARLINE:
+        return False
+    for item in row:
+        event = item.event
+        if event.kind != MusicTokenKind.BARLINE and event.kind not in _PLAIN_NOTES:
+            return False
+        if item.block is not None and not (multi_voice and item.block == "bz-tail"):
+            return False
+        if is_synthetic_hidden_rest_placeholder(event) or (
+            not multi_voice and event.duration_slashes
+        ):
+            return False
+        if event.accidental or '"' in event.raw or any(
+            "decoration" not in role and ":slur:" not in role for role in event.construct_roles
+        ):
+            return False
+    return True
 
 
 def apply_catalog_grace_row_template(
@@ -225,27 +211,21 @@ def apply_catalog_grace_row_template(
     grace_raw_by_host: dict[int, str],
 ) -> None:
     barline_indices = row_barline_indices(row)
-    grace_signature = [
-        (
-            "h" if grace_raw_by_host.get(item.event.index, "").startswith("[h") else "q",
-            sum(char in "1234567" for char in grace_raw_by_host.get(item.event.index, "")),
-        )
-        for item in row
-        if item.event.kind != MusicTokenKind.BARLINE
-    ]
-    if any(
-        item.event.index not in grace_raw_by_host
-        for item in row
-        if item.event.kind != MusicTokenKind.BARLINE
-    ):
-        return
+    grace_signature = []
+    for item in row:
+        if item.event.kind == MusicTokenKind.BARLINE:
+            continue
+        raw = grace_raw_by_host.get(item.event.index)
+        if raw is None:
+            return
+        side = "h" if raw.startswith("[h") else "q"
+        grace_signature.append((side, sum(c in "1234567" for c in raw)))
     if barline_indices == [4, 9, 14] and grace_signature == [
         ("q", 1), ("q", 1), ("h", 1), ("h", 1),
     ] * 3:
         offsets: tuple[float, ...] = _SINGLE_CATALOG_GRACE_ROW_OFFSETS
     elif barline_indices == [7, 15] and grace_signature == [
-        ("q", 2), ("q", 3), ("q", 2), ("q", 2), ("q", 2), ("q", 3), ("q", 3),
-        ("h", 2), ("h", 3), ("h", 2), ("h", 2), ("h", 2), ("h", 3), ("h", 3),
+        (side, count) for side in ("q", "h") for count in (2, 3, 2, 2, 2, 3, 3)
     ]:
         offsets = _MULTI_CATALOG_GRACE_ROW_OFFSETS
     else:
@@ -268,14 +248,14 @@ def justify_measure_by_duration(
         if measure:
             measure[0].x = new_left
         return
-    weights = [event_duration_weight(event) for event in measure]
-    interval_weight = sum(weights[:-1])
+    weights = [event_duration_weight(event) for event in measure[:-1]]
+    interval_weight = sum(weights)
     if interval_weight <= 0:
         return
     scaled_width = (measure[-1].x - measure[0].x) * global_scale
     unit = scaled_width / interval_weight
     measure[0].x = new_left
     offset = 0.0
-    for index in range(1, len(measure)):
-        offset += weights[index - 1] * unit
-        measure[index].x = measure[0].x + offset
+    for item, weight in zip(measure[1:], weights, strict=True):
+        offset += weight * unit
+        item.x = measure[0].x + offset

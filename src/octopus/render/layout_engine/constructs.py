@@ -6,6 +6,7 @@ from bisect import bisect_right
 from collections.abc import Iterable
 from dataclasses import replace
 
+from octopus.normalization.brackets import is_visible_music_token
 from octopus.normalization.types import MusicEvent, SemanticConstruct
 from octopus.render.core.layout_types import (
     LayoutConstruct,
@@ -118,23 +119,13 @@ def _collect_block(
     end = (
         by_index.get(block.end_event_index) if block.end_event_index is not None else None
     ) or tail
-    if (
-        end is not None
-        and end.block == "bz-hidden"
-        and end.event.kind == MusicTokenKind.BARLINE
-        and tail is not None
-    ):
+    if start is None or end is None:
+        return
+    if tail and end.block == "bz-hidden" and end.event.kind == MusicTokenKind.BARLINE:
         end = tail
-    if start is not None and end is not None:
-        layout.constructs.append(
-            LayoutConstruct(
-                "block",
-                start,
-                end,
-                layout.metrics.lianyinxian_type,
-                construct_id=block.construct_id,
-            )
-        )
+    layout.constructs.append(LayoutConstruct(
+        "block", start, end, layout.metrics.lianyinxian_type, construct_id=block.construct_id,
+    ))
 
 
 def _collect_line_construct(
@@ -210,10 +201,7 @@ def retarget_unresolved_endpoint_starts(layout: LayoutPage) -> None:
             anchor = next((
                 e for e in layout.events if e.event.span.start.line == start.line
                 and e.event.span.start.offset > state.source_span.end.offset
-                and e.event.kind in {
-                    MusicTokenKind.NOTE, MusicTokenKind.REST, MusicTokenKind.RHYTHM_NOTE,
-                    MusicTokenKind.HIDDEN_REST, MusicTokenKind.BARLINE, MusicTokenKind.EXTENSION,
-                }
+                and is_visible_music_token(e.event)
             ), None)
             if anchor is not None:
                 replacements[index] = replace(item, start=anchor)
@@ -254,25 +242,15 @@ def first_barline_after(
 ) -> LayoutEvent | None:
     if event_index is None:
         return None
-    return next(
-        (
-            item
-            for item in laid_out
-            if item.event.index > event_index and item.event.kind == MusicTokenKind.BARLINE
-        ),
-        None,
-    )
+    return next((item for item in laid_out
+                 if item.event.index > event_index and item.event.kind == MusicTokenKind.BARLINE),
+                None)
 
 
 def _mark_event_for_construct(event: MusicEvent, construct: SemanticConstruct) -> MusicEvent:
     if event.kind != MusicTokenKind.GRACE_GROUP:
         return event
-    kind = {
-        "annotation": MusicTokenKind.ANNOTATION,
-        "decoration": MusicTokenKind.DECORATION,
-    }.get(construct.kind)
-    if kind is None:
-        return event
+    kind = MusicTokenKind(construct.kind)
     value = construct.value or event.value or event.raw
     return replace(event, kind=kind, raw=value, value=value, code=value, render_code=value)
 
@@ -282,29 +260,14 @@ def _ending_label_bracket(
     brackets: Iterable[SemanticConstruct],
     source_by_index: dict[int, MusicEvent],
 ) -> SemanticConstruct | None:
+    start, end = annotation.source_span.start.offset, annotation.source_span.end.offset
     for bracket in brackets:
-        if not (
-            bracket.source_span.start.offset <= annotation.source_span.start.offset
-            and annotation.source_span.end.offset <= bracket.source_span.end.offset
-        ):
-            continue
-        first_visible = _first_event_after_bracket_start(bracket, source_by_index)
-        if (
-            first_visible is not None
-            and annotation.source_span.end.offset <= first_visible.span.start.offset
-        ):
-            return bracket
+        opening = bracket.source_span.start.offset
+        if opening <= start and end <= bracket.source_span.end.offset:
+            # Labels must end before the first event following the opener.
+            offsets = (source_by_index[i].span.start.offset for i in bracket.event_indices
+                       if i in source_by_index)
+            first = min((pos for pos in offsets if pos > opening), default=None)
+            if first is not None and end <= first:
+                return bracket
     return None
-
-
-def _first_event_after_bracket_start(
-    bracket: SemanticConstruct,
-    source_by_index: dict[int, MusicEvent],
-) -> MusicEvent | None:
-    events = [
-        event
-        for event_index in bracket.event_indices
-        if (event := source_by_index.get(event_index)) is not None
-        and event.span.start.offset > bracket.source_span.start.offset
-    ]
-    return min(events, key=lambda event: event.span.start.offset, default=None)

@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
 from fractions import Fraction
+from itertools import islice
 
 from octopus.normalization.brackets import is_visible_music_token
 from octopus.normalization.types import MusicEvent, SemanticConstruct
@@ -72,38 +73,23 @@ class BlockTailIdentity:
         return event.index in self.dsb_generated_tail_reference_indices
 
 
-def hidden_rest_placeholder_event(reference: MusicEvent, index: int) -> MusicEvent:
-    return MusicEvent(
-        index=index,
-        kind=MusicTokenKind.HIDDEN_REST,
-        raw="8",
-        span=reference.span,
-        code="8",
-        source_code="8",
-        render_code="8",
-        pitch=8,
-        time="0",
-        audio="",
-    )
-
-
-def empty_alignment_placeholder_event(
-    reference: MusicEvent,
-    index: int,
-    raw: str,
+def _spacer(
+    span: SourceSpan, index: int, raw: str, *, time: str, pitch: int | None = None,
 ) -> MusicEvent:
+    """A rest has a written pitch and code. Empty alignment slots have neither."""
+    code = str(pitch) if pitch is not None else ""
     return MusicEvent(
-        index=index,
-        kind=MusicTokenKind.HIDDEN_REST,
-        raw=raw,
-        span=reference.span,
-        code="",
-        source_code="",
-        render_code="",
-        pitch=None,
-        time="1",
-        audio="",
+        index, MusicTokenKind.HIDDEN_REST, raw, span, code,
+        source_code=code, render_code=code, pitch=pitch, time=time, audio="",
     )
+
+
+def hidden_rest_placeholder_event(reference: MusicEvent, index: int) -> MusicEvent:
+    return _spacer(reference.span, index, "8", time="0", pitch=8)
+
+
+def empty_alignment_placeholder_event(reference: MusicEvent, index: int, raw: str) -> MusicEvent:
+    return _spacer(reference.span, index, raw, time="1")
 
 
 def bz_placeholder_event(reference: MusicEvent, index: int) -> MusicEvent:
@@ -146,16 +132,12 @@ def bz_gap_owners(
     visible: list[MusicEvent], block: SemanticConstruct, count: int, *, source_only: bool,
 ) -> Iterator[int]:
     """Only spill transfers exclude synthetic events before counting the first N owners."""
-    if not count:
-        return
-    for event in visible:
-        if source_only and event.index < 0:
-            continue
-        if _following(event, block) and event.kind != MusicTokenKind.BARLINE:
-            yield event.index
-            count -= 1
-            if not count:
-                return
+    owners = (
+        event.index for event in visible
+        if (not source_only or event.index >= 0)
+        and _following(event, block) and event.kind != MusicTokenKind.BARLINE
+    )
+    return islice(owners, count)
 
 
 def with_bz_placeholders(
@@ -198,22 +180,13 @@ def with_bz_placeholders(
         for _ in range(gaps[event.index]):
             result.append(bz_placeholder_event(event, indices.take()))
     hosts = [
-        MusicEvent(
-            index=indices.take(), kind=MusicTokenKind.HIDDEN_REST, raw="{bz-host-placeholder}",
-            span=span, code="", source_code="", render_code="", pitch=None, time="0", audio="",
-        )
-        for span in host_spans
+        _spacer(span, indices.take(), "{bz-host-placeholder}", time="0") for span in host_spans
     ]
     for host in reversed(hosts):
-        insertion = next(
-            (
-                index
-                for index, event in enumerate(result)
-                if event.span.start.offset >= host.span.start.offset
-            ),
-            len(result),
-        )
-        result.insert(insertion, host)
+        # Ownership order can differ from offset order, so insert before the first match.
+        index = next((i for i, e in enumerate(result)
+                      if e.span.start.offset >= host.span.start.offset), len(result))
+        result.insert(index, host)
     return result
 
 
@@ -268,15 +241,7 @@ def block_tail_identity(
 
 
 def generated_tail_barline(reference: MusicEvent) -> MusicEvent:
-    return MusicEvent(
-        index=-1,
-        kind=MusicTokenKind.BARLINE,
-        raw="|*",
-        span=reference.span,
-        code="|w",
-        time="0",
-        audio="",
-    )
+    return MusicEvent(-1, MusicTokenKind.BARLINE, "|*", reference.span, "|w", time="0", audio="")
 
 
 def with_dsb_placeholders(
@@ -293,13 +258,9 @@ def with_dsb_placeholders(
     placeholder_indices = _SyntheticIndexAllocator(-150000)
     for event in visible_events:
         if event.index in placeholders_before:
-            result.append(
-                empty_alignment_placeholder_event(
-                    event,
-                    placeholder_indices.take(),
-                    "{dsb-placeholder}",
-                )
-            )
+            result.append(empty_alignment_placeholder_event(
+                event, placeholder_indices.take(), "{dsb-placeholder}",
+            ))
         result.append(event)
     return result
 
@@ -313,9 +274,14 @@ class HiddenDsbStreamGroup:
 def event_duration_fraction(event: MusicEvent) -> Fraction:
     if event.duration is not None:
         return Fraction(event.duration.numerator, event.duration.denominator)
-    if event.time in {None, ""}:
-        return Fraction(0, 1)
-    return Fraction(str(event.time))
+    return Fraction(str(event.time or 0))
+
+
+def _slurs(item: LayoutEvent, endpoint: str) -> set[str]:
+    return {
+        role.rsplit(":", 1)[0] for role in item.event.construct_roles
+        if ":slur:" in role and role.endswith(f":{endpoint}")
+    }
 
 
 def hidden_dsb_stream_groups(
@@ -332,7 +298,9 @@ def hidden_dsb_stream_groups(
         duration = event_duration_fraction(item.event)
         if group:
             elapsed = onset - group_onset
-            tied = elapsed + duration <= 1 and continues_same_slur_group(group[-1], item)
+            tied = elapsed + duration <= 1 and not _slurs(group[-1], "start").isdisjoint(
+                _slurs(item, "end")
+            )
             if not tied and (elapsed >= group_unit or starts_slur_group(item) or duration >= 1):
                 groups.append(HiddenDsbStreamGroup(group_onset, tuple(group)))
                 group.clear()
@@ -344,22 +312,8 @@ def hidden_dsb_stream_groups(
     return groups
 
 
-def continues_same_slur_group(item: LayoutEvent, next_item: LayoutEvent) -> bool:
-    item_slurs = {
-        role.rsplit(":", 1)[0]
-        for role in item.event.construct_roles
-        if ":slur:" in role and role.endswith(":start")
-    }
-    next_slurs = {
-        role.rsplit(":", 1)[0]
-        for role in next_item.event.construct_roles
-        if ":slur:" in role and role.endswith(":end")
-    }
-    return bool(item_slurs.intersection(next_slurs))
-
-
 def starts_slur_group(item: LayoutEvent) -> bool:
-    return any(":slur:" in role and role.endswith(":start") for role in item.event.construct_roles)
+    return bool(_slurs(item, "start"))
 
 
 def _takes_onset(item: LayoutEvent) -> bool:
@@ -375,12 +329,10 @@ def target_slot_at_or_after_onset(
     *,
     default: int,
 ) -> int:
-    for target_onset, slot in target_slots_by_onset:
-        if target_onset >= onset:
-            return slot
-    if target_slots_by_onset:
-        return target_slots_by_onset[-1][1]
-    return default
+    if not target_slots_by_onset:
+        return default
+    return next((slot for beat, slot in target_slots_by_onset if beat >= onset),
+                target_slots_by_onset[-1][1])
 
 
 def align_dsb_measure(
