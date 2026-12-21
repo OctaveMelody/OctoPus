@@ -88,9 +88,10 @@ def _layout_system(
         grace_raw_by_voice=state.shared_grace_raw_by_voice,
         grid_lyric_text_by_voice=grid_lyrics,
     )
+    compound = _uses_compound_meter(metrics.time_sig)
     plans = project_voice_groups(
         request, metrics, system.voice_groups, verses,
-        _uses_compound_meter(metrics.time_sig) or ascii_dual,
+        compound or ascii_dual,
     )
     align_parallel_sustain_sentinel_rows(events)
     reproject_hidden_dsb_events(hidden, plans)
@@ -110,7 +111,7 @@ def _layout_system(
     for group in system.voice_groups:
         if group.is_multi_voice:
             rows = [by_line.get(line, []) for line in group.source_lines]
-            _align_measures(rows, hidden)
+            _align_measures(rows, hidden, compound)
     reproject_temporary_events(
         system, events, hidden,
         page_index=state.page_index, metrics=metrics,
@@ -126,7 +127,9 @@ def _layout_system(
     return [item for item in events if item.line == last]
 
 
-def _align_measures(rows: list[list[LayoutEvent]], hidden: list[LayoutEvent]) -> None:
+def _align_measures(
+    rows: list[list[LayoutEvent]], hidden: list[LayoutEvent], compound: bool,
+) -> None:
     """Share measure boundaries and place equal written onsets in one column."""
     barline, spacer = MusicTokenKind.BARLINE, MusicTokenKind.HIDDEN_REST
     if any(not r or r[-1].event.kind != barline or len({i.line for i in r}) != 1 for r in rows):
@@ -148,6 +151,10 @@ def _align_measures(rows: list[list[LayoutEvent]], hidden: list[LayoutEvent]) ->
         for mm in zip(*parts, strict=True)
     )
     for measure in zip(*parts, strict=True):
+        simple = not compound
+        for row in measure:
+            if meter := row[-1].event.code.partition("'p:")[2]:
+                compound = _uses_compound_meter(meter.partition("'")[0])
         if min(map(len, measure)) < 2 or any(
             i.block not in (None, "dsb-tail") for m in measure for i in m
         ):
@@ -202,13 +209,26 @@ def _align_measures(rows: list[list[LayoutEvent]], hidden: list[LayoutEvent]) ->
         beats = sorted(by_time)
         columns = {beat: i for i, beat in enumerate(beats)}
         # Share each existing gap across the onset intervals it covers.
-        written = 0.0
         steps = [0.0] * (len(beats) - 1)
+        written = steps.copy()
+        spans: set[int] = set()
+        closing_rest = None
+        runs: set[int] = set()
         for line in timelines:
+            count = 0
             for (a, x), (b, y) in pairwise(line):
                 i, j = columns[a], columns[b]
-                if i + 1 == j == len(steps) - 1:
-                    written = max(written, y.x - x.x)
+                exact = event_duration_fraction(x.event) == b - a
+                count = count + 1 if exact and j == i + 1 and b - a == Fraction(1, 4) else 0
+                if j == i + 1:
+                    written[i] = max(written[i], y.x - x.x)
+                    if count >= 4 and simple and b % 1 == 0:
+                        runs.add(i - 1)
+                elif (exact and j == i + 2 and 2 * beats[i + 1] == a + b
+                      and x.event.kind in (MusicTokenKind.NOTE, MusicTokenKind.REST)):
+                    spans.add(i)
+                    if y.event.kind == barline and x.event.kind == MusicTokenKind.REST:
+                        closing_rest = i
                 for k in range(i, j):
                     steps[k] = max(steps[k], (y.x - x.x) / (j - i))
         if right <= left or not steps or min(steps) <= 0:
@@ -221,13 +241,16 @@ def _align_measures(rows: list[list[LayoutEvent]], hidden: list[LayoutEvent]) ->
             surplus = [max(0.0, step - floor) for step in steps]
             scale = (width - floor * len(steps)) / (sum(surplus) or 1)
             steps = [floor + extra * scale for extra in surplus]
-        # Leave a closing rest's surplus after the last subdivision.
-        if 0 < written < steps[-2] and 2 * beats[-2] == beats[-3] + end and any(
-            i.event.kind == MusicTokenKind.REST and event_duration_fraction(i.event) == end - start
-            for start, i in (line[-2] for line in timelines) if start == beats[-3]
-        ):
-            steps[-1] += steps[-2] - written
-            steps[-2] = written
+        # Move excess after a written subdivision without squeezing accidentals.
+        for i in sorted(spans):
+            gap = written[i]
+            if i in runs and abs(steps[i - 2] - steps[i - 1]) < GEOMETRY_EPSILON:
+                gap = max(gap, steps[i - 1])
+            elif i != closing_rest:
+                continue
+            if 0 < gap < steps[i]:
+                steps[i + 1] += steps[i] - gap
+                steps[i] = gap
         unit = width / sum(steps)
         for beat, pos in zip(beats, accumulate(steps, initial=0.0), strict=True):
             for item in by_time[beat]:
