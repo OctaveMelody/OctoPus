@@ -26,7 +26,7 @@ they support imported-PDF viewing and are not score fonts.
 | HeiTi-1 | Microsoft YaHei | PingFang SC | MiSans v4.009 |
 | HeiTi-2 | SimHei | Heiti SC | LXGW Neo XiHei v1.305 |
 | SongTi | SimSun | Songti SC | SimZhiSong v1.103 |
-| KaiTi | KaiTi | Kaiti SC | LXGW WenKai v1.522 |
+| KaiTi | KaiTi | Kaiti SC | LXGW WenKai Lite v1.530 |
 | FangSong | FangSong | STFangsong | Zhuque Fangsong v0.212 |
 
 Saved HeiTi remains an alias for HeiTi-2. New documents use HeiTi-1/Bold. Existing

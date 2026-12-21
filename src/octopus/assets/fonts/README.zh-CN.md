@@ -17,7 +17,7 @@
 | HeiTi-1 | Microsoft YaHei | PingFang SC | MiSans v4.009 |
 | HeiTi-2 | SimHei | Heiti SC | LXGW Neo XiHei v1.305 |
 | SongTi | SimSun | Songti SC | SimZhiSong v1.103 |
-| KaiTi | KaiTi | Kaiti SC | LXGW WenKai v1.522 |
+| KaiTi | KaiTi | Kaiti SC | LXGW WenKai Lite v1.530 |
 | FangSong | FangSong | STFangsong | Zhuque Fangsong v0.212 |
 
 已保存的 HeiTi 仍作为 HeiTi-2 的别名。新文档使用 HeiTi-1/Bold。既有音符预设保持 Regular/Italic/Bold（a/c/b）；旧值与未改动的设置仍可读取。五个 Linux 角色字族只提供常规字面，不提供合成字重。Noto Sans/Serif 的 regular/bold 用于补齐缺字；Liberation Sans 四个样式覆盖拉丁文/Arial。源码资源集中保留十三个 TTF 字面和十份声明/许可证；Linux 发布包包含这套乐谱字体。Zhuque 为上游的技术预览版发布；其未修改的字族实际名称是 Zhuque Fangsong (technical preview)，缺字使用 Noto 备份。

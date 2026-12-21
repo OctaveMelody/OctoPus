@@ -482,7 +482,7 @@ mod tests {
         assert!(families.contains(&"Noto Sans SC"));
         assert!(families.contains(&"Noto Serif SC"));
         assert!(families.contains(&"Liberation Sans"));
-        assert!(families.contains(&"LXGW WenKai"));
+        assert!(families.contains(&"LXGW WenKai Lite"));
         assert!(families.contains(&"SimZhiSong"));
         assert!(families.contains(&"LXGW Neo XiHei"));
         assert!(families.contains(&"MiSans"));

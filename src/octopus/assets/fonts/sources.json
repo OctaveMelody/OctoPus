@@ -33,18 +33,18 @@
       "license_file": "licenses/LiberationSans-OFL.txt"
     },
     {
-      "name": "lxgwwenkai-regular",
-      "url": "https://github.com/lxgw/LxgwWenKai/releases/download/v1.522/LXGWWenKai-Regular.ttf",
-      "sha256": "39ad71264b588165b469e35e6afb162a378dacd1f95348160240ba9038ac3009",
-      "cache_file": "LXGWWenKai-Regular.ttf",
-      "file": "LXGWWenKai-Regular.ttf",
-      "family": "LXGW WenKai",
+      "name": "lxgwwenkai-lite-regular",
+      "url": "https://github.com/lxgw/LxgwWenKai-Lite/releases/download/v1.530/LXGWWenKaiLite-Regular.ttf",
+      "sha256": "f799a538a3355877e597a0ae04050e897932c9ae7689eb9227c2953c5dd549ea",
+      "cache_file": "LXGWWenKaiLite-Regular.ttf",
+      "file": "LXGWWenKaiLite-Regular.ttf",
+      "family": "LXGW WenKai Lite",
       "format": "ttf",
-      "version": "v1.522",
+      "version": "v1.530",
       "license": "OFL-1.1",
-      "license_file": "licenses/LxgwWenKai-OFL.txt",
-      "license_sha256": "c38b1994a5e48ac30ac7d1da7d0409fd8fd8127dfe28a13d6e787d5b1ef34a5e",
-      "license_url": "https://raw.githubusercontent.com/lxgw/LxgwWenKai/e8b5b48b79f19f29aa68b0a178eab3472ea9f7e8/OFL.txt"
+      "license_file": "licenses/LxgwWenKaiLite-OFL.txt",
+      "license_sha256": "0333a85fe077b6849f8e417acc44e8bd879442ceb681e271acf93e2d57fd4e2e",
+      "license_url": "https://raw.githubusercontent.com/lxgw/LxgwWenKai-Lite/v1.530/OFL.txt"
     },
     {
       "name": "simzhisong",
