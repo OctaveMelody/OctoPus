@@ -12,42 +12,28 @@ from .models import SharedProjectionPlan
 def align_host_local_grace_measure_onsets(plan: SharedProjectionPlan) -> None:
     """Align a grace host's measure across voices by exact rhythmic onset."""
 
+    if not plan.grace_timeline:
+        return
+    rows = plan.request.rows
+    timelines = [list(zip(row, row_event_onsets(row), strict=True)) for row in rows]
+    bar = MusicTokenKind.BARLINE
     for reserve in plan.grace_timeline:
         if not reserve.expires_in_host_voice or len(reserve.host_voices) != 1:
             continue
-        host_voice = next(iter(reserve.host_voices))
-        host_row = next(
-            (row for row in plan.request.rows if row and row[0].voice == host_voice),
-            None,
-        )
-        if host_row is None:
+        host = next((line for line in timelines
+                     if line and line[0][0].voice in reserve.host_voices), None)
+        if host is None:
             continue
-        host_onsets = row_event_onsets(host_row)
-        measure_start = max(
-            (
-                onset
-                for item, onset in zip(host_row, host_onsets, strict=True)
-                if item.event.kind == MusicTokenKind.BARLINE and onset < reserve.onset
-            ),
+        start = max(
+            (t for i, t in host if i.event.kind == bar and t < reserve.onset),
             default=Fraction(),
         )
-        host_by_onset = {
-            onset: item
-            for item, onset in zip(host_row, host_onsets, strict=True)
-            if item.event.kind != MusicTokenKind.BARLINE
-            and measure_start <= onset < reserve.expiry
-        }
-        for row in plan.request.rows:
-            if row is host_row:
-                continue
-            for item, onset in zip(row, row_event_onsets(row), strict=True):
-                host = host_by_onset.get(onset)
-                if (
-                    item.event.kind != MusicTokenKind.BARLINE
-                    and host is not None
-                    and measure_start <= onset < reserve.expiry
-                ):
-                    item.x = host.x
+        columns = {t: i for i, t in host if i.event.kind != bar and start <= t < reserve.expiry}
+        for line in timelines:
+            if line is not host:
+                for item, onset in line:
+                    if item.event.kind != bar and onset in columns:
+                        item.x = columns[onset].x
 
 
 __all__ = ["align_host_local_grace_measure_onsets"]

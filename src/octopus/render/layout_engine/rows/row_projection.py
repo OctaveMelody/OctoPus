@@ -15,6 +15,7 @@ from ..shared_measure.slicing import row_barline_indices
 from ..streams import _visual_rows
 from ..streams import split_events_into_measures as split_row_into_measures
 from ..visibility import is_synthetic_hidden_rest_placeholder
+from .row_signatures import row_lyric_profiles
 
 # REF-derived cumulative x offsets for the catalog-grace template rows: the engraver
 # stamps these fixed-note-count grace brackets (the "qy" catalog pages) at fixed column
@@ -84,9 +85,7 @@ def project_short_plain_rows(
     groups = [rows] if multi_voice else [[row] for row in rows]
     prior_scale = 1.0
     for group in groups:
-        if not group:
-            continue
-        if any(not _plain_row(row, multi_voice=multi_voice) for row in group):
+        if not group or not all(_plain_row(row, multi_voice=multi_voice) for row in group):
             continue
         analyzed = []
         for row in group:
@@ -114,9 +113,6 @@ def project_short_plain_rows(
                 i.projection_kind != "ordinary" for row in group for i in row
             ):
                 continue
-        bar_counts = [
-            sum(item.event.kind == MusicTokenKind.BARLINE for item in row) for row in group
-        ]
         adjacent_gaps: dict[int, float] = {}
         if len(group) == 1:
             for index, (previous, current) in enumerate(pairwise(group[0]), 1):
@@ -125,7 +121,8 @@ def project_short_plain_rows(
                 if previous.event.raw == "|" and previous.event.code == "|":
                     break
                 adjacent_gaps[index] = 10.0 if previous.event.raw == "|/" else 45.0
-        if any(count != len(grid.bar_x_offsets) + len(adjacent_gaps) for count in bar_counts):
+        expected = len(grid.bar_x_offsets) + len(adjacent_gaps)
+        if any(len(row_barline_indices(row)) != expected for row in group):
             continue
         group_lines = {row[0].line for row in group}
         marker = next(
@@ -136,25 +133,19 @@ def project_short_plain_rows(
         )
         marker_bar = None
         if marker is not None:
-            marker_row = by_line[marker.host.line]
             marker_bar = sum(
-                item.event.kind == MusicTokenKind.BARLINE
-                for item in marker_row if item.slot <= marker.host.slot
+                item.event.kind == MusicTokenKind.BARLINE and item.slot <= marker.host.slot
+                for item in by_line[marker.host.line]
             )
-        start = left - 20 if multi_voice and marker is not None else left
-        overflow = grid.end_offset + sum(adjacent_gaps.values()) + (
-            20 if marker is not None else 0
-        ) > right - start
-        row_lyrics = (lyric_text_by_voice or {}).get(group[0][0].voice, {})
-        has_lyrics = any(
-            text for item in group[0]
-            for text in row_lyrics.get((item.event.span.start.line, item.event.index), ())
-        )
+        clearance = 20 if marker is not None else 0
+        start = left - clearance
+        overflow = grid.end_offset + sum(adjacent_gaps.values()) + clearance > right - start
         if overflow:
-            # shortcut: retain complex-row layout until reference controls cover it.
-            if multi_voice or adjacent_gaps or not has_lyrics or any(
-                {"zkh", "ykh"}.intersection(item.event.decorations) for item in group[0]
-            ):
+            row = group[0]
+            texts = (lyric_text_by_voice or {}).get(row[0].voice, {})
+            if multi_voice or adjacent_gaps or not any(map(any, row_lyric_profiles(row, texts))):
+                continue
+            if any({"zkh", "ykh"}.intersection(item.event.decorations) for item in row):
                 continue
             prior_scale = compression_scale(right - start, grid.end_offset)
         scale = prior_scale if not multi_voice and not adjacent_gaps else 1.0

@@ -20,29 +20,21 @@ def partition_shared_measure_widths(
     if not current or len(target) < len(current):
         return list(current)
     prefix = list(accumulate(target, initial=0.0))
-    states: dict[tuple[int, int], tuple[float, tuple[float, ...]]] = {(0, 0): (0.0, ())}
-    for group_index, expected_width in enumerate(current, start=1):
-        for end in range(group_index, len(target) + 1):
-            best: tuple[float, tuple[float, ...]] | None = None
-            for start in range(group_index - 1, end):
-                previous = states.get((group_index - 1, start))
-                if previous is None:
-                    continue
+    # Only the preceding partition is needed. Preserve the order of equal-cost candidates.
+    previous: dict[int, tuple[float, tuple[float, ...]]] = {0: (0.0, ())}
+    for expected in current:
+        best: dict[int, tuple[float, tuple[float, ...]]] = {}
+        for start, (cost, parts) in previous.items():
+            for end in range(start + 1, len(prefix)):
                 width = prefix[end] - prefix[start]
-                candidate = (
-                    previous[0] + (width - expected_width) ** 2,
-                    (*previous[1], width),
-                )
-                if (
-                    best is None
-                    or candidate[0] < best[0] - GEOMETRY_EPSILON
-                    or (abs(candidate[0] - best[0]) <= GEOMETRY_EPSILON and candidate[1] < best[1])
+                candidate = cost + (width - expected) ** 2, (*parts, width)
+                old = best.get(end)
+                if old is None or candidate[0] < old[0] - GEOMETRY_EPSILON or (
+                    abs(candidate[0] - old[0]) <= GEOMETRY_EPSILON and candidate[1] < old[1]
                 ):
-                    best = candidate
-            if best is not None:
-                states[(group_index, end)] = best
-    result = states.get((len(current), len(target)))
-    return list(result[1]) if result is not None else list(current)
+                    best[end] = candidate
+        previous = best
+    return list(previous[len(target)][1])
 
 
 def is_terminal_non_ykh_reserve_event(event: MusicEvent) -> bool:
