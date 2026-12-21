@@ -202,10 +202,13 @@ def _align_measures(rows: list[list[LayoutEvent]], hidden: list[LayoutEvent]) ->
         beats = sorted(by_time)
         columns = {beat: i for i, beat in enumerate(beats)}
         # Share each existing gap across the onset intervals it covers.
+        written = 0.0
         steps = [0.0] * (len(beats) - 1)
         for line in timelines:
             for (a, x), (b, y) in pairwise(line):
                 i, j = columns[a], columns[b]
+                if i + 1 == j == len(steps) - 1:
+                    written = max(written, y.x - x.x)
                 for k in range(i, j):
                     steps[k] = max(steps[k], (y.x - x.x) / (j - i))
         if right <= left or not steps or min(steps) <= 0:
@@ -218,6 +221,13 @@ def _align_measures(rows: list[list[LayoutEvent]], hidden: list[LayoutEvent]) ->
             surplus = [max(0.0, step - floor) for step in steps]
             scale = (width - floor * len(steps)) / (sum(surplus) or 1)
             steps = [floor + extra * scale for extra in surplus]
+        # Leave a closing rest's surplus after the last subdivision.
+        if 0 < written < steps[-2] and 2 * beats[-2] == beats[-3] + end and any(
+            i.event.kind == MusicTokenKind.REST and event_duration_fraction(i.event) == end - start
+            for start, i in (line[-2] for line in timelines) if start == beats[-3]
+        ):
+            steps[-1] += steps[-2] - written
+            steps[-2] = written
         unit = width / sum(steps)
         for beat, pos in zip(beats, accumulate(steps, initial=0.0), strict=True):
             for item in by_time[beat]:
