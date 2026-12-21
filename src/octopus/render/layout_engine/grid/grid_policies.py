@@ -100,36 +100,9 @@ def uses_parallel_first_ending_bilingual_grid(
     return len(bars) == 8 and all(row_barline_indices(row) == bars for row in rows[1:])
 
 
-YKH_CLOSER_SYLLABIC_MIN_REST_DASHES = 4
-
-
-def uses_ykh_closer_syllabic_grid(row: Sequence[LayoutEvent]) -> bool:
-    """Whether an &ykh closer row takes the syllabic projection.
-
-    The reference seats a ykh row on the width-fitted syllabic grid only when
-    the row itself carries sustained rest content: four or more extension
-    dashes with code ``-``.  Rows with fewer dashes keep the ordinary
-    per-measure projection (oracle probes P1/Q1/E3e/D2/B2/C2 under
-    Auld-Lang-Syne context, recorded in docs/SLICE_HISTORY.md, item 6).
-    Night-In-The-Desert L97 (11 dashes) routes syllabic; Auld-Lang-Syne L27
-    (0 dashes) stays ordinary.  Lyric-bearing ykh rows never reach this check
-    (they route through ``legacy_intrinsic_source_lines``), and the dash count
-    is taken from event codes, so a decorated dash with code ``-`` would count
-    too; no corpus row distinguishes the two readings.
-    """
-    if not row or not any("ykh" in item.event.decorations for item in row):
-        return False
-    rest_dashes = sum(
-        1 for item in row if item.event.kind == MusicTokenKind.EXTENSION and item.event.code == "-"
-    )
-    return rest_dashes >= YKH_CLOSER_SYLLABIC_MIN_REST_DASHES
-
-
 __all__ = [
-    "YKH_CLOSER_SYLLABIC_MIN_REST_DASHES",
     "lyricless_alternating_extension_reserve_count",
     "split_measures",
-    "uses_ykh_closer_syllabic_grid",
     "uses_lyricless_intrinsic_entry_grid",
     "uses_parallel_first_ending_bilingual_grid",
     "uses_parallel_second_ending_continuation_grid",
