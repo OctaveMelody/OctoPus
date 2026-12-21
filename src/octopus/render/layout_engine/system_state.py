@@ -6,32 +6,8 @@ from dataclasses import dataclass, field
 
 from octopus.normalization.types import MusicEvent, SystemModel
 from octopus.render.core.layout_types import PageMetrics
-from octopus.render.layout_engine.spacing.system_spacing import (
-    DSB_INCOMING_CLEARANCE as _SYSTEM_DSB_INCOMING_CLEARANCE,
-)
-
-REPEAT_ENDING_CLEARANCE = 12.0
-
-
-TERMINAL_MARK_CLEARANCE = 12.0
-
-
-DSB_INCOMING_CLEARANCE = _SYSTEM_DSB_INCOMING_CLEARANCE
-
-
-DSB_BRACKET_OVERLAP = 4.0
-
-
-BZ_PLACEHOLDER_INDEX_START = -100000
-
-
-DSB_PLACEHOLDER_INDEX_START = -150000
-
 
 DSB_GENERATED_TAIL_PLACEHOLDER_INDEX_START = -300000
-
-
-SHARED_DSB_PLACEHOLDER_RESERVE = 45.0
 
 
 @dataclass

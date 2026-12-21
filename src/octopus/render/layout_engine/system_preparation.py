@@ -14,7 +14,7 @@ from .profiles import SystemSpacingProfile
 from .rows.row_sizing import split_oversized_source_line
 from .spacing import system_spacing as spacing
 from .spacing import vertical_spacing as vertical
-from .system_state import REPEAT_ENDING_CLEARANCE, _SourceRow, _SystemLayoutState
+from .system_state import _SourceRow, _SystemLayoutState
 
 
 def _prepare_system_layout(
@@ -97,7 +97,7 @@ def _prepare_system_layout(
         # First-page DSB headroom is local to the system.
         tail -= vertical.multi_voice_leading_clearance(
             system
-        ) - REPEAT_ENDING_CLEARANCE * vertical._multi_voice_dsb_terminal_gap_count(system)
+        ) - spacing.REPEAT_ENDING_CLEARANCE * vertical._multi_voice_dsb_terminal_gap_count(system)
     return _SystemLayoutState(
         system=system,
         metrics=metrics,

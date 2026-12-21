@@ -22,6 +22,7 @@ from octopus.render.layout_engine.visibility import (
 from .leading_dsb import is_leading_dsb_construct
 
 BZ_PLACEHOLDER_INDEX_START = -100000
+DSB_PLACEHOLDER_INDEX_START = -150000
 
 
 def outer_bz_constructs(
@@ -255,7 +256,7 @@ def with_dsb_placeholders(
         return visible_events
 
     result: list[MusicEvent] = []
-    placeholder_indices = _SyntheticIndexAllocator(-150000)
+    placeholder_indices = _SyntheticIndexAllocator(DSB_PLACEHOLDER_INDEX_START)
     for event in visible_events:
         if event.index in placeholders_before:
             result.append(empty_alignment_placeholder_event(

@@ -38,15 +38,17 @@ from octopus.render.core.layout_widths import (
     REST_WIDTH,
     compute_event_width,
 )
-from octopus.render.layout_engine.event_selection import (
-    visible_events_for_layout as _visible_events_for_layout,
-)
+from octopus.render.layout_engine.event_selection import visible_events_for_layout
 from octopus.render.layout_engine.grid.beat_grid import TIMED_KINDS
 from octopus.render.layout_engine.header import compute_header
 from octopus.render.layout_engine.hidden.hidden_rest_slots import reconcile_hidden_rest_slots
 from octopus.render.layout_engine.hidden.hidden_stream_layout import (
     hidden_dsb_events_for_layout,
     lower_aligned_visible_dsb_targets,
+)
+from octopus.render.layout_engine.hidden.hidden_streams import (
+    BZ_PLACEHOLDER_INDEX_START,
+    DSB_PLACEHOLDER_INDEX_START,
 )
 from octopus.render.layout_engine.page import layout_page
 from octopus.render.layout_engine.parallel_sustain import align_parallel_sustain_sentinel_rows
@@ -59,42 +61,22 @@ from octopus.render.layout_engine.shared_system.pipeline import (
     SharedSystemPipelineRequest,
     run_shared_system_pipeline,
 )
-from octopus.render.layout_engine.shared_system.projection import SharedProjectionPlan
+from octopus.render.layout_engine.shared_system.projection import (
+    SHARED_DSB_PLACEHOLDER_RESERVE,
+    SharedProjectionPlan,
+)
+from octopus.render.layout_engine.spacing.system_spacing import (
+    DSB_INCOMING_CLEARANCE,
+    REPEAT_ENDING_CLEARANCE,
+)
+from octopus.render.layout_engine.spacing.vertical_spacing import (
+    DSB_BRACKET_OVERLAP,
+    TERMINAL_MARK_CLEARANCE,
+)
 from octopus.render.layout_engine.syllabic.models import SyllabicRowRequest
 from octopus.render.layout_engine.syllabic.planning import build_syllabic_projection_plan
 from octopus.render.layout_engine.syllabic.projection import project_syllabic_row
-from octopus.render.layout_engine.system_state import (
-    BZ_PLACEHOLDER_INDEX_START,
-    DSB_BRACKET_OVERLAP,
-    DSB_GENERATED_TAIL_PLACEHOLDER_INDEX_START,
-    DSB_INCOMING_CLEARANCE,
-    DSB_PLACEHOLDER_INDEX_START,
-    REPEAT_ENDING_CLEARANCE,
-    SHARED_DSB_PLACEHOLDER_RESERVE,
-    TERMINAL_MARK_CLEARANCE,
-)
-
-from .layout_engine.grid.shared_grid_policies import (  # noqa: F401 - compatibility re-export
-    uses_lyric_unequal_slot_duration_grid as _uses_lyric_unequal_slot_duration_grid,
-)
-from .layout_engine.grid.shared_grid_policies import (  # noqa: F401 - compatibility re-export
-    uses_single_lyric_compound_grid as _uses_single_lyric_compound_grid,
-)
-from .layout_engine.grid.shared_grid_policies import (  # noqa: F401 - compatibility re-export
-    uses_single_lyric_unequal_slot_duration_grid as _uses_single_lyric_unequal_slot_duration_grid,
-)
-from .layout_engine.hidden.hidden_streams import (
-    bz_placeholder_event as _bz_placeholder_event,  # noqa: F401 - compatibility re-export
-)
-from .layout_engine.intrinsic.builder import (  # noqa: F401 - compatibility re-export
-    build_legacy_intrinsic_profile as _legacy_intrinsic_profile,
-)
-from .layout_engine.profile_widths import (  # noqa: F401 - compatibility re-export
-    transfer_non_partitioned_terminal_reserves as _transfer_non_partitioned_terminal_reserves,
-)
-from .layout_engine.rows.row_signatures import (  # noqa: F401 - compatibility re-export
-    shared_measure_durations_match as _shared_measure_durations_match,
-)
+from octopus.render.layout_engine.system_state import DSB_GENERATED_TAIL_PLACEHOLDER_INDEX_START
 
 __all__ = [
     "BARLINE_EXTRA_GAP",
@@ -151,7 +133,5 @@ __all__ = [
     "reconcile_hidden_rest_slots",
     "reproject_hidden_dsb_events",
     "run_shared_system_pipeline",
+    "visible_events_for_layout",
 ]
-
-visible_events_for_layout = _visible_events_for_layout
-__all__.append("visible_events_for_layout")

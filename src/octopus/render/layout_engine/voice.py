@@ -16,10 +16,9 @@ from .hidden import hidden_streams as streams
 from .lyrics.lyric_selection import associate_lyrics
 from .rows.row_sizing import event_bounds
 from .spacing import system_spacing as spacing
+from .spacing import vertical_spacing
 from .system_state import (
     DSB_GENERATED_TAIL_PLACEHOLDER_INDEX_START,
-    REPEAT_ENDING_CLEARANCE,
-    TERMINAL_MARK_CLEARANCE,
     _SystemLayoutState,
 )
 from .voice_finalization import _finalize_layout_voice
@@ -65,7 +64,7 @@ def _layout_system_voices(layout: LayoutPage, state: _SystemLayoutState) -> None
                 if row >= 0:
                     y += _single_row_height(metrics, previous_lyrics, previous_repeat, repeat)
                 elif repeat:
-                    y += REPEAT_ENDING_CLEARANCE
+                    y += spacing.REPEAT_ENDING_CLEARANCE
                 if line in state.bz_lines or spacing.source_line_has_hidden_bz(
                     voice.constructs, line
                 ):
@@ -81,7 +80,7 @@ def _layout_system_voices(layout: LayoutPage, state: _SystemLayoutState) -> None
                         event.kind != MusicTokenKind.BARLINE and "!" in (event.code or "")
                         for event in chunk
                     ):
-                        y += TERMINAL_MARK_CLEARANCE
+                        y += vertical_spacing.TERMINAL_MARK_CLEARANCE
                 else:
                     row = state.source_line_offsets[line] + j
                     y = (
