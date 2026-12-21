@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 from fractions import Fraction
+from functools import partial
 from itertools import accumulate, chain, pairwise
 
-from octopus.normalization.types import ScoreModel, SystemModel
 from octopus.parser.ast import MusicTokenKind
 from octopus.render.core.layout_types import (
     GEOMETRY_EPSILON,
     LayoutEvent,
     LayoutPage,
-    PageMetrics,
 )
 from octopus.render.core.source_timing import source_onsets
 from octopus.render.layout_engine.group_projection import project_voice_groups
@@ -42,57 +41,35 @@ from octopus.render.layout_engine.streams import uses_compound_meter as _uses_co
 from octopus.render.layout_engine.system_lyric_authority import (
     _collect_system_lyric_authorities,
 )
-from octopus.render.layout_engine.system_preparation import _prepare_system_layout
 from octopus.render.layout_engine.visibility import is_synthetic_hidden_rest_placeholder
 from octopus.render.layout_engine.voice import _layout_system_voices
 from octopus.render.layout_engine.voice_braces import (
     collect_voice_braces as _collect_voice_braces,
 )
 
+from .system_state import _SystemLayoutState
+
 
 def _layout_system(
-    *,
-    model: ScoreModel,
-    page_index: int,
-    system_index: int,
-    system: SystemModel,
-    metrics: PageMetrics,
-    layout: LayoutPage,
-    page_uses_legacy_intrinsic_grid: bool,
-    current_y: float,
-    visual_line: int,
-    previous_visible_lyric_events: list[LayoutEvent],
-) -> tuple[float, int, list[LayoutEvent]]:
-    system_event_start = len(layout.events)
-    hidden_event_start = len(layout.hidden_events)
-    lyric_start = len(layout.lyrics)
-
-    state = _prepare_system_layout(
-        model=model,
-        page_index=page_index,
-        system_index=system_index,
-        system=system,
-        metrics=metrics,
-        current_y=current_y,
-        visual_line=visual_line,
-        page_uses_legacy_intrinsic_grid=page_uses_legacy_intrinsic_grid,
-    )
+    layout: LayoutPage, state: _SystemLayoutState, system_index: int, carry: list[LayoutEvent],
+) -> list[LayoutEvent]:
+    """Place one prepared system and pass its final lyric hosts to the next."""
+    system, metrics = state.system, state.metrics
     lyrics = sorted(
         (lyric for voice in system.voices for lyric in voice.lyrics),
         key=lambda lyric: lyric.span.start.offset,
     )
     if not any(state.visible_events_by_voice.values()):
-        _layout_empty_standalone_lyric_spacers(layout, lyrics, previous_visible_lyric_events)
-        return (
-            state.current_y + state.system_tail_height,
-            visual_line,
-            previous_visible_lyric_events,
-        )
+        _layout_empty_standalone_lyric_spacers(layout, lyrics, carry)
+        return carry
+    system_event_start = len(layout.events)
+    hidden_event_start = len(layout.hidden_events)
+    lyric_start = len(layout.lyrics)
     _layout_system_voices(layout, state)
-    system_layout_events = layout.events[system_event_start:]
-    system_hidden_events = layout.hidden_events[hidden_event_start:]
+    events = layout.events[system_event_start:]
+    hidden = layout.hidden_events[hidden_event_start:]
     # Projection moves these events in place. Keep source rows distinct from visual chunks.
-    by_line = _source_rows(system_layout_events)
+    by_line = _source_rows(events)
     # The shared-grid width must see the same lyric association the reference
     # renders: every C line attaches to the nearest preceding music line of
     # the whole system, stacking as verses on that row (oracle-verified
@@ -100,76 +77,53 @@ def _layout_system(
     # C1+C5 render under one Q row and drive its overflow, while the per-voice
     # model assignment Cn->Qn puts them on the wrong grid rows).
     associations = _associate_lyrics(system.music_line_numbers, lyrics)
-    grid_lyric_text_by_voice, system_verse_count, uses_ascii_dual_verse_dsb_system = (
-        _collect_system_lyric_authorities(
-            layout, state, system_layout_events, by_line, associations,
-        )
+    grid_lyrics, verses, ascii_dual = _collect_system_lyric_authorities(
+        layout, state, events, by_line, associations,
     )
+    left, voices = state.system_note_start_x, system.voices
     request = SharedSystemRequest(
-        events=system_layout_events,
-        left=state.system_note_start_x,
+        events=events, left=left, hidden_events=hidden, system_row_count=state.system_rows,
         lyric_text_by_voice=state.shared_lyric_text_by_voice,
         lyric_gap_by_voice=state.shared_lyric_gap_by_voice,
         grace_raw_by_voice=state.shared_grace_raw_by_voice,
-        system_row_count=state.system_rows,
-        grid_lyric_text_by_voice=grid_lyric_text_by_voice,
-        hidden_events=system_hidden_events,
+        grid_lyric_text_by_voice=grid_lyrics,
     )
-    protect_lyrics = _uses_compound_meter(metrics.time_sig) or uses_ascii_dual_verse_dsb_system
-    shared_projection_plans = project_voice_groups(
-        request, metrics, system.voice_groups, system_verse_count, protect_lyrics,
+    plans = project_voice_groups(
+        request, metrics, system.voice_groups, verses,
+        _uses_compound_meter(metrics.time_sig) or ascii_dual,
     )
-    align_parallel_sustain_sentinel_rows(system_layout_events)
-    reproject_hidden_dsb_events(system_hidden_events, shared_projection_plans)
-    reproject_legacy_cell_rows(
-        system_layout_events,
-        left=state.system_note_start_x,
-        right=state.right,
-    )
-    if len(system.voices) == 1 or (
-        all(not voice.lyrics and voice.voice != 0 for voice in system.voices)
-    ):
-        project_short_plain_rows(
-            system_layout_events, left=state.system_note_start_x, right=state.right,
-            marks=layout.marks, multi_voice=len(system.voices) > 1,
-            lyric_text_by_voice=grid_lyric_text_by_voice,
-        )
+    align_parallel_sustain_sentinel_rows(events)
+    reproject_hidden_dsb_events(hidden, plans)
+    reproject_legacy_cell_rows(events, left=left, right=state.right)
+    short = partial(project_short_plain_rows, right=state.right, lyric_text_by_voice=grid_lyrics)
+    if len(voices) == 1 or all(v.voice != 0 and not v.lyrics for v in voices):
+        short(events, left=left, marks=layout.marks, multi_voice=len(voices) > 1)
     else:
-        for voice_index, voice in enumerate(system.voices):
+        for i, voice in enumerate(voices):
             if voice.voice == 0:
-                project_short_plain_rows(
-                    [item for item in system_layout_events if item.voice == voice_index],
-                    left=metrics.note_start_x, right=state.right,
-                    lyric_text_by_voice=grid_lyric_text_by_voice,
-                )
+                short([e for e in events if e.voice == i], left=metrics.note_start_x)
         for group in system.voice_groups:
-            if len(group.rows) < 2 or any(row.voice == 0 for row in group.rows):
-                continue
-            source_lines = {row.source_line for row in group.rows}
-            project_short_plain_rows(
-                [item for item in system_layout_events
-                 if item.event.span.start.line in source_lines],
-                left=state.system_note_start_x, right=state.right, marks=layout.marks,
-                multi_voice=True, lyric_text_by_voice=grid_lyric_text_by_voice,
-            )
+            if len(group.rows) >= 2 and all(row.voice != 0 for row in group.rows):
+                lines = set(group.source_lines)
+                members = [e for e in events if e.event.span.start.line in lines]
+                short(members, left=left, marks=layout.marks, multi_voice=True)
     for group in system.voice_groups:
         if group.is_multi_voice:
             rows = [by_line.get(line, []) for line in group.source_lines]
-            _align_measures(rows, system_hidden_events)
+            _align_measures(rows, hidden)
     reproject_temporary_events(
-        system, system_layout_events, system_hidden_events,
-        page_index=page_index, metrics=metrics,
+        system, events, hidden,
+        page_index=state.page_index, metrics=metrics,
     )
-    _collect_voice_braces(layout, system, system_layout_events, state.system_note_start_x)
+    _collect_voice_braces(layout, system, events, left)
     _layout_lyrics(layout, system, by_line, associations)
-    for item in chain(system_layout_events, system_hidden_events):
+    for item in chain(events, hidden):
         item.system_index = system_index
     for lyric in layout.lyrics[lyric_start:]:
         if lyric.source_spans:
             lyric.system_index = system_index
-    last = max((item.line for item in system_layout_events), default=None)
-    carry = [item for item in system_layout_events if item.line == last]
-    return state.max_voice_y + state.system_tail_height, visual_line + state.system_rows, carry
+    last = max((item.line for item in events), default=None)
+    return [item for item in events if item.line == last]
 
 
 def _align_measures(rows: list[list[LayoutEvent]], hidden: list[LayoutEvent]) -> None:

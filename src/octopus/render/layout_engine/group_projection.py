@@ -15,6 +15,8 @@ from octopus.render.layout_engine.shared_system.pipeline import (
 )
 from octopus.render.layout_engine.shared_system.projection import SharedProjectionPlan
 
+from .streams import _visual_rows
+
 
 def project_voice_groups(
     system: SharedSystemRequest,
@@ -26,13 +28,22 @@ def project_voice_groups(
     """Project independent groups before trying a whole system and then aligned runs."""
     plans: dict[tuple[int, int], SharedProjectionPlan] = {}
 
+    def register(plan: SharedProjectionPlan) -> None:
+        for row in plan.request.rows:
+            if row:
+                key = row[0].voice, row[0].line
+                # A legacy cursor cannot displace a directly projected event grid.
+                if plan.grid_owned or key not in plans or not plans[key].grid_owned:
+                    plans[key] = plan
+
     first: SharedProjectionPlan | None = None
 
     def project(request: SharedSystemRequest, verses: int) -> None:
         nonlocal first
         plan = run_shared_system_pipeline(SharedSystemPipelineRequest(request, metrics, verses))
-        first = first or plan
-        _register_shared_projection_plan(plans, plan)
+        if plan is not None:
+            first = first or plan
+            register(plan)
 
     for group in groups:
         if len(group.rows) < 2:
@@ -57,7 +68,7 @@ def project_voice_groups(
         project(system, verse_count)
     else:
         # Preserve the first accepted plan when explicitly supplied groups overlap.
-        _register_shared_projection_plan(plans, first)
+        register(first)
     for run in _aligned_runs(system, protect_lyrics):
         run_voices = dict.fromkeys(row[0].voice for row in run)
         if len(run) < 2 or len(run_voices) != len(run):
@@ -76,9 +87,7 @@ def project_voice_groups(
 def _aligned_runs(
     system: SharedSystemRequest, protect_lyrics: bool,
 ) -> Iterator[list[list[LayoutEvent]]]:
-    rows: dict[int, list[LayoutEvent]] = {}
-    for item in system.events:
-        rows.setdefault(item.line, []).append(item)
+    rows = _visual_rows(system.events)
     if len({row[0].voice for row in rows.values()}) == len(rows):
         return
     excluded = {
@@ -95,19 +104,3 @@ def _aligned_runs(
             run.append(row)
     if run:
         yield run
-
-
-def _register_shared_projection_plan(
-    plans: dict[tuple[int, int], SharedProjectionPlan],
-    plan: SharedProjectionPlan | None,
-) -> None:
-    if plan is None:
-        return
-    for row in plan.request.rows:
-        if row:
-            key = (row[0].voice, row[0].line)
-            # A directly projected event-keyed plan owns the group's x values;
-            # later lyricless/secondary passes must not replace it with a
-            # legacy cursor plan.
-            if plan.grid_owned or key not in plans or not plans[key].grid_owned:
-                plans[key] = plan

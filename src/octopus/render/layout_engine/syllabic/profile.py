@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import replace
 
 from ....parser.ast import MusicTokenKind
@@ -58,52 +59,38 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
     tie = subdivided_tie_followup_release_index(row)
     if tie is not None and tie + 1 < len(widths):
         widths = reserves.cap_interval(widths, tie, widths[tie + 1]).interval_widths
-    sentinel = dotted.lyric_owned_hidden_sentinel_reserve_index(row, lyrics)
-    if sentinel is not None:
-        widths = reserves.allocate(widths, add={sentinel: 9.0}).interval_widths
-    for classify in (
-        dotted.second_ending_dotted_lyric_reserve_indices,
-        dotted.single_verse_cross_bar_dotted_reserve_indices,
-    ):
-        indices = classify(row, lyrics)
-        if indices:
-            widths = reserves.allocate(
-                widths, add=dict.fromkeys(indices, 9.0)
-            ).interval_widths
 
-    releases = dotted_lyric_terminal_release_indices(row, lyrics)
+    def add(indices: Iterable[int] | int | None, amount: float = 9.0, *,
+            release: float = 0.0) -> None:
+        nonlocal widths, terminal
+        if indices is None:
+            return
+        additions = dict.fromkeys([indices] if isinstance(indices, int) else indices, amount)
+        if additions:
+            change = reserves.allocate(
+                widths, terminal if release else 0.0, add=additions, release=release,
+            )
+            widths = change.interval_widths
+            if release:
+                terminal = change.terminal_reserve
+
+    add(dotted.lyric_owned_hidden_sentinel_reserve_index(row, lyrics))
+    add(dotted.second_ending_dotted_lyric_reserve_indices(row, lyrics))
+    add(dotted.single_verse_cross_bar_dotted_reserve_indices(row, lyrics))
+    add(dotted_lyric_terminal_release_indices(row, lyrics), release=9.0)
     transfer = lyricless_dotted_terminal_transfer(row, lyrics)
-    if releases:
-        allocation = reserves.allocate(
-            widths, add=dict.fromkeys(releases, 9.0),
-            terminal=terminal, release=9.0,
-        )
-        widths, terminal = allocation.interval_widths, allocation.terminal_reserve
     if transfer is not None:
         owners = resolve_source_event_key_indices(row, transfer)
-        additions = dict.fromkeys(owners, 9.0)
-        allocation = reserves.allocate(
-            widths, terminal, add=additions, release=sum(additions.values())
-        )
-        widths, terminal = allocation.interval_widths, allocation.terminal_reserve
-    entries = dotted.dotted_cross_row_entry_reserve_indices(row, lyrics)
-    if entries:
-        widths = reserves.allocate(
-            widths, add=dict.fromkeys(entries, 9.0)
-        ).interval_widths
+        add(owners, release=9.0 * len(set(owners)))
+    add(dotted.dotted_cross_row_entry_reserve_indices(row, lyrics))
     correction = hidden_sentinel_dotted_terminal_reserve_indices(row, lyrics)
     if correction is not None:
         release, target, onset = resolve_source_event_key_indices(row, correction)
         widths = reserves.allocate(
             widths, terminal, retain={release: 18.0}, add={target: 3.6, onset: 9.0},
         ).interval_widths
-    middle = dotted.dual_verse_middle_bar_reserve_index(row, lyrics)
-    if middle is not None:
-        widths = reserves.allocate(widths, add={middle: 1.8}).interval_widths
-    hook = dotted.lyric_deferred_hook_terminal_transfer_index(row, lyrics)
-    if hook is not None:
-        borrowed = reserves.allocate(widths, terminal, add={hook: 9.0}, release=9.0)
-        widths, terminal = borrowed.interval_widths, borrowed.terminal_reserve
+    add(dotted.dual_verse_middle_bar_reserve_index(row, lyrics), 1.8)
+    add(dotted.lyric_deferred_hook_terminal_transfer_index(row, lyrics), release=9.0)
 
     profile = replace(profile, interval_widths=widths, terminal_width=terminal)
     return SyllabicProfileState(

@@ -2,13 +2,35 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from fractions import Fraction
+from itertools import pairwise
+
+from octopus.normalization.types import MusicEvent
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction
 from ..signatures import event_signature, measure_durations
+
+
+def _ascii_dual_dsb(
+    events: Iterable[LayoutEvent], verses: int,
+    voices: Mapping[int, Mapping[tuple[int, int], tuple[str, ...]]],
+) -> bool:
+    return verses >= 2 and any("&dsb_a" in i.event.code for i in events) and all(
+        c.isascii() or c.isspace()
+        for lyrics in voices.values() for texts in lyrics.values() for text in texts for c in text
+    )
+
+
+def _spaced_slur(
+    events: Iterable[MusicEvent], lyrics: Mapping[tuple[int, int], tuple[str, ...]],
+) -> bool:
+    return any(
+        "(" in a.code and ")" in b.code and text.startswith("\u3000")
+        for a, b in pairwise(events) for text in lyrics.get((a.span.start.line, a.index), ())
+    )
 
 
 def row_lyric_profiles(

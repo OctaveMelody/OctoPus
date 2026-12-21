@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from itertools import chain
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent, PageMetrics
@@ -19,6 +20,7 @@ from ..profile_widths import (
 from ..profiles import LegacyIntrinsicProfile
 from ..reserves.interval_reserves import allocate_continuation_boundary_reserve
 from ..rows.refined_projection import project_refined_shared_measure_widths
+from ..rows.row_signatures import _ascii_dual_dsb, _spaced_slur
 from ..rows.sparse_onsets import align_sparse_compound_measure_onsets
 from ..rows.sparse_projection import project_sparse_hidden_measure_widths
 from ..shared_measure.reconciliation import reconcile_shared_measure_widths
@@ -43,18 +45,12 @@ def resolve_profile_widths(
     visible_indices = raw.visible_indices
     uses_ascii_dsb = (
         visible_indices == (0,)
-        and primary_system_verse_count >= 2
-        and any("&dsb_a" in item.event.code for row in rows for item in row)
+        and _ascii_dual_dsb(
+            chain.from_iterable(rows), primary_system_verse_count, lyric_text_by_voice
+        )
         and any(
             len(texts) >= 2 and any(texts[:-1]) and not texts[-1]
             for texts in lyric_text_by_voice.get(rows[0][0].voice, {}).values()
-        )
-        and all(
-            character.isascii() or character.isspace()
-            for lyric_text in lyric_text_by_voice.values()
-            for texts in lyric_text.values()
-            for text in texts
-            for character in text
         )
     )
     uses_primary_parallel = (
@@ -65,14 +61,8 @@ def resolve_profile_widths(
             uses_compound_meter(metrics.time_sig)
             or uses_ascii_dsb
             or any(
-                "(" in item.event.code
-                and ")" in row[index + 1].event.code
-                and text.startswith("　")
-                for row in rows
-                for index, item in enumerate(row[:-1])
-                for text in lyric_text_by_voice.get(row[0].voice, {}).get(
-                    (item.event.span.start.line, item.event.index), ()
-                )
+                _spaced_slur((i.event for i in row), lyric_text_by_voice.get(row[0].voice, {}))
+                for row in rows if len(row) > 1
             )
         )
     )

@@ -24,6 +24,7 @@ from octopus.render.layout_engine.spacing.vertical_spacing import (
     multi_voice_leading_clearance as _multi_voice_leading_clearance,
 )
 from octopus.render.layout_engine.system import _layout_system
+from octopus.render.layout_engine.system_preparation import _prepare_system_layout
 
 
 def layout_page(model: ScoreModel, page_index: int) -> LayoutPage:
@@ -74,20 +75,18 @@ def layout_page(model: ScoreModel, page_index: int) -> LayoutPage:
         current_y += _multi_voice_leading_clearance(page_model.systems[0])
 
     visual_line = 1
-    previous_visible_lyric_events: list[LayoutEvent] = []
-    for system_index, system in enumerate(page_model.systems, start=1):
-        current_y, visual_line, previous_visible_lyric_events = _layout_system(
-            model=model,
-            page_index=page_index,
-            system_index=system_index,
-            system=system,
-            metrics=replace(metrics, time_sig=meter_by_system[system_index][1]),
-            layout=layout,
+    carry: list[LayoutEvent] = []
+    for index, system in enumerate(page_model.systems, start=1):
+        state = _prepare_system_layout(
+            model=model, page_index=page_index, system_index=index, system=system,
+            metrics=replace(metrics, time_sig=meter_by_system[index][1]),
             page_uses_legacy_intrinsic_grid=page_uses_legacy_intrinsic_grid,
-            current_y=current_y,
-            visual_line=visual_line,
-            previous_visible_lyric_events=previous_visible_lyric_events,
+            current_y=current_y, visual_line=visual_line,
         )
+        carry = _layout_system(layout, state, index, carry)
+        current_y = state.max_voice_y + state.system_tail_height
+        if any(state.visible_events_by_voice.values()):
+            visual_line += state.system_rows
     _retarget_unresolved_endpoint_starts(layout)
     _fit_page_height(layout)
     layout.first_tie_lift_rows = plan_first_tie_lift_rows(model, page_index, layout)

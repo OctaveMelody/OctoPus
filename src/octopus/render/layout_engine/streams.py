@@ -11,6 +11,14 @@ from octopus.render.core.layout_types import LayoutEvent
 from ...parser.ast import MusicTokenKind
 
 
+def _visual_rows(events: Sequence[LayoutEvent]) -> dict[int, list[LayoutEvent]]:
+    """Group wrapped rows in paint order, independently of source lines."""
+    rows: dict[int, list[LayoutEvent]] = {}
+    for item in events:
+        rows.setdefault(item.line, []).append(item)
+    return rows
+
+
 def first_meter(time_sig: str) -> tuple[int, int] | None:
     """Parse the first ``numerator/denominator`` meter token."""
 

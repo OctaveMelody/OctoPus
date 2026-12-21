@@ -12,6 +12,7 @@ from ..beat_grid_engine.analysis import analyze_line_with_lyric_text
 from ..beat_grid_engine.lyrics import lyric_overflow
 from ..beat_grid_engine.natural import compression_scale, natural_layout
 from ..shared_measure.slicing import row_barline_indices
+from ..streams import _visual_rows
 from ..streams import split_events_into_measures as split_row_into_measures
 from ..visibility import is_synthetic_hidden_rest_placeholder
 
@@ -76,9 +77,7 @@ def project_short_plain_rows(
     lyric_text_by_voice: dict[int, dict[tuple[int, int], tuple[str, ...]]] | None = None,
 ) -> None:
     """Use the reference's natural grid for simple rows and compressed lyrics."""
-    by_line: dict[int, list[LayoutEvent]] = {}
-    for item in events:
-        by_line.setdefault(item.line, []).append(item)
+    by_line = _visual_rows(events)
     rows = list(by_line.values())
     if multi_voice and len({item.voice for item in events}) != len(rows):
         return

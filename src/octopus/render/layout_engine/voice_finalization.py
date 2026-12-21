@@ -34,6 +34,7 @@ def _finalize_layout_voice(
     lyrics_by_music_line: dict[int, list[LyricLineModel]],
 ) -> None:
     system, metrics, page_index = state.system, state.metrics, state.page_index
+    single = len(system.voices) == 1
     voice = system.voices[voice_index]
     laid_out = layout.events[voice_event_start:]
     bz_spill_placeholder_spans = bz_spill_placeholder_owner_spans(
@@ -50,7 +51,7 @@ def _finalize_layout_voice(
     state.shared_grace_raw_by_voice[voice_index] = raw
     legacy_source_lines = selection.intrinsic_lines(
         laid_out, lyrics_by_music_line,
-        single=len(system.voices) == 1,
+        single=single,
         default_left=voice_note_start_x == metrics.note_start_x,
         include_lyricless=state.page_uses_legacy_intrinsic_grid,
     )
@@ -63,7 +64,7 @@ def _finalize_layout_voice(
     legacy_source_lines |= intrinsic_tail_lines
     active = [line for line in voice.lyrics if line.tokens]
     shared = (
-        len(system.voices) >= 2
+        not single
         and bool(active)
         and all(map(selection.is_supported_legacy_lyric_line, active))
     )
@@ -81,23 +82,16 @@ def _finalize_layout_voice(
         if shared:
             state.shared_lyric_text_by_voice[voice_index] = text
             state.shared_lyric_gap_by_voice[voice_index] = gaps
-    projected_tails = [
-        tail
-        for tail in tail_barlines
-        if (line_number := tail.event.span.start.line) in legacy_source_lines
-        and (line_number in intrinsic_tail_lines or tail.event.kind == MusicTokenKind.BARLINE)
+    # Intrinsic tails include generated placeholders only for a closing hook.
+    projected = [
+        tail for tail in tail_barlines
+        if (line := tail.event.span.start.line) in intrinsic_tail_lines
+        or (line in legacy_source_lines and tail.event.kind == MusicTokenKind.BARLINE)
     ]
     _justify_voice_rows(
-        [*laid_out, *projected_tails],
-        metrics,
-        note_start_x=voice_note_start_x,
-        grace_host_indices=frozenset(raw),
-        grace_raw_by_host=raw,
-        reserves_lyric_dotted_notes=len(system.voices) > 1 and voice.voice == 0,
-        bz_spill_placeholder_spans=bz_spill_placeholder_spans,
-        legacy_intrinsic_source_lines=legacy_source_lines,
-        numbered_lyric_source_lines=selection.numbered_lyric_source_lines(lyrics_by_music_line),
-        legacy_lyric_text_by_event=text if legacy_source_lines else {},
+        [*laid_out, *projected], state, voice_index, voice_note_start_x, legacy_source_lines,
+        selection.numbered_lyric_source_lines(lyrics_by_music_line),
+        text if legacy_source_lines else {}, bz_spill_placeholder_spans,
     )
     hidden_events = hidden_dsb_events_for_layout(
         voice.events,
@@ -107,22 +101,11 @@ def _finalize_layout_voice(
         voice=voice_index,
         beat_unit=_dsb_stream_beat_unit(metrics.time_sig),
         metrics=metrics,
-        bz_legacy_slots=len(system.voices) == 1,
+        bz_legacy_slots=single,
     )
-    lower_aligned_visible_dsb_targets(
-        voice.events,
-        voice.constructs,
-        laid_out,
-        tail_barlines,
-    )
+    lower_aligned_visible_dsb_targets(voice.events, voice.constructs, laid_out, tail_barlines)
     layout.hidden_events.extend(hidden_events)
-    _collect_constructs(
-        layout,
-        voice.constructs,
-        voice.events,
-        laid_out,
-        hidden_events,
-    )
+    _collect_constructs(layout, voice.constructs, voice.events, laid_out, hidden_events)
     layout.events.extend(tail_barlines)
     reconcile_hidden_rest_slots(
         layout.events,

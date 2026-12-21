@@ -13,6 +13,7 @@ from ...parser.ast import MusicTokenKind
 from ..core.layout_types import LayoutEvent
 from .beat_grid_engine.natural import compression_scale
 from .shared_measure.slicing import row_barline_indices
+from .streams import _visual_rows
 
 _BARLINE = "barline"
 _HIDDEN = "hidden"
@@ -110,9 +111,7 @@ def reproject_legacy_cell_rows(
     right: float,
 ) -> bool:
     """Only consider ordinary rows. Never expand or partially apply a failed fit."""
-    by_line: dict[int, list[LayoutEvent]] = {}
-    for item in events:
-        by_line.setdefault(item.line, []).append(item)
+    by_line = _visual_rows(events)
     rows: list[list[LayoutEvent]] = []
     weights, reserves = [], []
     # Index each measure once. Marks apply to all matching signatures including their own.
