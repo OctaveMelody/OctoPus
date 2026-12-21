@@ -122,7 +122,3 @@ def project_shared_grid(
         grace_left_delta=grace_shifts[3],
     )
 
-
-# More explicit spelling for callers that want to make the event-keyed nature
-# of the operation visible at the call site.
-project_event_keyed_grid = project_shared_grid
