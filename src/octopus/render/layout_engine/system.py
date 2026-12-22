@@ -16,9 +16,6 @@ from octopus.render.core.source_timing import source_onsets
 from octopus.render.layout_engine.group_projection import project_voice_groups
 from octopus.render.layout_engine.hidden.hidden_stream_layout import reproject_temporary_events
 from octopus.render.layout_engine.hidden.hidden_streams import event_duration_fraction
-from octopus.render.layout_engine.legacy_cell_projection import (
-    reproject_legacy_cell_rows,
-)
 from octopus.render.layout_engine.lyrics.lyric_selection import (
     _source_rows,
 )
@@ -95,7 +92,6 @@ def _layout_system(
     )
     align_parallel_sustain_sentinel_rows(events)
     reproject_hidden_dsb_events(hidden, plans)
-    reproject_legacy_cell_rows(events, left=left, right=state.right)
     short = partial(project_short_plain_rows, right=state.right, lyric_text_by_voice=grid_lyrics)
     if len(voices) == 1 or all(v.voice != 0 and not v.lyrics for v in voices):
         short(events, left=left, marks=layout.marks, multi_voice=len(voices) > 1)

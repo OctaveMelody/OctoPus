@@ -224,8 +224,9 @@ def apply_catalog_grace_row_template(
     for item, offset in zip(row, offsets, strict=True):
         item.x = target_left + offset * scale
         item.projection_scale = scale
-        # Distinct from the generic ordinary fallback so the joint legacy
-        # cell pass (legacy_cell_projection) leaves template rows alone.
+        # Distinct from the generic ordinary fallback so catalog template
+        # rows keep their own provenance and are never re-projected as plain
+        # ordinary rows by later shared passes.
         item.projection_kind = "catalog_grace"
 
 
