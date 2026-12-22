@@ -13,11 +13,7 @@ from ..duration_partition import partition_shared_measure_widths_by_duration
 from ..hidden.hidden_streams import event_duration_fraction
 from ..profiles import LegacyIntrinsicProfile
 from ..width_partition import partition_shared_measure_widths
-from .policies import (
-    allocate_shared_measure_deficit,
-    find_punctuation_reserve,
-    transfer_terminal_cap_excess,
-)
+from .policies import apply_measure_slack, find_punctuation_reserve
 from .slicing import (
     iter_shared_measure_slices,
     measure_barline_indices,
@@ -88,6 +84,7 @@ def reconcile_shared_measure_widths(
             rests = bool(events) and all(k in {Kind.REST, Kind.HIDDEN_REST} for k in kinds)
             extra = len(target) - len(original)
             result = list(original)
+            fill_deficit: float | None = None
             if final and terminal[v]:
                 pass
             elif (
@@ -148,9 +145,10 @@ def reconcile_shared_measure_widths(
                     allow_shorter_current=allows_shorter_measure_projection,
                 ) or partition_shared_measure_widths(target, original)
             else:
-                result = allocate_shared_measure_deficit(original, deficit)
-            result = transfer_terminal_cap_excess(
-                result, current[lead:], content, raw_terminal_width=profiles[v].raw_terminal_width
+                fill_deficit = deficit
+            result = apply_measure_slack(
+                result, current[lead:], content,
+                raw_terminal_width=profiles[v].raw_terminal_width, deficit=fill_deficit,
             )
             widths[v][part] = result
     return [tuple(items) for items in widths]

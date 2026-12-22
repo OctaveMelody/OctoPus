@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-import unicodedata
 from collections.abc import Mapping, Sequence
 from fractions import Fraction
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
+from ...core.lyric_text import CJK_TRAILING_PUNCTUATION, is_wide, wide_count
 from ..hidden.hidden_streams import event_duration_fraction
 from ..signatures import measure_durations
 from . import terminal
+from .widths import SHORT_STEP
 
 
 def collect_intrinsic_lyric_inputs(
@@ -60,8 +61,7 @@ def apply_cjk_dual_verse_width_adjustments(
         for text in texts:
             if text.startswith("(") or text.endswith(")"):
                 continue
-            count = sum(unicodedata.east_asian_width(c) in {"W", "F"}
-                        for c in text.rstrip("，。！？、；："))
+            count = wide_count(text.rstrip(CJK_TRAILING_PUNCTUATION))
             if count >= 2:
                 correction = max(correction, 20.0 * count + lyric_size / 2.0 - 23.6 * count)
         widths[index] -= correction
@@ -114,7 +114,7 @@ def source_shape_denominator_adjustment(
     if code == "|n" or code.startswith("|n[") or "'p:" in code:
         adjustment -= 3.6
     elif bar == "|j" and sum("'p:" in item.event.code for item in row) == 1:
-        adjustment -= 18.0
+        adjustment -= SHORT_STEP
     if code == "|&hs" or code.startswith(("|[", "|z")):
         adjustment -= 1.8
     elif code == "|n&hs":
@@ -207,7 +207,7 @@ def apply_late_terminal_width_corrections(
 def has_single_cjk_lyric_anchor(texts: tuple[str, ...]) -> bool:
     visible_texts = tuple(text for text in texts if text)
     return bool(visible_texts) and all(
-        len(text) == 1 and unicodedata.east_asian_width(text) in {"W", "F"}
+        len(text) == 1 and is_wide(text)
         for text in visible_texts
     )
 
@@ -229,7 +229,7 @@ def apply_accidental_reserves(
             start = next((j for j in range(i - 1, -1, -1)
                           if row[j].event.kind == MusicTokenKind.BARLINE), -1)
             if close is not None and any("zkh" in x.event.decorations for x in row[start + 1:i]):
-                widths[i - 1] += 18.0
+                widths[i - 1] += SHORT_STEP
                 widths[close] -= 5.4
                 continue
         if any(lyrics[i]) and (compact or row[-1].event.code == "|]/"

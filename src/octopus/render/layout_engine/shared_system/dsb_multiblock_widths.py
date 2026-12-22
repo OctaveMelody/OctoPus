@@ -27,6 +27,7 @@ from fractions import Fraction
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
+from ...core.layout_widths import INTRINSIC_BAR_GAP
 from ..hidden.hidden_streams import event_duration_fraction
 from .dsb_multiblock_rows import (
     _column_map,
@@ -34,10 +35,10 @@ from .dsb_multiblock_rows import (
     _row_measures,
 )
 
-_LEAD = 25.2
+_LEAD = INTRINSIC_BAR_GAP
 _ZONE_LEAD_EXTRA = 14.4
 _ACCIDENTAL_ADDEND = 3.6
-_CLOSER = 25.2
+_CLOSER = INTRINSIC_BAR_GAP
 # A multi-measure block ending mid-system with no other block starting in the
 # same column keeps a single widened closer (Hulunbuir [84] c3: n=3 -> 43.2);
 # co-located starts widen per measure instead ([100] c3: n=3 -> 54).

@@ -8,6 +8,7 @@ from fractions import Fraction
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
+from ...core.layout_widths import INTRINSIC_BAR_GAP
 from ..hidden.hidden_streams import event_duration_fraction, hidden_dsb_stream_groups
 from ..intrinsic.builder import build_legacy_intrinsic_profile
 from ..streams import dsb_stream_beat_unit, first_meter
@@ -16,7 +17,7 @@ from .projection import SharedProjectionPlan
 
 _BAR = MusicTokenKind.BARLINE
 _ACCIDENTAL = 3.6
-_LEAD = 25.2
+_LEAD = INTRINSIC_BAR_GAP
 _Row = list[LayoutEvent]
 
 

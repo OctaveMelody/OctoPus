@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import unicodedata
 from dataclasses import dataclass, replace
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent, PageMetrics
+from ...core.lyric_text import is_wide
 from ..grid.grid_classifiers import uses_shifted_voice_measure_grid
 from ..grid.shared_grid_policies import uses_single_lyric_compound_grid
 from ..hidden.hidden_streams import event_duration_fraction
@@ -306,7 +306,7 @@ def _apply_accidentals(
 def _has_two_cjk_extension_lyric(code: str, texts: tuple[str, ...]) -> bool:
     return "~" in code and any(
         len(text) == 2
-        and all(unicodedata.east_asian_width(character) in {"W", "F"} for character in text)
+        and all(is_wide(character) for character in text)
         for text in texts
     )
 

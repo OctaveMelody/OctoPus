@@ -2,20 +2,24 @@
 
 from __future__ import annotations
 
-import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
-from ...core.layout_widths import EXTENDED_INTRINSIC_BAR_GAP, INTRINSIC_BAR_GAP
+from ...core.layout_widths import (
+    EXTENDED_INTRINSIC_BAR_GAP,
+    INTRINSIC_BAR_GAP,
+    INTRINSIC_LONG_STEP,
+    INTRINSIC_PLAIN_STEP,
+    INTRINSIC_SHORT_STEP,
+)
+from ...core.lyric_text import wide_count
 from ...core.source_timing import duration_marker_in_event
 
-# Intrinsic natural units (WIDTH_RULES U-1/U-2). Keep measured decimals
-# literal so converting from grid units cannot introduce rounding differences.
-SHORT_STEP = 18.0
-PLAIN_STEP = 27.0
-LONG_STEP = 36.0
+SHORT_STEP = INTRINSIC_SHORT_STEP
+PLAIN_STEP = INTRINSIC_PLAIN_STEP
+LONG_STEP = INTRINSIC_LONG_STEP
 # Canonical gap values live in core.layout_widths; these names are the
 # intrinsic-model view, values identical by shared definition.
 BAR_GAP = INTRINSIC_BAR_GAP
@@ -47,7 +51,7 @@ class IntrinsicWidthContext:
 
 def _lyric_counts(text: str) -> tuple[str, int, int]:
     text = text.rstrip("，。！？、；：")
-    wide = sum(unicodedata.east_asian_width(c) in {"W", "F"} for c in text if not c.isspace())
+    wide = wide_count(text, ignore_space=True)
     return text, sum(c.isascii() for c in text), wide
 
 
@@ -290,7 +294,7 @@ def assemble_intrinsic_widths(
         host = closed_extension_host(row, i)
         reserved = host is not None and (context.shares_barline_columns or any(lyrics[host]))
         if host is not None and not reserved:
-            release += 18.0
+            release += SHORT_STEP
         widths.append(intrinsic_event_width(
             row, i, lyric_texts=lyrics[i], next_lyric_texts=lyrics[i + 1],
             context=context, closed_reserve=reserved,

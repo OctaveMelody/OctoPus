@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import unicodedata
-
 from octopus.normalization.types import LyricLineModel, SystemModel
 from octopus.parser.ast import LyricTokenKind, MusicTokenKind
 from octopus.parser.source import SourceSpan
@@ -14,6 +12,7 @@ from octopus.render.core.layout_types import (
     LayoutPage,
     PageMetrics,
 )
+from octopus.render.core.lyric_text import is_wide
 from octopus.render.layout_engine.annotation_placement import annotation_text as _annotation_text
 from octopus.render.layout_engine.annotation_placement import (
     fixup_annotation_x as _fixup_annotation_x,
@@ -112,8 +111,7 @@ def _legacy_lyric_text_by_event(
     compact = (
         metrics.note_start_x == 53.0 and metrics.lyric_size == 16
         and any(len(lines) >= 2 for lines in lyrics_by_music_line.values())
-        and all(unicodedata.east_asian_width(c) not in {"W", "F"}
-                for lyric in scratch.lyrics for c in lyric.text)
+        and all(not is_wide(c) for lyric in scratch.lyrics for c in lyric.text)
     )
     result: dict[tuple[int, int], list[str]] = {}
     previous_key: tuple[int, int] | None = None

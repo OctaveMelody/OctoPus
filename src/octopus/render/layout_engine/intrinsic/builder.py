@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import unicodedata
 from fractions import Fraction
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent, PageMetrics
+from ...core.lyric_text import is_wide
 from ...core.source_timing import duration_marker_in_event
 from .. import streams
 from ..duration_groups import duration_group_positions
@@ -129,10 +129,7 @@ def build_legacy_intrinsic_profile(
 
 
 def _has_wide_lyrics(lyrics: dict[tuple[int, int], tuple[str, ...]]) -> bool:
-    return any(
-        unicodedata.east_asian_width(c) in {"W", "F"}
-        for texts in lyrics.values() for text in texts for c in text
-    )
+    return any(is_wide(c) for texts in lyrics.values() for text in texts for c in text)
 
 
 def _uses_cjk_dual_verse_four_four_grid(

@@ -7,12 +7,12 @@ function does not also define basic spacing semantics.
 
 from __future__ import annotations
 
-import unicodedata
 from collections.abc import Iterable
 
 from octopus.normalization.types import LyricLineModel, MusicEvent, SemanticConstruct, SystemModel
 from octopus.parser.ast import LyricTokenKind, MusicTokenKind
 from octopus.render.core.layout_types import PageMetrics
+from octopus.render.core.lyric_text import display_cells
 
 REPEAT_ENDING_CLEARANCE = 12.0
 DSB_INCOMING_CLEARANCE = 28.0
@@ -136,10 +136,7 @@ def voice_name_column_width(system: SystemModel) -> int:
     ]
     if not names:
         return 0
-    max_cells = max(
-        sum(2 if unicodedata.east_asian_width(char) in {"F", "W"} else 1 for char in name)
-        for name in names
-    )
+    max_cells = max(display_cells(name) for name in names)
     return 6 + 8 * max_cells
 
 

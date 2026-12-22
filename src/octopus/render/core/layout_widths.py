@@ -24,6 +24,10 @@ BZ_OVERLAY_CLEARANCE = 9.0
 INTRINSIC_BAR_GAP = 25.2
 EXTENDED_INTRINSIC_BAR_GAP = 34.2
 BEAT_GRID_BARLINE_GAP = 35.0
+# Intrinsic natural steps (WIDTH_RULES U-1/U-2): keep these measured decimals literal.
+INTRINSIC_SHORT_STEP = 18.0
+INTRINSIC_PLAIN_STEP = 27.0
+INTRINSIC_LONG_STEP = 36.0
 
 
 def _is_zero_space_barline(event: MusicEvent) -> bool:

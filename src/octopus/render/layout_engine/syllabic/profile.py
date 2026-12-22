@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import unicodedata
 from collections.abc import Iterable
 from dataclasses import replace
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON
 from ...core.layout_widths import BZ_OVERLAY_CLEARANCE
+from ...core.lyric_text import CJK_TRAILING_PUNCTUATION, wide_count
 from ..dotted import dotted_reserves as dotted
 from ..dotted.dotted_classifiers import hidden_sentinel_dotted_terminal_reserve_indices
 from ..dotted.dotted_temporary_meter import dotted_temporary_meter_reserve
@@ -121,11 +121,7 @@ def _build_base_syllabic_profile(
             long_texts = [
                 text
                 for text in texts
-                if sum(
-                    unicodedata.east_asian_width(ch) in {"W", "F"}
-                    for ch in text.rstrip("，。！？、；：,")
-                )
-                >= 2
+                if wide_count(text.rstrip(CJK_TRAILING_PUNCTUATION + ",")) >= 2
             ]
             if long_texts:
                 punctuated = any(text.endswith(tuple("，。！？、；：")) for text in long_texts)

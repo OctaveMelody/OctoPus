@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import unicodedata
 from collections.abc import Mapping, Sequence
 from itertools import groupby
 
 from octopus.normalization.types import LyricLineModel, MusicEvent
 from octopus.parser.ast import LyricTokenKind, MusicTokenKind
 from octopus.render.core.layout_types import LayoutEvent
+from octopus.render.core.lyric_text import is_wide
 
 
 def source_line_groups(events: Sequence[MusicEvent]) -> list[list[MusicEvent]]:
@@ -65,7 +65,7 @@ def numbered_lyric_source_lines(
         and any(
             token.kind == LyricTokenKind.TEXT
             and any(
-                unicodedata.east_asian_width(character) in {"W", "F"} for character in token.raw
+                is_wide(character) for character in token.raw
             )
             for line in lyric_lines
             for token in line.tokens
@@ -161,7 +161,7 @@ def is_supported_legacy_lyric_line(line: LyricLineModel) -> bool:
     text_tokens = [token for token in line.tokens if token.kind == LyricTokenKind.TEXT]
     return bool(text_tokens) and all(
         token.raw.isascii()
-        or (len(token.raw) == 1 and unicodedata.east_asian_width(token.raw) in {"W", "F"})
+        or (len(token.raw) == 1 and is_wide(token.raw))
         for token in text_tokens
     )
 
