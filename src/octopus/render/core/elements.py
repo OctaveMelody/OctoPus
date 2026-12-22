@@ -100,8 +100,18 @@ class RenderElement(SvgElement):
         construct_ids: tuple[str, ...] = (),
         synthetic: bool = False,
         attributes: tuple[tuple[str, str], ...] = (),
+        notepos_first: bool = False,
     ) -> None:
-        metadata = attrs(("time", time), ("audio", audio), ("notepos", notepos), ("code", code))
+        # The reference writes the address before time/audio on barline glyphs
+        # (all 7,540 corpus barlines) and time/audio first on every other
+        # glyph; the order is the reference byte stream, not a style dimension.
+        metadata = attrs(
+            *(
+                (("notepos", notepos), ("time", time), ("audio", audio), ("code", code))
+                if notepos_first else
+                (("time", time), ("audio", audio), ("notepos", notepos), ("code", code))
+            )
+        )
         super().__init__(
             tag="use", source_event_index=source_event_index, layer=layer,
             attrs=use_attrs(glyph_id, _format_reference_number(x), int(y), metadata + attributes),
