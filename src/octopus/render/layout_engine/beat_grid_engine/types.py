@@ -10,13 +10,15 @@ from typing import TypeAlias
 from octopus.normalization.types import MusicEvent
 from octopus.parser.ast import MusicTokenKind
 
+from ...core.layout_widths import BEAT_GRID_BARLINE_GAP
+
 PLAIN_NOTE_STEP = 37.5
 
 
 UNDERLINED_NOTE_STEP = 25.0
 
 
-BARLINE_GAP = 35.0
+BARLINE_GAP = BEAT_GRID_BARLINE_GAP  # canonical value in core.layout_widths
 
 
 # A meter-change annotation (``|"p:2/4"``) reserves one within-beat step of

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
+from ...core.layout_widths import EXTENDED_INTRINSIC_BAR_GAP, INTRINSIC_BAR_GAP
 from ...core.source_timing import duration_marker_in_event
 
 # Intrinsic natural units (WIDTH_RULES U-1/U-2). Keep measured decimals
@@ -15,8 +16,10 @@ from ...core.source_timing import duration_marker_in_event
 SHORT_STEP = 18.0
 PLAIN_STEP = 27.0
 LONG_STEP = 36.0
-BAR_GAP = 25.2
-EXTENDED_BAR_GAP = 34.2
+# Canonical gap values live in core.layout_widths; these names are the
+# intrinsic-model view, values identical by shared definition.
+BAR_GAP = INTRINSIC_BAR_GAP
+EXTENDED_BAR_GAP = EXTENDED_INTRINSIC_BAR_GAP
 
 # Dynamic and ornament overlays retain the plain bar gap. Hooks, accent
 # reserves and terminal releases have separate ownership (E1–E3, J/Q/S/T).
