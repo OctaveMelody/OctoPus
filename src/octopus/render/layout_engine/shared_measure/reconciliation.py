@@ -16,7 +16,6 @@ from ..width_partition import partition_shared_measure_widths
 from .policies import (
     allocate_shared_measure_deficit,
     find_punctuation_reserve,
-    release_partial_boundary_reserves,
     transfer_terminal_cap_excess,
 )
 from .slicing import (
@@ -153,10 +152,6 @@ def reconcile_shared_measure_widths(
             result = transfer_terminal_cap_excess(
                 result, current[lead:], content, raw_terminal_width=profiles[v].raw_terminal_width
             )
-            if allows_partial_boundaries:
-                result = release_partial_boundary_reserves(
-                    result, rows[v], start=part.start, end=part.stop
-                )
             widths[v][part] = result
     return [tuple(items) for items in widths]
 

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
 from ..width_partition import is_terminal_non_ykh_reserve_event
 
@@ -69,32 +68,8 @@ def transfer_terminal_cap_excess(
     return adjusted
 
 
-def release_partial_boundary_reserves(
-    replacement: Sequence[float],
-    row: Sequence[LayoutEvent],
-    *,
-    start: int,
-    end: int,
-) -> list[float]:
-    """Move 18px from a dotted interval to its following slashed interval at a barline."""
-    adjusted = list(replacement)
-    for item_offset, item in enumerate(row[start : end - 1]):
-        if (
-            item.event.duration_dots
-            and not item.event.duration_slashes
-            and row[start + item_offset + 1].event.duration_slashes
-            and row[start + item_offset + 2].event.kind == MusicTokenKind.BARLINE
-            and item_offset + 1 < len(adjusted)
-            and adjusted[item_offset] >= 18.0
-        ):
-            adjusted[item_offset] -= 18.0
-            adjusted[item_offset + 1] += 18.0
-    return adjusted
-
-
 __all__ = [
     "allocate_shared_measure_deficit",
     "find_punctuation_reserve",
-    "release_partial_boundary_reserves",
     "transfer_terminal_cap_excess",
 ]
