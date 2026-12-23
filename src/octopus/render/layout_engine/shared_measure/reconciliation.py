@@ -8,6 +8,7 @@ from math import isfinite
 
 from ....parser.ast import MusicTokenKind as Kind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
+from ...core.layout_widths import INTRINSIC_SHORT_STEP
 from ..beat_grid_engine.analysis import singleton_exact_beat_columns
 from ..duration_partition import partition_shared_measure_widths_by_duration
 from ..hidden.hidden_streams import event_duration_fraction
@@ -63,7 +64,7 @@ def reconcile_shared_measure_widths(
         span = slices[owner]
         punct, reserve = find_punctuation_reserve(slices, owner, punctuation, connectors)
         if reserve is not None:
-            widths[owner][reserve] += 18.0
+            widths[owner][reserve] += INTRINSIC_SHORT_STEP
         target = widths[owner][span]
         total = sum(target)
         source_row = rows[owner][span]

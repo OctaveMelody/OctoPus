@@ -121,4 +121,3 @@ def project_shared_grid(
         grace_reservation_total=grace_shifts[2],
         grace_left_delta=grace_shifts[3],
     )
-

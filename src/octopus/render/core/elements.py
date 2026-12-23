@@ -103,8 +103,8 @@ class RenderElement(SvgElement):
         notepos_first: bool = False,
     ) -> None:
         # The reference writes the address before time/audio on barline glyphs
-        # (all 7,540 corpus barlines) and time/audio first on every other
-        # glyph; the order is the reference byte stream, not a style dimension.
+        # and time/audio first on every other glyph; the order is the reference
+        # byte stream, not a style dimension.
         metadata = attrs(
             *(
                 (("notepos", notepos), ("time", time), ("audio", audio), ("code", code))

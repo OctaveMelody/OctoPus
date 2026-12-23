@@ -11,7 +11,12 @@ from fractions import Fraction
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
-from ...core.layout_widths import INTRINSIC_BAR_GAP, INTRINSIC_PLAIN_STEP, INTRINSIC_SHORT_STEP
+from ...core.layout_widths import (
+    INTRINSIC_BAR_GAP,
+    INTRINSIC_LONG_STEP,
+    INTRINSIC_PLAIN_STEP,
+    INTRINSIC_SHORT_STEP,
+)
 from ..grid.grid_policies import split_measures as _measure_groups
 from ..hidden.hidden_streams import event_duration_fraction
 
@@ -19,11 +24,11 @@ _INTEGER_STEP = INTRINSIC_PLAIN_STEP
 _SUBSTEP = INTRINSIC_SHORT_STEP
 _ACCIDENTAL_UNIT = 3.6
 _DOT_SPAN_EXTRA = 9.0
-_STEP_OUT_BY_DURATION = {Fraction(3, 4): 27.0, Fraction(3, 2): 36.0}
+_STEP_OUT_BY_DURATION = {Fraction(3, 4): INTRINSIC_PLAIN_STEP, Fraction(3, 2): INTRINSIC_LONG_STEP}
 _TERMINAL_GAP = INTRINSIC_BAR_GAP
 _LEADING_GAP = INTRINSIC_BAR_GAP
 _DSB_ZONE_GAP = 39.6
-_DENOMINATOR_EXTRA = 18.0
+_DENOMINATOR_EXTRA = INTRINSIC_SHORT_STEP
 
 _CHAIN_KINDS = frozenset({MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE, MusicTokenKind.REST})
 _PLACED_KINDS = _CHAIN_KINDS | frozenset({MusicTokenKind.EXTENSION})

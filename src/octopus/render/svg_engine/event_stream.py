@@ -40,7 +40,7 @@ def _event_item_elements(
             source_event_index=event.index if event.index >= 0 else None,
             layer="bz-placeholder" if placeholder else "event",
             construct_ids=event.construct_ids, synthetic=placeholder or event.index < 0,
-            notepos_first=event.kind == MusicTokenKind.BARLINE,
+            notepos_first=event.kind == MusicTokenKind.BARLINE and not placeholder,
         ))
 
     glyph = policy.event_glyph_id(layout, item)
