@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from fractions import Fraction
 
 from octopus.normalization.types import MusicEvent
+from octopus.notation import meter_parts, meter_quarter_beats
 from octopus.render.core.layout_types import LayoutEvent
 
 from ...parser.ast import MusicTokenKind
@@ -25,23 +26,21 @@ def first_meter(time_sig: str) -> tuple[int, int] | None:
     try:
         meter = time_sig.split(maxsplit=1)[0]
         numerator_text, denominator_text = meter.split("/", maxsplit=1)
-        numerator = int(numerator_text)
-        denominator = int(denominator_text)
     except (IndexError, ValueError):
         return None
-    return numerator, denominator
+    return meter_parts(numerator_text, denominator_text)
 
 
 def full_measure_beats(time_sig: str) -> Fraction | None:
     """One full measure's length in quarter-note beats, or None if unknown."""
     try:
-        numerator_s, denominator_s = time_sig.split("/")
-        numerator, denominator = int(numerator_s), int(denominator_s)
+        numerator_text, denominator_text = time_sig.split("/")
     except (ValueError, AttributeError):
         return None
-    if denominator == 0:
+    meter = meter_parts(numerator_text, denominator_text)
+    if meter is None:
         return None
-    return Fraction(numerator * 4, denominator)
+    return meter_quarter_beats(*meter)
 
 
 def meter_beat_duration(time_sig: str) -> Fraction:

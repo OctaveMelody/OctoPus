@@ -6,6 +6,7 @@ from fractions import Fraction
 
 from octopus.normalization.source import fraction_to_text as _fraction_to_text
 from octopus.normalization.types import DurationValue
+from octopus.notation import written_duration
 from octopus.parser.ast import (
     MusicToken,
     MusicTokenKind,
@@ -24,10 +25,7 @@ def _music_duration(
         return DurationValue(duration.numerator, duration.denominator, _fraction_to_text(duration))
     if not token.is_duration_bearing:
         return None
-    duration = Fraction(
-        2 ** (token.duration_dots + 1) - 1,
-        2 ** (token.duration_slashes + token.duration_dots),
-    )
+    duration = written_duration(token.duration_dots, token.duration_slashes)
     duration *= tuplet_multiplier
     return DurationValue(duration.numerator, duration.denominator, _fraction_to_text(duration))
 

@@ -8,6 +8,7 @@ from fractions import Fraction
 from itertools import groupby
 
 from ...model.model_normalize import MusicEvent
+from ...notation import written_duration
 from ...parser.ast import MusicTokenKind
 from ..layout_engine.streams import meter_beat_duration
 from ..layout_engine.visibility import is_bz_placeholder_event
@@ -227,11 +228,8 @@ def _grouping_duration(event: MusicEvent) -> Fraction:
     if event.duration is None:
         return Fraction(0, 1)
     duration = Fraction(event.duration.numerator, event.duration.denominator)
-    written_duration = Fraction(
-        2 ** (event.duration_dots + 1) - 1,
-        2 ** (event.duration_slashes + event.duration_dots),
-    )
-    if duration == written_duration and any(":tuplet:" in role for role in event.construct_roles):
+    written = written_duration(event.duration_dots, event.duration_slashes)
+    if duration == written and any(":tuplet:" in role for role in event.construct_roles):
         return duration * Fraction(2, 3)
     return duration
 
