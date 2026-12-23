@@ -27,7 +27,12 @@ from fractions import Fraction
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
-from ...core.layout_widths import INTRINSIC_BAR_GAP
+from ...core.layout_widths import (
+    INTRINSIC_BAR_GAP,
+    INTRINSIC_LONG_STEP,
+    INTRINSIC_PLAIN_STEP,
+    INTRINSIC_SHORT_STEP,
+)
 from ..hidden.hidden_streams import event_duration_fraction
 from .dsb_multiblock_rows import (
     _column_map,
@@ -51,7 +56,7 @@ _SINGLE_BLOCK_CLOSER = 39.6
 _HOOK_LEAD = 9.0
 # Acceptance-level float tolerance (REF comparison family; not GEOMETRY_EPSILON).
 _FLOAT_NOISE_LIMIT = 1e-6
-_HOOK_INTEGER_STEP = 36.0
+_HOOK_INTEGER_STEP = INTRINSIC_LONG_STEP
 # &ykh trailing reserve on the closer of the column holding the mark.
 _YKH_CLOSER_EXTRA = 9.0
 _TERMINAL_REGION = 43.2
@@ -93,11 +98,11 @@ def hook_grid_rejected(
 
 def _base_step(delta: Fraction, dest_integer: bool) -> float:
     if dest_integer:
-        return 27.0
+        return INTRINSIC_PLAIN_STEP
     if delta <= Fraction(1, 2):
-        return 18.0
+        return INTRINSIC_SHORT_STEP
     if delta <= 1:
-        return 27.0
+        return INTRINSIC_PLAIN_STEP
     return 54.0
 
 
@@ -119,7 +124,7 @@ def _chain_step(
     duration = event_duration_fraction(event.event)
     # Sixteenth and eighth destinations keep the substep; longer notes force
     # the integer-class width (c5: 5/ -> 3'/ at b1.5 steps 18).
-    dest_class = 18.0 if duration <= Fraction(1, 2) else 27.0
+    dest_class = INTRINSIC_SHORT_STEP if duration <= Fraction(1, 2) else INTRINSIC_PLAIN_STEP
     step = max(base, dest_class)
     if (
         not dest_integer
@@ -129,7 +134,7 @@ def _chain_step(
         # A pair opening on a sub-beat onset after a full-beat note reserves
         # the integer-class width ([108] c7: 2' -> 5(// steps 27); after a
         # shorter note the chain spacing suffices ([100] c4/c5 keep 18).
-        step = max(step, 27.0)
+        step = max(step, INTRINSIC_PLAIN_STEP)
     if event.event.accidental is not None:
         # A mid-measure accidental widens its step by one reserve; the shared
         # beat position carries the shift to every row snapping in ([100] c3).
@@ -146,10 +151,10 @@ def _pair_close_gap(previous_event: LayoutEvent) -> float:
     """
     duration = event_duration_fraction(previous_event.event)
     if duration <= Fraction(1, 2):
-        return 18.0
+        return INTRINSIC_SHORT_STEP
     if duration < Fraction(3, 2):
-        return 27.0
-    return 36.0
+        return INTRINSIC_PLAIN_STEP
+    return INTRINSIC_LONG_STEP
 
 
 def _is_pair_close(previous: LayoutEvent, event: LayoutEvent) -> bool:
@@ -397,7 +402,7 @@ def _column_positions(
             elif event.event.kind == MusicTokenKind.HIDDEN_REST and index > 0:
                 # Trailing hidden rest: one plain substep after the previous
                 # glyph (Hulunbuir [100] c3: the null after 4#).
-                position = positions[index - 1] + 18.0
+                position = positions[index - 1] + INTRINSIC_SHORT_STEP
             elif _is_pair_close(measure.events[index - 1], event):
                 # The close advances from the pair's opening element by its
                 # source duration-class gap, snapping up to the shared floor-

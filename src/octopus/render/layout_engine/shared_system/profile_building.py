@@ -6,6 +6,11 @@ from dataclasses import dataclass, replace
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent, PageMetrics
+from ...core.layout_widths import (
+    INTRINSIC_LONG_STEP,
+    INTRINSIC_PLAIN_STEP,
+    INTRINSIC_SHORT_STEP,
+)
 from ...core.lyric_text import is_wide
 from ..grid.grid_classifiers import uses_shifted_voice_measure_grid
 from ..grid.shared_grid_policies import uses_single_lyric_compound_grid
@@ -152,18 +157,20 @@ def _build_row_profile(
             if compact_five:
                 if following in rests:
                     if policy.uses_mixed_note_origins:
-                        interval_widths[index] = 36.0 if event.duration_dots else 27.0
+                        interval_widths[index] = (
+                            INTRINSIC_LONG_STEP if event.duration_dots else INTRINSIC_PLAIN_STEP
+                        )
                     else:
                         interval_widths[index] = max(interval_widths[index], 45.0)
                 if any(
                     lyric_gap_by_event.get((later.event.span.start.line, later.event.index), 0) >= 3
                     for later in row[index + 1 : index + 3]
                 ):
-                    interval_widths[index] = max(interval_widths[index], 27.0)
+                    interval_widths[index] = max(interval_widths[index], INTRINSIC_PLAIN_STEP)
             if index > 0 and (shifted or compact):
                 previous = row[index - 1].event
                 if shifted and following == MusicTokenKind.BARLINE and "(" in previous.code:
-                    interval_widths[index] += 18.0
+                    interval_widths[index] += INTRINSIC_SHORT_STEP
                 if previous.kind == MusicTokenKind.BARLINE and (
                     following != MusicTokenKind.EXTENSION
                     or sum(i.event.kind == MusicTokenKind.BARLINE for i in row[index + 1 :]) >= 2
@@ -178,7 +185,7 @@ def _build_row_profile(
             and index + 2 < len(row)
             and row[index + 2].event.kind == MusicTokenKind.BARLINE
         ):
-            interval_widths[index + 1] += 18.0
+            interval_widths[index + 1] += INTRINSIC_SHORT_STEP
             punctuation_indices.add(index + 1)
 
     for index in range(len(interval_widths)):
@@ -191,7 +198,7 @@ def _build_row_profile(
             and "~" in row[index].event.code
             and row[index + 1].event.duration_slashes == 2
             and row[index + 2].event.kind == MusicTokenKind.BARLINE
-            and interval_widths[index] == 18.0
+            and interval_widths[index] == INTRINSIC_SHORT_STEP
         ):
             interval_widths[index] += 9.0
             if aligned_punctuation_transfer >= 9.0:
@@ -235,12 +242,12 @@ def _build_row_profile(
             has_fullwidth_trailing_punctuation(texts)
         ):
             if dual:
-                aligned_punctuation_transfer += 18.0
+                aligned_punctuation_transfer += INTRINSIC_SHORT_STEP
             elif not (
                 policy.uses_parallel_two_voice_lyric_grid
                 or policy.uses_compound_aligned_two_voice_lyric_grid
             ):
-                interval_widths[index] += 18.0
+                interval_widths[index] += INTRINSIC_SHORT_STEP
                 punctuation_indices.add(index)
         if (
             texts

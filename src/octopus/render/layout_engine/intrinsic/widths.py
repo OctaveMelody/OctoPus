@@ -14,7 +14,7 @@ from ...core.layout_widths import (
     INTRINSIC_PLAIN_STEP,
     INTRINSIC_SHORT_STEP,
 )
-from ...core.lyric_text import wide_count
+from ...core.lyric_text import CJK_TRAILING_PUNCTUATION, wide_count
 from ...core.source_timing import duration_marker_in_event
 
 SHORT_STEP = INTRINSIC_SHORT_STEP
@@ -50,7 +50,7 @@ class IntrinsicWidthContext:
     shares_barline_columns: bool = False
 
 def _lyric_counts(text: str) -> tuple[str, int, int]:
-    text = text.rstrip("，。！？、；：")
+    text = text.rstrip(CJK_TRAILING_PUNCTUATION)
     wide = wide_count(text, ignore_space=True)
     return text, sum(c.isascii() for c in text), wide
 

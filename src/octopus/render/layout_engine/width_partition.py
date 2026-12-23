@@ -11,6 +11,7 @@ from octopus.normalization.types import MusicEvent
 
 from ...parser.ast import MusicTokenKind
 from ..core.layout_types import GEOMETRY_EPSILON
+from ..core.layout_widths import INTRINSIC_SHORT_STEP
 
 
 def partition_shared_measure_widths(
@@ -88,7 +89,7 @@ def partition_shared_measure_widths_by_partial_boundaries(
             if remaining < -GEOMETRY_EPSILON:
                 return None
             for i in reversed(range(len(replacement))):
-                addition = min(18.0, remaining)
+                addition = min(INTRINSIC_SHORT_STEP, remaining)
                 replacement[i] += addition
                 remaining -= addition
                 if remaining <= GEOMETRY_EPSILON:

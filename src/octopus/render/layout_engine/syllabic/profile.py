@@ -7,7 +7,7 @@ from dataclasses import replace
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON
-from ...core.layout_widths import BZ_OVERLAY_CLEARANCE
+from ...core.layout_widths import BZ_OVERLAY_CLEARANCE, INTRINSIC_SHORT_STEP
 from ...core.lyric_text import CJK_TRAILING_PUNCTUATION, wide_count
 from ..dotted import dotted_reserves as dotted
 from ..dotted.dotted_classifiers import hidden_sentinel_dotted_terminal_reserve_indices
@@ -87,7 +87,7 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
     if correction is not None:
         release, target, onset = resolve_source_event_key_indices(row, correction)
         widths = reserves.allocate(
-            widths, terminal, retain={release: 18.0}, add={target: 3.6, onset: 9.0},
+            widths, terminal, retain={release: INTRINSIC_SHORT_STEP}, add={target: 3.6, onset: 9.0},
         ).interval_widths
     add(dotted.dual_verse_middle_bar_reserve_index(row, lyrics), 1.8)
     add(dotted.lyric_deferred_hook_terminal_transfer_index(row, lyrics), release=9.0)
@@ -124,7 +124,9 @@ def _build_base_syllabic_profile(
                 if wide_count(text.rstrip(CJK_TRAILING_PUNCTUATION + ",")) >= 2
             ]
             if long_texts:
-                punctuated = any(text.endswith(tuple("，。！？、；：")) for text in long_texts)
+                punctuated = any(
+                    text.endswith(tuple(CJK_TRAILING_PUNCTUATION)) for text in long_texts
+                )
                 reserve = min(20.0 if punctuated else 10.0, remaining)
                 widths[index] += reserve
                 remaining -= reserve
@@ -202,8 +204,8 @@ def _build_base_syllabic_profile(
                 "(" in row[i].event.code and row[i + 1].event.kind == MusicTokenKind.EXTENSION
                 and ")" in row[i + 2].event.code
             ):
-                widths[i] -= 18.0
-                widths[i + 1] -= 18.0
+                widths[i] -= INTRINSIC_SHORT_STEP
+                widths[i + 1] -= INTRINSIC_SHORT_STEP
                 break
     return (
         replace(profile, interval_widths=tuple(widths)),
