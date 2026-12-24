@@ -23,6 +23,10 @@ def single_source_line(row: Sequence[LayoutEvent]) -> bool:
     return len({item.event.span.start.line for item in row}) == 1
 
 
+def _first_event(row: Sequence[LayoutEvent]) -> LayoutEvent:
+    return next(iter(row))
+
+
 def tie_role_ids(item: LayoutEvent, position: str) -> frozenset[str]:
     return frozenset(
         role.rsplit(":", 1)[0]
@@ -52,7 +56,9 @@ def _dotted_cadence(row: Sequence[LayoutEvent]) -> bool:
 
 def _three_bars(row: Sequence[LayoutEvent], bars: tuple[int, int, int]) -> bool:
     return (
-        row[-1].event.code == "|"
+        bool(row)
+        and row[-1].event.kind == MusicTokenKind.BARLINE
+        and row[-1].event.code == "|"
         and single_source_line(row)
         and tuple(i for i, e in enumerate(row) if e.event.kind == MusicTokenKind.BARLINE) == bars
         and measure_durations(row) == (4, 4, 4)
@@ -118,10 +124,11 @@ def dotted_second_ending_release(
     """Keep separate widths for the decorated note and the bracketed sentinel."""
     if (
         first_meter(time_sig) != (2, 4)
-        or len(row) != 47
+        or not row
         or not single_source_line(row)
         or row_barline_indices(row) != [3, 7, 10, 14, 18, 21, 24, 28, 32, 35, 38, 42, 46]
         or measure_durations(row) != (2,) * 13
+        or row[-1].event.kind != MusicTokenKind.BARLINE
         or row[-1].event.code != "|]/"
         or not _ending_cadence(row)
     ):
@@ -217,9 +224,12 @@ def second_ending_dotted_lyric_reserve_indices(
     row: Sequence[LayoutEvent],
     lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
 ) -> tuple[int, ...]:
+    if not row:
+        return ()
+    opener = _first_event(row)
     if (
-        len(row) != 38
-        or row[0].event.code != "|n['2'"
+        opener.event.code != "|n['2'"
+        or row[-1].event.kind != MusicTokenKind.BARLINE
         or row[-1].event.code != "|]/"
         or not single_source_line(row)
         or row_barline_indices(row) != [0, 10, 16, 26, 37]
@@ -255,9 +265,9 @@ def lyric_deferred_hook_terminal_transfer_index(
     row: Sequence[LayoutEvent],
     lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
 ) -> int | None:
-    if len(row) != 33 or not _three_bars(row, (12, 22, 32)):
+    if not row or not _three_bars(row, (12, 22, 32)):
         return None
-    if "zkh" not in row[0].event.code:
+    if "zkh" not in _first_event(row).event.code:
         return None
     lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)
     if (
@@ -297,7 +307,7 @@ def dual_verse_middle_bar_reserve_index(
     lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
 ) -> int | None:
     bars = (10, 20, 30)
-    if len(row) != 31 or not _three_bars(row, bars):
+    if not row or not _three_bars(row, bars):
         return None
     lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)
     if max((len(texts) for texts in lyric_profiles), default=0) != 2 or not any(
@@ -315,7 +325,7 @@ def single_verse_cross_bar_dotted_reserve_indices(
 ) -> tuple[int, ...]:
     """Return the two dotted intervals owned by a cross-bar single-verse row."""
 
-    if len(row) != 31 or not _three_bars(row, (10, 22, 30)):
+    if not row or not _three_bars(row, (10, 22, 30)):
         return ()
 
     lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)
