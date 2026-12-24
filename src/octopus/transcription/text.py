@@ -17,7 +17,13 @@ from xml.etree import ElementTree
 
 from PIL import Image, ImageOps
 
-from .components import Box, Component, connected_components, normalize_recognition_contrast
+from .components import (
+    Box,
+    BoxGeometry,
+    Component,
+    connected_components,
+    normalize_recognition_contrast,
+)
 from .ocr_profiles import rapidocr_params
 from .raster import vertical_bend
 
@@ -26,7 +32,7 @@ MIN_TEXT_SPAN_CONFIDENCE = 0.72
 
 
 @dataclass(frozen=True, slots=True)
-class TextSpan:
+class TextSpan(BoxGeometry):
     text: str
     box: Box
     confidence: float
@@ -37,14 +43,6 @@ class TextSpan:
     @property
     def center_x(self) -> float:
         return (self.box[0] + self.box[2]) / 2
-
-    @property
-    def center_y(self) -> float:
-        return (self.box[1] + self.box[3]) / 2
-
-    @property
-    def height(self) -> int:
-        return self.box[3] - self.box[1]
 
 
 @dataclass(frozen=True, slots=True)

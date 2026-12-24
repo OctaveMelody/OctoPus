@@ -9,14 +9,11 @@ from PIL import Image
 Box = tuple[int, int, int, int]
 
 
-@dataclass(frozen=True, slots=True)
-class Component:
-    box: Box
-    area: int
+class BoxGeometry:
+    """Shared vertical box geometry for raster components and text spans."""
 
-    @property
-    def width(self) -> int:
-        return self.box[2] - self.box[0]
+    box: Box
+    __slots__ = ()
 
     @property
     def height(self) -> int:
@@ -25,6 +22,16 @@ class Component:
     @property
     def center_y(self) -> float:
         return (self.box[1] + self.box[3]) / 2
+
+
+@dataclass(frozen=True, slots=True)
+class Component(BoxGeometry):
+    box: Box
+    area: int
+
+    @property
+    def width(self) -> int:
+        return self.box[2] - self.box[0]
 
 
 def _percentile_bin(histogram: list[int], population: int, percentile: float) -> int:
