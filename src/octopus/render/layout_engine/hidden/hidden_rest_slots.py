@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fractions import Fraction
 from itertools import accumulate, pairwise
+from typing import Any
 
 from ....normalization.types import MusicEvent, SystemModel, VoiceModel
 from ....parser.ast import MusicTokenKind
@@ -151,9 +152,12 @@ def _needs_hidden_rest_for_sustain_alignment(
         return False
     longest = max(siblings)
     peers = siblings[longest]
+    measure_meter = _resolved_measure_meter(
+        measures, idx, time_sig, system, groups[0].rows
+    )
     if longest - _measure_duration(current) != 1:
         return idx > 0 and any(
-            _held_notes_align_against_syncopated_opening(current, e, time_sig)
+            _held_notes_align_against_syncopated_opening(current, e, measure_meter)
             or _has_terminal_held_prefix_and_slashed_sibling_tail(current, e, previous)
             for e in peers
         )
@@ -203,6 +207,36 @@ def _held_notes_align_against_syncopated_opening(
         and _measure_duration(current) == _measure_duration(sibling) == measure_length
         and any(start < beat < end for start, end in pairwise(ends[:-1]))
     )
+
+
+def _inline_meter(code: str) -> str | None:
+    value = code.partition("'p:")[2].partition("'")[0]
+    return value if value and first_meter(value) is not None else None
+
+
+def _resolved_measure_meter(
+    measures: list[tuple[_Events, MusicEvent]],
+    idx: int,
+    time_sig: str,
+    system: SystemModel,
+    addresses: tuple[Any, ...],
+) -> str:
+    """Resolve the meter at the target measure from prior inline barline labels."""
+    meter = time_sig
+    row_measures: list[list[tuple[_Events, MusicEvent]]] = [list(measures)]
+    for address in addresses:
+        sibling = next((v for v in system.voices if v.voice == address.voice), None)
+        if sibling is not None:
+            row_measures.append(_source_measures(sibling, address.source_line))
+    for measure_index in range(idx):
+        for row_measure in row_measures:
+            if measure_index >= len(row_measure):
+                continue
+            barline = row_measure[measure_index][1].code or ""
+            inline = _inline_meter(barline)
+            if inline is not None:
+                meter = inline
+    return meter
 
 
 def _opening_measure_has_spare_slot(
