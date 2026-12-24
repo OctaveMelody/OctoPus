@@ -73,16 +73,15 @@ def dotted_temporary_meter_reserve(
 ) -> DottedTemporaryMeterReserve | None:
     """Admit the unique 4/4 row with an internal 2/4 meter transition."""
 
+    bars = row_barline_indices(row)
     if (
         first_meter(time_sig) != (4, 4)
-        or len(row) != 34
         or not single_source_line(row)
-        or row_barline_indices(row) != [8, 13, 23, 33]
         or measure_durations(row) != (Fraction(4), Fraction(2), Fraction(4), Fraction(4))
         or row[-1].event.code != "|"
         or sum(i.event.code.count("'p:") for i in row) != 2
-        or row[8].event.code != "|'p:2/4'"
-        or row[13].event.code != "|z'p:4/4'"
+        or row[bars[0]].event.code != "|'p:2/4'"
+        or row[bars[1]].event.code != "|z'p:4/4'"
     ):
         return None
 
@@ -96,27 +95,28 @@ def dotted_temporary_meter_reserve(
     if not _dotted_cadence(row):
         return None
 
-    temporary_closer = row[9].event
+    temporary_closer = row[bars[0] + 1].event
     if not (
         temporary_closer.kind == note
         and event_duration_fraction(temporary_closer) == Fraction(1)
         and "ykh" in temporary_closer.code
-        and has_tie_role(row[9], "end")
+        and has_tie_role(row[bars[0] + 1], "end")
     ):
         return None
+    restored_note = row[bars[2] - 1]
     if not (
-        row[22].event.kind == note
-        and event_duration_fraction(row[22].event) == Fraction(1, 4)
-        and row[22].event.duration_slashes == 2
-        and row[22].event.duration_dots == 0
+        restored_note.event.kind == note
+        and event_duration_fraction(restored_note.event) == Fraction(1, 4)
+        and restored_note.event.duration_slashes == 2
+        and restored_note.event.duration_dots == 0
     ):
         return None
 
     return DottedTemporaryMeterReserve(
-        retentions=(SourceIntervalRetention(source_event_key(row[13]), 52.2, 43.2),),
+        retentions=(SourceIntervalRetention(source_event_key(row[bars[1]]), 52.2, 43.2),),
         additions=(
-            SourceIntervalAdjustment(source_event_key(row[9]), 27.0, 36.0),
-            SourceIntervalAdjustment(source_event_key(row[22]), 23.4, 25.2),
+            SourceIntervalAdjustment(source_event_key(row[bars[0] + 1]), 27.0, 36.0),
+            SourceIntervalAdjustment(source_event_key(restored_note), 23.4, 25.2),
         ),
         expected_denominator=862.8,
         final_denominator=864.6,
