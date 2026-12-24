@@ -8,7 +8,12 @@ from dataclasses import replace
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
 from ..dotted.dotted_policy_types import SourceIntervalRetention
-from ..dotted.dotted_reserves import _bracket, _ending_cadence, _ending_sentinel
+from ..dotted.dotted_reserves import (
+    _bracket,
+    _ending_cadence,
+    _ending_sentinel,
+    single_source_line,
+)
 from ..keys import resolve_source_event_key_indices, source_event_key
 from ..profiles import LegacyIntrinsicProfile
 from ..reserves.interval_reserves import allocate, cap_interval
@@ -36,7 +41,7 @@ def leading_first_ending_hidden_sentinel_release(
     if (
         first_meter(time_sig) != (2, 4)
         or len(row) < 3
-        or len({item.event.span.start.line for item in row}) != 1
+        or not single_source_line(row)
         or row[0].event.kind != MusicTokenKind.BARLINE
         or not _bracket(row[0], "start")
         or measure_durations(row) != (0,) + (2,) * 12
@@ -68,7 +73,7 @@ def repeated_hidden_pickup_releases(
     if (
         first_meter(time_sig) != (2, 4)
         or not row
-        or len({item.event.span.start.line for item in row}) != 1
+        or not single_source_line(row)
         or row[-1].event.code != "|"
     ):
         return ()

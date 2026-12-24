@@ -8,6 +8,7 @@ from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..keys import SourceEventKey, source_event_key
 from ..shared_measure.slicing import row_barline_indices
+from .dotted_reserves import single_source_line, tie_role_ids
 
 _SOUNDED = {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
 
@@ -24,7 +25,7 @@ def hidden_sentinel_dotted_terminal_reserve_indices(
     if (
         len(row) < 4
         or row[-1].event.kind != MusicTokenKind.BARLINE
-        or len({item.event.span.start.line for item in row}) != 1
+        or not single_source_line(row)
     ):
         return None
 
@@ -44,26 +45,21 @@ def hidden_sentinel_dotted_terminal_reserve_indices(
             )
         )
 
-    def roles(item: LayoutEvent, role: str) -> set[str]:
-        return {
-            value.rsplit(":", 1)[0]
-            for value in item.event.construct_roles
-            if ":tie:" in value and value.endswith(f":{role}")
-        }
-
     sentinel = sentinels[0]
     release_index, transfer_index = sentinel + 1, sentinel + 2
     if transfer_index >= len(row):
         return None
     release, transfer = row[release_index], row[transfer_index]
-    tie_ids = roles(transfer, "start")
+    tie_ids = tie_role_ids(transfer, "start")
     if (
         release.event.kind not in _SOUNDED
         or transfer.event.kind not in _SOUNDED
         or not tie_ids
         or not has_lyric(release)
         or not has_lyric(transfer)
-        or not any(tie_ids & roles(item, "end") for item in row[transfer_index + 1 :])
+        or not any(
+            tie_ids & tie_role_ids(item, "end") for item in row[transfer_index + 1 :]
+        )
     ):
         return None
 
@@ -72,10 +68,10 @@ def hidden_sentinel_dotted_terminal_reserve_indices(
         index
         for index in range(last_measure_start, bars[-1])
         if row[index].event.duration_dots > 0
-        and roles(row[index], "start")
+        and tie_role_ids(row[index], "start")
         and has_lyric(row[index])
         and any(
-            roles(row[index], "start") & roles(later, "end")
+            tie_role_ids(row[index], "start") & tie_role_ids(later, "end")
             for later in row[index + 1 : bars[-1]]
         )
     ]

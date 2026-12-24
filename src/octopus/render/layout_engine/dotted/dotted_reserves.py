@@ -11,16 +11,28 @@ from ..hidden.hidden_streams import event_duration_fraction
 from ..keys import source_event_key
 from ..rows.row_signatures import has_single_verse, row_event_onsets, row_lyric_profiles
 from ..shared_measure.slicing import row_barline_indices
-from ..signatures import (
-    construct_role_signature,
-    measure_durations,
-    terminal_signature,
-)
+from ..signatures import measure_durations, terminal_signature
 from ..streams import first_meter
 from .dotted_policy_types import (
     DottedSecondEndingRelease,
     SourceIntervalRetention,
 )
+
+
+def single_source_line(row: Sequence[LayoutEvent]) -> bool:
+    return len({item.event.span.start.line for item in row}) == 1
+
+
+def tie_role_ids(item: LayoutEvent, position: str) -> frozenset[str]:
+    return frozenset(
+        role.rsplit(":", 1)[0]
+        for role in item.event.construct_roles
+        if ":tie:" in role and role.endswith(":" + position)
+    )
+
+
+def has_tie_role(item: LayoutEvent, position: str) -> bool:
+    return bool(tie_role_ids(item, position))
 
 
 def _dotted_cadence(row: Sequence[LayoutEvent]) -> bool:
@@ -41,7 +53,7 @@ def _dotted_cadence(row: Sequence[LayoutEvent]) -> bool:
 def _three_bars(row: Sequence[LayoutEvent], bars: tuple[int, int, int]) -> bool:
     return (
         row[-1].event.code == "|"
-        and len({i.event.span.start.line for i in row}) == 1
+        and single_source_line(row)
         and tuple(i for i, e in enumerate(row) if e.event.kind == MusicTokenKind.BARLINE) == bars
         and measure_durations(row) == (4, 4, 4)
     )
@@ -81,7 +93,7 @@ def _ending_sentinel(row: Sequence[LayoutEvent]) -> int | None:
         if item.event.kind == MusicTokenKind.HIDDEN_REST
         and event_duration_fraction(item.event) == 0
         and _bracket(item, "inside")
-        and "tie:end" in construct_role_signature(row[i - 1])
+        and has_tie_role(row[i - 1], "end")
         and row[i + 1].event.kind == MusicTokenKind.NOTE
         and "zkh" in row[i + 1].event.decorations
     ]
@@ -107,7 +119,7 @@ def dotted_second_ending_release(
     if (
         first_meter(time_sig) != (2, 4)
         or len(row) != 47
-        or len({item.event.span.start.line for item in row}) != 1
+        or not single_source_line(row)
         or row_barline_indices(row) != [3, 7, 10, 14, 18, 21, 24, 28, 32, 35, 38, 42, 46]
         or measure_durations(row) != (2,) * 13
         or row[-1].event.code != "|]/"
@@ -173,7 +185,7 @@ def lyric_owned_hidden_sentinel_reserve_index(
     if (
         len(row) != 44
         or row[-1].event.code != "|]/"
-        or len({item.event.span.start.line for item in row}) != 1
+        or not single_source_line(row)
         or measure_durations(row) != (Fraction(2),) * 14
     ):
         return None
@@ -209,7 +221,7 @@ def second_ending_dotted_lyric_reserve_indices(
         len(row) != 38
         or row[0].event.code != "|n['2'"
         or row[-1].event.code != "|]/"
-        or len({item.event.span.start.line for item in row}) != 1
+        or not single_source_line(row)
         or row_barline_indices(row) != [0, 10, 16, 26, 37]
         or measure_durations(row) != (0, 4, 4, 4, 4)
     ):
@@ -350,10 +362,13 @@ def dotted_cross_row_entry_reserve_indices(
 
 __all__ = [
     "dotted_cross_row_entry_reserve_indices",
+    "has_tie_role",
     "dotted_second_ending_release",
     "dual_verse_middle_bar_reserve_index",
     "lyric_deferred_hook_terminal_transfer_index",
     "lyric_owned_hidden_sentinel_reserve_index",
     "second_ending_dotted_lyric_reserve_indices",
+    "single_source_line",
     "single_verse_cross_bar_dotted_reserve_indices",
+    "tie_role_ids",
 ]

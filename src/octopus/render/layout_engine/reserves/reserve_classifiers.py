@@ -7,7 +7,9 @@ from fractions import Fraction
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
+from ..dotted.dotted_reserves import has_tie_role, single_source_line
 from ..hidden.hidden_streams import event_duration_fraction
+from ..shared_measure.slicing import row_barline_indices
 from ..streams import first_meter
 
 
@@ -24,15 +26,11 @@ def subdivided_tie_followup_release_index(
     if (
         not row
         or row[-1].event.code != "|"
-        or len({item.event.span.start.line for item in row}) != 1
+        or not single_source_line(row)
     ):
         return None
 
-    bar_indices = tuple(
-        index
-        for index, item in enumerate(row)
-        if item.event.kind == MusicTokenKind.BARLINE
-    )
+    bar_indices = row_barline_indices(row)
     if len(bar_indices) != 12:
         return None
 
@@ -78,7 +76,7 @@ def decorated_post_rest_prebar_release_indices(
         first_meter(time_sig) != (2, 4)
         or not row
         or row[-1].event.code not in {"|", "|]", "|]/"}
-        or len({item.event.span.start.line for item in row}) != 1
+        or not single_source_line(row)
     ):
         return ()
     sounded = {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
@@ -125,14 +123,8 @@ def four_beat_leading_tied_pickup_reserves(
             Fraction(3, 2),
             Fraction(1, 2),
         )
-        or not any(
-            ":tie:" in role and role.endswith(":start")
-            for role in row[2].event.construct_roles
-        )
-        or not any(
-            ":tie:" in role and role.endswith(":end")
-            for role in row[3].event.construct_roles
-        )
+        or not has_tie_role(row[2], "start")
+        or not has_tie_role(row[3], "end")
     ):
         return {}
     return {2: 3.6, 4: 9.0}
@@ -152,14 +144,8 @@ def four_beat_leading_dotted_tie_reserve_index(
         or event_duration_fraction(row[0].event) != Fraction(1, 4)
         or event_duration_fraction(row[1].event) != Fraction(3, 4)
         or event_duration_fraction(row[2].event) != Fraction(1, 2)
-        or not any(
-            ":tie:" in role and role.endswith(":start")
-            for role in row[1].event.construct_roles
-        )
-        or not any(
-            ":tie:" in role and role.endswith(":end")
-            for role in row[2].event.construct_roles
-        )
+        or not has_tie_role(row[1], "start")
+        or not has_tie_role(row[2], "end")
     ):
         return None
     return 1

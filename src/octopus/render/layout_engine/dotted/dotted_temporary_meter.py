@@ -12,16 +12,14 @@ from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction
 from ..keys import source_event_key
 from ..rows.row_signatures import row_lyric_profiles
-from ..signatures import (
-    construct_role_signature,
-    measure_durations,
-)
+from ..shared_measure.slicing import row_barline_indices
+from ..signatures import measure_durations
 from ..streams import first_meter
 from .dotted_policy_types import (
     SourceIntervalAdjustment,
     SourceIntervalRetention,
 )
-from .dotted_reserves import _dotted_cadence
+from .dotted_reserves import _dotted_cadence, has_tie_role, single_source_line
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,11 +76,8 @@ def dotted_temporary_meter_reserve(
     if (
         first_meter(time_sig) != (4, 4)
         or len(row) != 34
-        or len({item.event.span.start.line for item in row}) != 1
-        or tuple(
-            index for index, item in enumerate(row) if item.event.kind == MusicTokenKind.BARLINE
-        )
-        != (8, 13, 23, 33)
+        or not single_source_line(row)
+        or row_barline_indices(row) != [8, 13, 23, 33]
         or measure_durations(row) != (Fraction(4), Fraction(2), Fraction(4), Fraction(4))
         or row[-1].event.code != "|"
         or sum(i.event.code.count("'p:") for i in row) != 2
@@ -106,7 +101,7 @@ def dotted_temporary_meter_reserve(
         temporary_closer.kind == note
         and event_duration_fraction(temporary_closer) == Fraction(1)
         and "ykh" in temporary_closer.code
-        and "tie:end" in construct_role_signature(row[9])
+        and has_tie_role(row[9], "end")
     ):
         return None
     if not (
@@ -140,12 +135,8 @@ def restored_meter_borrowed_cursor_indices(
         or len(row) <= 34
         or tuple(event_duration_fraction(item.event) for item in row[:3])
         != (Fraction(1, 4), Fraction(3, 4), Fraction(1, 2))
-        or not any(
-            ":tie:" in role and role.endswith(":start") for role in row[1].event.construct_roles
-        )
-        or not any(
-            ":tie:" in role and role.endswith(":end") for role in row[2].event.construct_roles
-        )
+        or not has_tie_role(row[1], "start")
+        or not has_tie_role(row[2], "end")
     ):
         return frozenset()
     temporary = tuple(index for index, item in enumerate(row) if "'p:2/4'" in item.event.code)
