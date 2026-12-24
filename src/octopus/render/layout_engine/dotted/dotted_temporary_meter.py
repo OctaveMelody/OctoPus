@@ -128,15 +128,25 @@ def restored_meter_borrowed_cursor_indices(
     *,
     time_sig: str,
 ) -> frozenset[int]:
-    """Return restored-meter events that still carry the temporary borrowed reserve."""
+    """Return restored-meter events that still carry the temporary borrowed reserve.
 
+    Admission is the leading dotted tied pickup in four-four that borrows across
+    a row's single temporary 2/4 excursion, followed by the restored-meter marker:
+    the row opens with a note, a dotted tied pair (tie start then tie end), and
+    exactly one internal 2/4 marker before exactly one 4/4 restoration. The
+    borrowed reserve then expires after three beats or at the next barline.
+    """
+
+    prefix = row[:3]
+    if len(prefix) != 3:
+        return frozenset()
+    _, tie_start, tie_end = prefix
     if (
         first_meter(time_sig) != (4, 4)
-        or len(row) <= 34
-        or tuple(event_duration_fraction(item.event) for item in row[:3])
+        or tuple(event_duration_fraction(item.event) for item in prefix)
         != (Fraction(1, 4), Fraction(3, 4), Fraction(1, 2))
-        or not has_tie_role(row[1], "start")
-        or not has_tie_role(row[2], "end")
+        or not has_tie_role(tie_start, "start")
+        or not has_tie_role(tie_end, "end")
     ):
         return frozenset()
     temporary = tuple(index for index, item in enumerate(row) if "'p:2/4'" in item.event.code)
