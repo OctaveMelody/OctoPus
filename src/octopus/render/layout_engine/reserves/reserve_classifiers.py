@@ -137,15 +137,17 @@ def four_beat_leading_dotted_tie_reserve_index(
 ) -> int | None:
     """Return the reserve owner for a leading dotted tied pickup."""
 
+    prefix = row[:3]
+    if len(prefix) != 3:
+        return None
+    _, tie_start, tie_end = prefix
     if (
         first_meter(time_sig) != (4, 4)
-        or len(row) < 36
-        or sum(item.event.kind == MusicTokenKind.BARLINE for item in row) < 4
-        or event_duration_fraction(row[0].event) != Fraction(1, 4)
-        or event_duration_fraction(row[1].event) != Fraction(3, 4)
-        or event_duration_fraction(row[2].event) != Fraction(1, 2)
-        or not has_tie_role(row[1], "start")
-        or not has_tie_role(row[2], "end")
+        or len(row_barline_indices(row)) < 4
+        or tuple(event_duration_fraction(item.event) for item in prefix)
+        != (Fraction(1, 4), Fraction(3, 4), Fraction(1, 2))
+        or not has_tie_role(tie_start, "start")
+        or not has_tie_role(tie_end, "end")
     ):
         return None
     return 1
