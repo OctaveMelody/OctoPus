@@ -104,16 +104,26 @@ def four_beat_leading_tied_pickup_reserves(
     *,
     time_sig: str,
 ) -> dict[int, float]:
-    """Return prefix reserves transferred from a sparse row's terminal owner."""
+    """Return prefix reserves transferred from a sparse row's terminal owner.
 
+    Admission reads visible facts: four-four, exactly three barlines with the
+    closing barline as the row's final event, the opening measure running the
+    tied pickup duration figure, and that tie spanning the figure's second
+    and third events.
+    """
+
+    bars = tuple(
+        index for index, item in enumerate(row) if item.event.kind == MusicTokenKind.BARLINE
+    )
+    prefix = row[:7]
+    if len(prefix) != 7:
+        return {}
+    _, _, tie_start, tie_end, *_ = prefix
     if (
         first_meter(time_sig) != (4, 4)
-        or len(row) != 25
-        or tuple(
-            index for index, item in enumerate(row) if item.event.kind == MusicTokenKind.BARLINE
-        )
-        != (7, 18, 24)
-        or tuple(event_duration_fraction(item.event) for item in row[:7])
+        or bars != (7, 18, 24)
+        or row[-1].event.kind != MusicTokenKind.BARLINE
+        or tuple(event_duration_fraction(item.event) for item in prefix)
         != (
             Fraction(1, 2),
             Fraction(1, 4),
@@ -123,8 +133,8 @@ def four_beat_leading_tied_pickup_reserves(
             Fraction(3, 2),
             Fraction(1, 2),
         )
-        or not has_tie_role(row[2], "start")
-        or not has_tie_role(row[3], "end")
+        or not has_tie_role(tie_start, "start")
+        or not has_tie_role(tie_end, "end")
     ):
         return {}
     return {2: 3.6, 4: 9.0}
