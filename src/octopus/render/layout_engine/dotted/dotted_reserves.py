@@ -336,28 +336,35 @@ def dotted_cross_row_entry_reserve_indices(
     row: Sequence[LayoutEvent],
     lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
 ) -> tuple[int, ...]:
-    """Return lyric, boundary, and hook reserves for a dotted cross-row entry."""
+    """Return lyric, boundary, and hook reserves for a dotted cross-row entry.
 
-    if (
-        len(row) != 30
-        or not _three_bars(row, (10, 15, 29))
-        or "rit" not in row[4].event.decorations
-        or "zkh" not in row[16].event.decorations
-    ):
+    The row shape is derived, not counted: ``_three_bars`` pins three barlines
+    with the closing barline as the row's final event. The ritardando is held
+    two events before the leading dotted entry, the hook opener is the first
+    event after the middle barline, and the boundary owner is that barline.
+    """
+
+    if not row or not _three_bars(row, (10, 15, 29)):
+        return ()
+    bars = row_barline_indices(row)
+    owners = _dotted_eighths(row)
+    if owners != (6, 24) or not _at_dotted_onsets(row, owners, (2, 10)):
         return ()
 
     lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)
     if (
         not has_single_verse(lyric_profiles)
-        or not any(lyric_profiles[6])
-        or lyric_profiles[24] != ("",)
+        or not any(lyric_profiles[owners[0]])
+        or lyric_profiles[owners[1]] != ("",)
     ):
         return ()
 
-    owners = _dotted_eighths(row)
-    if owners != (6, 24) or not _at_dotted_onsets(row, owners, (2, 10)):
+    if (
+        "rit" not in row[owners[0] - 2].event.decorations
+        or "zkh" not in row[bars[1] + 1].event.decorations
+    ):
         return ()
-    return owners[0], 15, owners[1]
+    return owners[0], bars[1], owners[1]
 
 
 __all__ = [
