@@ -24,7 +24,8 @@ from ..reserves import interval_reserves as reserves
 from ..reserves.compound_reserves import apply_compound_beat_boundary_reserves
 from ..reserves.reserve_classifiers import subdivided_tie_followup_release_index
 from ..rows.row_signatures import row_lyric_profiles
-from ..streams import uses_compound_meter
+from ..signatures import measure_durations
+from ..streams import first_meter, uses_compound_meter
 from .models import SyllabicProfileState, SyllabicRowRequest
 
 
@@ -76,15 +77,27 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
             if release:
                 terminal = change.terminal_reserve
 
-    add(dotted.lyric_owned_hidden_sentinel_reserve_index(row, lyrics))
-    add(dotted.second_ending_dotted_lyric_reserve_indices(row, lyrics))
-    add(dotted.single_verse_cross_bar_dotted_reserve_indices(row, lyrics))
-    add(dotted_lyric_terminal_release_indices(row, lyrics), release=9.0)
-    transfer = lyricless_dotted_terminal_transfer(row, lyrics)
-    if transfer is not None:
-        owners = resolve_source_event_key_indices(row, transfer)
-        add(owners, release=9.0 * len(set(owners)))
-    add(dotted.dotted_cross_row_entry_reserve_indices(row, lyrics))
+    # Shared voices already own their onset columns. Never widen them locally.
+    solo = not request.shared_voices and not request.bz_spill_placeholder_positions
+    if solo and first_meter(meter) == (2, 4):
+        add(dotted.lyric_owned_hidden_sentinel_reserve_index(row, lyrics))
+    if (solo and first_meter(meter) == (4, 4) and any(i.event.duration_dots for i in row)
+            and not any(i.block or "'p:" in i.event.code for i in row)):
+        if row[-1].event.code == "|]/":
+            add(dotted.second_ending_dotted_lyric_reserve_indices(row, lyrics))
+        elif row[-1].event.code == "|" and measure_durations(row) == (4, 4, 4):
+            transfer = lyricless_dotted_terminal_transfer(row, lyrics)
+            if transfer is not None and terminal >= 18.0:
+                add(resolve_source_event_key_indices(row, transfer), release=18.0)
+            elif terminal >= 9.0 and (sung := dotted_lyric_terminal_release_indices(row, lyrics)):
+                add(sung, release=9.0)
+            elif terminal >= 9.0 and (
+                hook := dotted.lyric_deferred_hook_terminal_transfer_index(row, lyrics)
+            ) is not None:
+                add(hook, release=9.0)
+            else:
+                add(dotted.single_verse_cross_bar_dotted_reserve_indices(row, lyrics))
+                add(dotted.dotted_cross_row_entry_reserve_indices(row, lyrics))
     correction = hidden_sentinel_dotted_terminal_reserve_indices(row, lyrics)
     if correction is not None:
         release, target, onset = resolve_source_event_key_indices(row, correction)
@@ -92,7 +105,6 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
             widths, terminal, retain={release: INTRINSIC_SHORT_STEP}, add={target: 3.6, onset: 9.0},
         ).interval_widths
     add(dotted.dual_verse_middle_bar_reserve_index(row, lyrics), 1.8)
-    add(dotted.lyric_deferred_hook_terminal_transfer_index(row, lyrics), release=9.0)
 
     profile = replace(profile, interval_widths=widths, terminal_width=terminal)
     return SyllabicProfileState(

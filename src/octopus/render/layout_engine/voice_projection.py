@@ -57,7 +57,7 @@ def _justify_voice_rows(
             request = SyllabicRowRequest(
                 row, metrics, left, right, lyrics, requested_scale=None, ragged=False,
                 grace_host_indices=grace_hosts, grace_raw_by_host=graces,
-                bz_spill_placeholder_positions=spill,
+                bz_spill_placeholder_positions=spill, shared_voices=len(voices) > 1,
             )
             if intrinsic:
                 numbered = line in numbered_lines

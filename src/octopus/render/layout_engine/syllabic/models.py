@@ -29,6 +29,7 @@ class SyllabicRowRequest:
     uses_lyricless_cross_row_compound_grid: bool = False
     uses_undivided_cross_row_hook_transfer: bool = False
     bz_spill_placeholder_positions: frozenset[int] = frozenset()
+    shared_voices: bool = False
 
 
 @dataclass(frozen=True, slots=True)
