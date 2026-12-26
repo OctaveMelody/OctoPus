@@ -57,21 +57,18 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
         )
     profile = pickup.apply_decorated_prebar_reserves(row, time_sig=meter, profile=profile)
 
-    widths, terminal = profile.interval_widths, profile.terminal_width
+    terminal = profile.terminal_width
 
     def add(indices: Iterable[int] | int | None, amount: float = 9.0, *,
             release: float = 0.0) -> None:
-        nonlocal widths, terminal
+        nonlocal profile
         if indices is None:
             return
         additions = dict.fromkeys([indices] if isinstance(indices, int) else indices, amount)
         if additions:
-            change = reserves.allocate(
-                widths, terminal if release else 0.0, add=additions, release=release,
-            )
-            widths = change.interval_widths
-            if release:
-                terminal = change.terminal_reserve
+            profile = reserves.allocate(
+                profile.interval_widths, profile.terminal_width, add=additions, release=release,
+            ).apply_to(profile)
 
     # Shared voices already own their onset columns. Never widen them locally.
     solo = not request.shared_voices and not request.bz_spill_placeholder_positions
@@ -97,12 +94,12 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
     correction = hidden_sentinel_dotted_terminal_reserve_indices(row, lyrics)
     if correction is not None:
         release, target, onset = resolve_source_event_key_indices(row, correction)
-        widths = reserves.allocate(
-            widths, terminal, retain={release: INTRINSIC_SHORT_STEP}, add={target: 3.6, onset: 9.0},
-        ).interval_widths
+        profile = reserves.allocate(
+            profile.interval_widths, profile.terminal_width,
+            retain={release: INTRINSIC_SHORT_STEP}, add={target: 3.6, onset: 9.0},
+        ).apply_to(profile)
     add(dotted.dual_verse_middle_bar_reserve_index(row, lyrics), 1.8)
 
-    profile = replace(profile, interval_widths=widths, terminal_width=terminal)
     return SyllabicProfileState(
         profile=profile,
         intrinsic_width=profile.denominator + request.intrinsic_width_adjustment,
@@ -123,51 +120,37 @@ def _build_base_syllabic_profile(
     )
     lyrics = row_lyric_profiles(row, request.lyric_text_by_event)
     widths = list(profile.interval_widths)
-    if request.uses_numbered_cjk_verse_label:
+    if request.uses_numbered_cjk_verse_label and widths:
         remaining = 20.0
-        for index, texts in enumerate(lyrics[:-1]):
-            if not remaining:
-                break
-            long_texts = [
-                text
-                for text in texts
-                if wide_count(text.rstrip(CJK_TRAILING_PUNCTUATION + ",")) >= 2
-            ]
-            if long_texts:
-                punctuated = any(
-                    text.endswith(tuple(CJK_TRAILING_PUNCTUATION)) for text in long_texts
-                )
-                reserve = min(20.0 if punctuated else 10.0, remaining)
-                widths[index] += reserve
+        punctuation = tuple(CJK_TRAILING_PUNCTUATION)
+        for i, texts in enumerate(lyrics[:-1]):
+            words = [t for t in texts if wide_count(t.rstrip(CJK_TRAILING_PUNCTUATION + ",")) >= 2]
+            if words:
+                amount = 20.0 if any(t.endswith(punctuation) for t in words) else 10.0
+                reserve = min(amount, remaining)
+                widths[i] += reserve
                 remaining -= reserve
-        if widths and remaining < 20.0:
-            widths[-1] -= 20.0 - remaining
+                if not remaining:
+                    break
+        widths[-1] -= 20.0 - remaining
     if request.terminal_cross_row_hook and widths:
         widths[-1] += 9.0
-    if request.localizes_cross_row_hook_opener:
-        for index, item in enumerate(row[:-1]):
-            if "zkh" in item.event.decorations:
-                if index < len(widths):
-                    widths[index] += 9.0
-                break
-    profile = replace(profile, interval_widths=tuple(widths))
-
-    compound = uses_compound_meter(metrics.time_sig)
-    internal_meter = any("'p:" in item.event.code for item in row[1:-1])
-    meter_led_hook = (
-        "'p:" in row[0].event.code
-        and any("zkh" in item.event.decorations for item in row[1:-1])
-        and "ykh" in row[-2].event.decorations
-        and not any(map(any, lyrics))
-    )
+    bar = MusicTokenKind.BARLINE
     leading_hook = "zkh" in row[0].event.decorations and any(
         "ykh" in item.event.decorations for item in row[1:]
     )
-    bar = MusicTokenKind.BARLINE
+    opening = next((i for i, x in enumerate(row[:-1]) if "zkh" in x.event.decorations), None)
+    if request.localizes_cross_row_hook_opener and opening is not None and opening < len(widths):
+        widths[opening] += 9.0
+
+    compound = uses_compound_meter(metrics.time_sig)
+    internal_meter = compound and any("'p:" in item.event.code for item in row[1:-1])
+    meter_led_hook = (
+        compound and "'p:" in row[0].event.code and "ykh" in row[-2].event.decorations
+        and not any(map(any, lyrics)) and any("zkh" in x.event.decorations for x in row[1:-1])
+    )
     half_beat_hook = (
-        compound
-        and leading_hook
-        and sum(item.event.kind == bar for item in row) >= 4
+        compound and leading_hook and sum(item.event.kind == bar for item in row) >= 4
         and all(item.event.kind == bar or item.event.duration_slashes == 1 for item in row)
     )
     if compound and (
@@ -177,13 +160,11 @@ def _build_base_syllabic_profile(
         or half_beat_hook
     ):
         profile = apply_compound_beat_boundary_reserves(
-            row,
-            profile,
+            row, replace(profile, interval_widths=tuple(widths)),
             borrows_following_reserve=internal_meter,
             keeps_pickup_reserve=len(row) > 1 and row[1].event.kind == bar,
         )
-
-    widths = list(profile.interval_widths)
+        widths = list(profile.interval_widths)
     notes = {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
     closers = set()
     for index, item in enumerate(row[:-1]):
@@ -201,13 +182,9 @@ def _build_base_syllabic_profile(
             and event.kind in notes and lyrics[index]
         ):
             widths[index] += 9.0
-    tail_grid = (
-        leading_hook
-        and any("&dsb_a" in item.event.code for item in row)
-        and any(item.block == "dsb-tail" for item in row)
-    )
-    if tail_grid:
-        anchor = next(i for i, item in enumerate(row) if "&dsb_a" in item.event.code)
+    anchor = next((i for i, x in enumerate(row) if "&dsb_a" in x.event.code), None)
+    tail_grid = leading_hook and anchor is not None and any(x.block == "dsb-tail" for x in row)
+    if tail_grid and anchor is not None:
         # Only transfer width when the opening hook has a tied extension to borrow from.
         for i in range(min(anchor, len(row) - 2) - 1, -1, -1):
             if (

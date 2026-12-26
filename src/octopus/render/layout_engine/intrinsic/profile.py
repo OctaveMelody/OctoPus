@@ -149,43 +149,33 @@ def apply_late_terminal_width_corrections(
     uses_terminal_double_extension_lyric_run: bool,
 ) -> None:
     """Apply late terminal-grid width corrections in their original order."""
-    if lyric_verse_count >= 2 and row[-1].event.code == "|w":
-        for index, item in enumerate(row[:-1]):
-            if (
-                "sby" in item.event.decorations
-                and row[index + 1].event.kind == MusicTokenKind.BARLINE
-            ):
-                widths[index] -= 1.8
+    last_bar = None
+    stacked = lyric_verse_count >= 2 and row[-1].event.code == "|w"
+    for i, item in enumerate(row[:-1]):
+        if item.event.kind == MusicTokenKind.BARLINE:
+            last_bar = i
+        if row[i + 1].event.kind != MusicTokenKind.BARLINE:
+            continue
+        if stacked and "sby" in item.event.decorations:
+            widths[i] -= 1.8
+        if terminal.uses_sby_yc_prebarline_collapse(row, i):
+            widths[i] -= terminal.SBY_YC_PREBARLINE_COLLAPSE
     if uses_terminal_double_extension_lyric_run:
-        last_bar_index = max(
-            index
-            for index, item in enumerate(row[:-1])
-            if item.event.kind == MusicTokenKind.BARLINE
-        )
-        widths[last_bar_index - 1] -= 1.8
-    for index in range(len(row) - 1):
-        if terminal.uses_sby_yc_prebarline_collapse(row, index):
-            widths[index] -= terminal.SBY_YC_PREBARLINE_COLLAPSE
+        if last_bar is None:
+            raise ValueError("double extension requires a preceding barline")
+        widths[last_bar - 1] -= 1.8
     transfer_indices = terminal.sby_second_ending_zkh_transfer_indices(row)
     if transfer_indices is not None:
         sby_index, extension_index = transfer_indices
         widths[sby_index] -= terminal.SBY_SECOND_ENDING_COLLAPSE
         widths[extension_index] += terminal.TIED_ZKH_EXTENSION_RESERVE
-    xhy_index = terminal.dual_verse_xhy_terminal_transfer_index(
-        row,
-        lyric_texts_by_position,
-    )
+    xhy_index = terminal.dual_verse_xhy_terminal_transfer_index(row, lyric_texts_by_position)
     if xhy_index is not None:
         widths[xhy_index] += terminal.DUAL_VERSE_XHY_INTERVAL_RESERVE
         widths[-1] += terminal.DUAL_VERSE_XHY_TERMINAL_RESERVE
-    if not uses_normal_terminal_grid or lyric_verse_count != 2:
+    if not uses_normal_terminal_grid or lyric_verse_count != 2 or not last_bar:
         return
-    bar = next(
-        (i for i in range(len(row) - 2, 0, -1) if row[i].event.kind == MusicTokenKind.BARLINE),
-        None,
-    )
-    if bar is None:
-        return
+    bar = last_bar
 
     def both_verses(index: int) -> bool:
         texts = lyric_texts_by_position[index]
@@ -205,11 +195,7 @@ def apply_late_terminal_width_corrections(
 
 
 def has_single_cjk_lyric_anchor(texts: tuple[str, ...]) -> bool:
-    visible_texts = tuple(text for text in texts if text)
-    return bool(visible_texts) and all(
-        len(text) == 1 and is_wide(text)
-        for text in visible_texts
-    )
+    return any(texts) and all(len(text) == 1 and is_wide(text) for text in texts if text)
 
 
 def apply_accidental_reserves(
@@ -252,19 +238,12 @@ def apply_compound_accidental_continuation_correction(
     """Apply the isolated three-event compound accidental continuation transfer."""
     if not uses_compound_meter:
         return
-    for index in range(1, len(row) - 3):
-        first = row[index].event
-        second = row[index + 1].event
-        continuation = row[index + 2].event
-        if (
-            first.accidental is not None
-            and second.accidental is not None
-            and "~" in first.code
-            and "~" in second.code
-            and second.duration_dots
-            and continuation.duration_slashes == 2
-            and row[index + 3].event.kind == MusicTokenKind.BARLINE
-        ):
+    for index, item in enumerate(row[1:-3], 1):
+        first, second = item.event, row[index + 1].event
+        if (first.accidental is not None and second.accidental is not None
+                and "~" in first.code and "~" in second.code and second.duration_dots
+                and row[index + 2].event.duration_slashes == 2
+                and row[index + 3].event.kind == MusicTokenKind.BARLINE):
             widths[index - 1] += 9.0
             widths[index + 1] += 5.4
             widths[index + 2] += 3.6

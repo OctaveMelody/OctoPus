@@ -286,7 +286,7 @@ def compact_terminal_run(
     )
 
 
-def has_fullwidth_trailing_punctuation(texts: tuple[str, ...]) -> bool:
+def has_fullwidth_trailing_punctuation(texts: Sequence[str]) -> bool:
     return any(text.endswith(("，", "。", "！", "？", "、", "；", "：")) for text in texts)
 
 
