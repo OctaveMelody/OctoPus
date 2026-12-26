@@ -14,10 +14,7 @@ from ..rows.row_signatures import has_single_verse, row_lyric_profiles
 from ..shared_measure.slicing import measure_spans, row_barline_indices, timed_intervals
 from ..signatures import measure_durations, terminal_signature
 from ..streams import first_meter
-from .dotted_policy_types import (
-    DottedSecondEndingRelease,
-    SourceIntervalRetention,
-)
+from .dotted_policy_types import DottedSecondEndingRelease, SourceIntervalRetention
 
 
 def single_source_line(row: Sequence[LayoutEvent]) -> bool:
@@ -138,11 +135,11 @@ def dotted_second_ending_release(
     ):
         return None
     bracket = row[bars[8]:]
-    if not (
-        _bracket(bracket[0], "start")
-        and _bracket(bracket[-1], "end")
-        and all(_bracket(i, "inside") for i in bracket[1:-1])
-    ):
+    if not (_bracket(bracket[0], "start") and _bracket(bracket[-1], "end")
+            and all(_bracket(i, "inside") for i in bracket[1:-1])):
+        return None
+    # The terminal syllables must be present and explicitly empty.
+    if any(not texts or any(texts) for texts in lyric_profiles[-4:-1]):
         return None
     sentinel = _ending_sentinel(row)
     candidates = [
@@ -157,17 +154,11 @@ def dotted_second_ending_release(
     ]
     if sentinel is None or len(candidates) != 1:
         return None
-    first_owner, second_owner = candidates[0], row[sentinel]
-    # An absent lyric and an explicit empty syllable have different ownership.
-    if any(not texts or any(texts) for texts in lyric_profiles[-4:-1]):
-        return None
-    # The decorated owner pins its existing bar gap. Only the sentinel releases space.
-    return DottedSecondEndingRelease(
-        retentions=(
-            SourceIntervalRetention(source_event_key(first_owner), 25.2, 25.2),
-            SourceIntervalRetention(source_event_key(second_owner), 36.0, 27.0),
-        ),
-    )
+    # Only the sentinel releases width. The decorated host pins its existing gap.
+    return DottedSecondEndingRelease((
+        SourceIntervalRetention(source_event_key(candidates[0]), 25.2, 25.2),
+        SourceIntervalRetention(source_event_key(row[sentinel]), 36.0, 27.0),
+    ))
 
 
 def lyric_owned_hidden_sentinel_reserve_index(

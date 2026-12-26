@@ -23,9 +23,8 @@ from ..reserves.reserve_classifiers import (
     subdivided_tie_followup_release_index,
 )
 from ..rows.row_signatures import has_single_verse, row_lyric_profiles
-from ..signatures import (
-    measure_durations,
-)
+from ..shared_measure.slicing import row_barline_indices
+from ..signatures import measure_durations
 from ..streams import first_meter
 from .hidden_streams import event_duration_fraction
 
@@ -68,37 +67,22 @@ def repeated_hidden_pickup_releases(
     *,
     time_sig: str,
 ) -> tuple[SourceIntervalRetention, ...]:
-    """Release duplicated note-owned reserves in two hidden pickup phrases."""
+    """Pin ordinary bar gaps for a matching pair of hidden pickups."""
 
-    if (
-        first_meter(time_sig) != (2, 4)
-        or not row
-        or not single_source_line(row)
-        or row[-1].event.code != "|"
-    ):
+    if (first_meter(time_sig) != (2, 4) or not row or row[-1].event.code != "|"
+            or not single_source_line(row)
+            or not has_single_verse(row_lyric_profiles(row, lyric_text_by_event))):
         return ()
-    if not has_single_verse(row_lyric_profiles(row, lyric_text_by_event)):
-        return ()
-    candidates = tuple(
-        index
-        for index, item in enumerate(row[2:-1], start=2)
-        if (
-            item.event.kind == MusicTokenKind.NOTE
-            and item.event.duration_slashes == 2
-            and row[index - 1].event.kind == MusicTokenKind.REST
-            and row[index - 1].event.duration_slashes == 2
-            and row[index - 2].event.kind == MusicTokenKind.HIDDEN_REST
-            and event_duration_fraction(row[index - 2].event) == 0
-            and row[index + 1].event.kind == MusicTokenKind.BARLINE
-        )
-    )
-    if len(candidates) != 2:
-        return ()
-    # Rest-led decorated notes already retain the plain 25.2 bar step in the
-    # base width model; these retentions pin that value against drift.
-    return tuple(
-        SourceIntervalRetention(source_event_key(row[index]), 25.2, 25.2) for index in candidates
-    )
+    pins = []
+    for bar in row_barline_indices(row):
+        if bar < 3:
+            continue
+        hidden, rest, host = (i.event for i in row[bar - 3:bar])
+        if (hidden.kind == MusicTokenKind.HIDDEN_REST and not event_duration_fraction(hidden)
+                and rest.kind == MusicTokenKind.REST and host.kind == MusicTokenKind.NOTE
+                and rest.duration_slashes == host.duration_slashes == 2):
+            pins.append(SourceIntervalRetention(source_event_key(row[bar - 1]), 25.2, 25.2))
+    return tuple(pins) if len(pins) == 2 else ()
 
 
 def apply_hidden_pickup_reserves(
@@ -110,28 +94,30 @@ def apply_hidden_pickup_reserves(
 ) -> LegacyIntrinsicProfile:
     """Apply all admitted hidden-pickup releases with width invariants."""
 
-    releases = repeated_hidden_pickup_releases(row, lyric_text_by_event, time_sig=time_sig)
-    leading_release = leading_first_ending_hidden_sentinel_release(
-        row, lyric_text_by_event, time_sig=time_sig
-    )
-    if leading_release is not None:
-        releases = (leading_release, *releases)
-    if releases:
-        profile = apply_measured_reserves(
-            row, profile, releases, label="hidden pickup",
-            expected_delta=-9.0 if leading_release else 0.0,
+    meter = first_meter(time_sig)
+    if meter == (2, 4):
+        leading = leading_first_ending_hidden_sentinel_release(
+            row, lyric_text_by_event, time_sig=time_sig
         )
-    pickup_reserves = four_beat_leading_tied_pickup_reserves(row, time_sig=time_sig)
-    if pickup_reserves:
-        profile = allocate(
-            profile.interval_widths, profile.terminal_width,
-            add=pickup_reserves, release=sum(pickup_reserves.values()),
-        ).apply_to(profile)
-    tie = four_beat_leading_dotted_tie_reserve_index(row, time_sig=time_sig)
-    if tie is not None:
-        profile = allocate(
-            profile.interval_widths, profile.terminal_width, add={tie: 9.0}
-        ).apply_to(profile)
+        # The leading policy requires exactly one hidden rest, the pair needs at least two.
+        releases = (leading,) if leading else repeated_hidden_pickup_releases(
+            row, lyric_text_by_event, time_sig=time_sig
+        )
+        if releases:
+            return apply_measured_reserves(
+                row, profile, releases, label="hidden pickup",
+                expected_delta=-9.0 if leading else 0.0,
+            )
+    elif meter == (4, 4):
+        additions = four_beat_leading_tied_pickup_reserves(row, time_sig=time_sig)
+        release = sum(additions.values())
+        tie = four_beat_leading_dotted_tie_reserve_index(row, time_sig=time_sig)
+        if tie is not None:
+            additions[tie] = 9.0
+        if additions:
+            return allocate(
+                profile.interval_widths, profile.terminal_width, add=additions, release=release,
+            ).apply_to(profile)
     return profile
 
 

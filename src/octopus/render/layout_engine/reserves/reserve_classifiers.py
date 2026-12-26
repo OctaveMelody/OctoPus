@@ -11,6 +11,9 @@ from ..hidden.hidden_streams import event_duration_fraction
 from ..shared_measure.slicing import row_barline_indices
 from ..streams import first_meter
 
+_SOUNDED = {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
+_RESTS = {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
+
 
 def subdivided_tie_followup_release_index(
     row: Sequence[LayoutEvent],
@@ -20,8 +23,6 @@ def subdivided_tie_followup_release_index(
     if len(bars) != 12 or row[-1].event.code != "|" or not single_source_line(row):
         return None
 
-    sounded = {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-    rests = {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
     candidates = []
     for left, middle, right in zip([-1, *bars], bars, bars[1:], strict=False):
         if middle - left != 4 or right - middle != 3:
@@ -29,9 +30,9 @@ def subdivided_tie_followup_release_index(
         tie, half, whole = (item.event for item in row[left + 1:middle])
         rest, host = (item.event for item in row[middle + 1:right])
         if (
-            tie.kind in sounded and ")" in tie.code
-            and half.kind in rests and whole.kind in rests and rest.kind in rests
-            and host.kind in sounded and host.decorations
+            tie.kind in _SOUNDED and ")" in tie.code
+            and half.kind in _RESTS and whole.kind in _RESTS and rest.kind in _RESTS
+            and host.kind in _SOUNDED and host.decorations
             and (tie.duration_slashes, half.duration_slashes, whole.duration_slashes,
                  rest.duration_slashes, host.duration_slashes) == (1, 1, 0, 0, 0)
         ):
@@ -46,29 +47,19 @@ def decorated_post_rest_prebar_release_indices(
 ) -> tuple[int, ...]:
     """Return dynamic-note intervals that retain only the ordinary bar reserve."""
 
-    if (
-        first_meter(time_sig) != (2, 4)
-        or not row
-        or row[-1].event.code not in {"|", "|]", "|]/"}
-        or not single_source_line(row)
-    ):
+    if (first_meter(time_sig) != (2, 4) or not row or not single_source_line(row)
+            or row[-1].event.code not in {"|", "|]", "|]/"}):
         return ()
-    sounded = {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-    rests = {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
-    return tuple(
-        index
-        for index, item in enumerate(row[2:-2], start=2)
-        if item.event.kind in sounded
-        and bool(item.event.decorations)
-        and "zkh" not in item.event.decorations
-        and row[index - 1].event.kind in rests
-        and (
-            row[index - 2].event.kind in sounded
-            or row[index - 2].event.kind == row[index - 1].event.kind
-            == MusicTokenKind.HIDDEN_REST
-        )
-        and row[index + 1].event.kind == MusicTokenKind.BARLINE
-    )
+    owners = []
+    for bar in row_barline_indices(row):
+        if bar < 3 or bar == len(row) - 1:
+            continue
+        prev, rest, host = (i.event for i in row[bar - 3:bar])
+        if (host.kind in _SOUNDED and host.decorations and "zkh" not in host.decorations
+                and rest.kind in _RESTS and (prev.kind in _SOUNDED
+                or prev.kind == rest.kind == MusicTokenKind.HIDDEN_REST)):
+            owners.append(bar - 1)
+    return tuple(owners)
 
 
 def four_beat_leading_tied_pickup_reserves(
