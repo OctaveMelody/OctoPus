@@ -25,21 +25,4 @@ def lyricless_dotted_terminal_transfer(
     return source_event_key(row[owners[0]]), source_event_key(row[owners[1]])
 
 
-def dotted_lyric_terminal_release_indices(
-    row: Sequence[LayoutEvent],
-    lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
-) -> tuple[int, ...]:
-    """A tied terminal subdivision funds the space for sung beat endings."""
-    if len(row) < 2 or row[-1].event.code != "|" or not has_tie_role(row[-2], "end"):
-        return ()
-    lyrics = row_lyric_profiles(row, lyric_text_by_event)
-    if max(map(len, lyrics), default=0) != 1:
-        return ()
-    owners = beat_dots(row)
-    return owners if len(owners) == 4 and all(any(lyrics[i]) for i in owners) else ()
-
-
-__all__ = [
-    "dotted_lyric_terminal_release_indices",
-    "lyricless_dotted_terminal_transfer",
-]
+__all__ = ["lyricless_dotted_terminal_transfer"]

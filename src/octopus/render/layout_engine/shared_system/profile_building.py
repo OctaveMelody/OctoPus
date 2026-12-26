@@ -17,6 +17,7 @@ from ..grid.grid_classifiers import uses_shifted_voice_measure_grid
 from ..grid.shared_grid_policies import uses_single_lyric_compound_grid
 from ..hidden.hidden_streams import event_duration_fraction
 from ..intrinsic.builder import build_legacy_intrinsic_profile
+from ..intrinsic.profile import dotted_continuation
 from ..intrinsic.terminal import has_fullwidth_trailing_punctuation
 from ..profiles import LegacyIntrinsicProfile
 from ..reserves.compound_reserves import apply_compound_beat_boundary_reserves
@@ -228,10 +229,8 @@ def _apply_accidentals(
         if event.accidental is None or event.duration_slashes != 1:
             continue
         if (secondary_dual and i + 2 < len(interval_widths) and following.duration_slashes == 1
-                and "~" in event.code and "~" in following.code and following.duration_dots
-                and row[i + 2].event.duration_slashes == 2
-                and event.pitch == following.pitch == row[i + 2].event.pitch
-                and row[i + 3].event.kind == MusicTokenKind.BARLINE):
+                and dotted_continuation(row, i)
+                and event.pitch == following.pitch == row[i + 2].event.pitch):
             interval_widths[i + 2] += _ACCIDENTAL_RESERVE
         if (i and event.accidental == "#" and row[i - 1].event.pitch == following.pitch == 3
                 and row[i - 1].event.duration_slashes == following.duration_slashes == 1):

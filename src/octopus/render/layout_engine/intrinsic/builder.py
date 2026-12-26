@@ -85,11 +85,6 @@ def build_legacy_intrinsic_profile(
     reserve = profile.apply_accidental_reserves(
         widths, row, lyrics, terminals, left=left, compound=compound, compact=compact,
     )
-    profile.apply_compound_accidental_continuation_correction(
-        widths,
-        row,
-        uses_compound_meter=compound,
-    )
     final_bar_width, default = terminal.classify_terminal_profile_widths(
         row, left=left, note_start_x=metrics.note_start_x, uses_compound_meter=compound,
     )

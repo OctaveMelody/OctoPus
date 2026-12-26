@@ -204,6 +204,7 @@ def apply_accidental_reserves(
 ) -> float:
     """Keep the incoming half, then send the other half to its actual owner."""
     reserve = 0.0
+    continuations = []
     for i in range(1, len(row) - 1):
         if row[i].event.accidental is None:
             continue
@@ -211,6 +212,8 @@ def apply_accidental_reserves(
         end = next((j for j in range(i + 1, len(row))
                     if row[j].event.kind == MusicTokenKind.BARLINE), len(row) - 1)
         if compound:
+            if row[i + 1].event.accidental is not None and dotted_continuation(row, i):
+                continuations.append(i)
             close = next((j for j in range(i + 1, end) if "ykh" in row[j].event.decorations), None)
             start = next((j for j in range(i - 1, -1, -1)
                           if row[j].event.kind == MusicTokenKind.BARLINE), -1)
@@ -226,27 +229,18 @@ def apply_accidental_reserves(
             reserve += 3.6
         else:
             widths[target] += 3.6
+    # Apply after the ordinary halves, including any hook-owned clearances.
+    for i in continuations:
+        widths[i - 1] += 9.0
+        widths[i + 1] += 5.4
+        widths[i + 2] += 3.6
     return reserve
 
 
-def apply_compound_accidental_continuation_correction(
-    widths: list[float],
-    row: Sequence[LayoutEvent],
-    *,
-    uses_compound_meter: bool,
-) -> None:
-    """Apply the isolated three-event compound accidental continuation transfer."""
-    if not uses_compound_meter:
-        return
-    for index, item in enumerate(row[1:-3], 1):
-        first, second = item.event, row[index + 1].event
-        if (first.accidental is not None and second.accidental is not None
-                and "~" in first.code and "~" in second.code and second.duration_dots
-                and row[index + 2].event.duration_slashes == 2
-                and row[index + 3].event.kind == MusicTokenKind.BARLINE):
-            widths[index - 1] += 9.0
-            widths[index + 1] += 5.4
-            widths[index + 2] += 3.6
+def dotted_continuation(row: Sequence[LayoutEvent], i: int) -> bool:
+    return (i + 3 < len(row) and "~" in row[i].event.code and "~" in row[i + 1].event.code
+            and bool(row[i + 1].event.duration_dots) and row[i + 2].event.duration_slashes == 2
+            and row[i + 3].event.kind == MusicTokenKind.BARLINE)
 
 
 def _trailing_interval(

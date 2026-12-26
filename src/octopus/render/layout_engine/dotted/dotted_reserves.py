@@ -182,23 +182,6 @@ def lyric_owned_hidden_sentinel_reserve_index(
     return owners[0] if len(owners) == 1 else None
 
 
-def second_ending_dotted_lyric_reserve_indices(
-    row: Sequence[LayoutEvent],
-    lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
-) -> tuple[int, ...]:
-    """Keep the blank terminal tie separate from the internal lyric owners."""
-    if len(row) < 3 or row[0].event.code != "|n['2'" or row[-1].event.code != "|]/":
-        return ()
-    lyrics = row_lyric_profiles(row, lyric_text_by_event)
-    if not has_single_verse(lyrics):
-        return ()
-    closer = row[-3]
-    if not (has_tie_role(closer, "end") and closer.event.duration_dots and not any(lyrics[-3])):
-        return ()
-    owners = beat_dots(row)
-    return owners if len(owners) == 2 and all(any(lyrics[i]) for i in owners) else ()
-
-
 def lyric_deferred_hook_terminal_transfer_index(
     row: Sequence[LayoutEvent],
     lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
@@ -238,53 +221,52 @@ def dual_verse_middle_bar_reserve_index(
     return None
 
 
-def single_verse_cross_bar_dotted_reserve_indices(
-    row: Sequence[LayoutEvent],
-    lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
-) -> tuple[int, ...]:
-    """Resolve the two owners straddling a tied pair of sixteenths."""
+def sung_beat_reserves(
+    row: Sequence[LayoutEvent], lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
+) -> tuple[tuple[int, ...], float] | None:
+    """Return beat-ending owners and the part funded by the terminal reserve."""
     lyrics = row_lyric_profiles(row, lyric_text_by_event)
-    if not has_single_verse(lyrics) or any("zkh" in i.event.decorations for i in row):
-        return ()
+    if not has_single_verse(lyrics):
+        return None
     owners = beat_dots(row)
-    if len(owners) == 2:
-        for bar in row_barline_indices(row):
-            if owners[0] < bar < owners[1]:
-                before, after = row[bar - 1], row[bar + 1]
-                if (before.event.duration_slashes == after.event.duration_slashes == 2
-                        and tie_role_ids(before, "start") & tie_role_ids(after, "end")):
-                    return owners
-    return ()
-
-
-def dotted_cross_row_entry_reserve_indices(
-    row: Sequence[LayoutEvent],
-    lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
-) -> tuple[int, ...]:
-    """Keep the hook boundary between a sung ritardando and an explicit blank."""
-    lyrics = row_lyric_profiles(row, lyric_text_by_event)
-    owners = beat_dots(row)
-    if len(owners) != 2 or not has_single_verse(lyrics):
-        return ()
+    if not owners:
+        return None
+    sung = all(any(lyrics[i]) for i in owners)
+    if row[-1].event.code == "|]/":
+        if len(owners) == 2 and sung and row[0].event.code == "|n['2'":
+            closer = row[-3]
+            if has_tie_role(closer, "end") and closer.event.duration_dots and not any(lyrics[-3]):
+                return owners, 0.0
+        return None
+    if row[-1].event.code != "|":
+        return None
+    if len(owners) == 4 and sung and has_tie_role(row[-2], "end"):
+        return owners, 9.0
+    if len(owners) != 2:
+        return None
     first, last = owners
-    if first < 2 or "rit" not in row[first - 2].event.decorations:
-        return ()
-    if any(lyrics[first]) and lyrics[last] == ("",):
-        for bar in row_barline_indices(row):
-            if first < bar < last and "zkh" in row[bar + 1].event.decorations:
-                return first, bar, last
-    return ()
+    hooked = any("zkh" in i.event.decorations for i in row)
+    for bar in row_barline_indices(row):
+        if not first < bar < last:
+            continue
+        before, after = row[bar - 1], row[bar + 1]
+        if (not hooked and before.event.duration_slashes == after.event.duration_slashes == 2
+                and tie_role_ids(before, "start") & tie_role_ids(after, "end")):
+            return owners, 0.0
+        if (first >= 2 and "rit" in row[first - 2].event.decorations
+                and any(lyrics[first]) and lyrics[last] == ("",)
+                and "zkh" in after.event.decorations):
+            return (first, bar, last), 0.0
+    return None
 
 
 __all__ = [
-    "dotted_cross_row_entry_reserve_indices",
     "has_tie_role",
     "dotted_second_ending_release",
     "dual_verse_middle_bar_reserve_index",
     "lyric_deferred_hook_terminal_transfer_index",
     "lyric_owned_hidden_sentinel_reserve_index",
-    "second_ending_dotted_lyric_reserve_indices",
     "single_source_line",
-    "single_verse_cross_bar_dotted_reserve_indices",
+    "sung_beat_reserves",
     "tie_role_ids",
 ]
