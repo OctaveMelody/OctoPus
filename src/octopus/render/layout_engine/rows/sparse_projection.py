@@ -14,6 +14,7 @@ from ..intrinsic.builder import build_legacy_intrinsic_profile
 from ..profiles import LegacyIntrinsicProfile
 from ..shared_measure.slicing import measure_barline_indices, measure_spans, row_barline_indices
 from ..visibility import is_synthetic_hidden_rest_placeholder
+from .projection import place_row
 from .row_signatures import row_event_onsets
 
 
@@ -70,13 +71,9 @@ def project_sparse_leading_rows_from_continuation(
         else:
             if len(projected) != len(row_profile.interval_widths):
                 continue
-            row[0].x = left
-            for index, item in enumerate(row[1:-1], start=1):
-                item.x = left + fsum(projected[:index]) * scale
-            row[-1].x = right
-            for item in row:
-                item.projection_scale = scale
-                item.projection_kind = "sparse"
+            middle = (left + fsum(projected[:i]) * scale for i in range(1, len(row) - 1))
+            xs = [left, *middle, right] if len(row) > 1 else [right]
+            place_row(row, xs, scale, "sparse")
 
 
 def _partition_hidden_tail_authority_widths(

@@ -14,7 +14,7 @@ from .profile import build_syllabic_profile_state
 def build_syllabic_projection_plan(
     request: SyllabicRowRequest,
 ) -> SyllabicProjectionPlan | None:
-    """Select the spacing formula and collect row-wide corrections once."""
+    """Collect the row scale, reserves and local corrections once."""
     row = request.row
     state = build_syllabic_profile_state(request)
     grace = build_syllabic_grace_state(request, state)
@@ -32,16 +32,15 @@ def build_syllabic_projection_plan(
 
     first = row[0].event
     leading = 9.0 if "zkh" in first.decorations else grace.leading_accidental_reserve / 2.0
-    row[0].x = request.left + leading * scale + grace.width_by_position.get(0, 0.0)
     lyrics = row_lyric_profiles(row, request.lyric_text_by_event)
-    ascii_lyrics = (
-        sum(sum(char.isascii() for char in text) >= 3 for texts in lyrics for text in texts) >= 2
-    )
-    iterative = (
-        ascii_lyrics
+    overlays = frozenset(i for i, item in enumerate(row[:-1]) if item.block == "bz-placeholder")
+    # Cursor-based rows never advanced through a placeholder at the origin.
+    if 0 in overlays and (
+        sum(sum(c.isascii() for c in text) >= 3 for texts in lyrics for text in texts) >= 2
         or all(any(mark in item.event.decorations for item in row) for mark in ("bc", "zkh", "ykh"))
         or (first.code.startswith("|n['2'") and bool(request.grace_host_indices))
-    )
+    ):
+        overlays = overlays - {0}
     sounded = next(
         (
             item.event
@@ -57,10 +56,7 @@ def build_syllabic_projection_plan(
         distributed_width=distributed,
         leading_width=leading,
         scale=scale,
-        iterative=iterative,
-        bz_overlay_positions=frozenset(
-            i for i, item in enumerate(row[:-1]) if item.block == "bz-placeholder"
-        ),
+        bz_overlay_positions=overlays,
         lyrics=lyrics,
         borrowed_positions=restored_meter_borrowed_cursor_indices(
             row, time_sig=request.metrics.time_sig

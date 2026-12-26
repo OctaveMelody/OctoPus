@@ -49,8 +49,6 @@ class SyllabicGraceState:
     dotted_hook_positions: frozenset[int]
     dsb_anchor_positions: frozenset[int]
     fixed_lyric_connector_positions: frozenset[int]
-    width_by_position: dict[int, float]
-    released_widths: tuple[float, ...]
     active_widths: tuple[float, ...]
     fixed_width: float
 
@@ -63,7 +61,6 @@ class SyllabicProjectionPlan:
     distributed_width: float
     leading_width: float
     scale: float
-    iterative: bool
     bz_overlay_positions: frozenset[int]
     lyrics: tuple[Sequence[str], ...]
     borrowed_positions: frozenset[int]

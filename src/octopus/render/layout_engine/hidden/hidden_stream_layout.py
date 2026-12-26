@@ -11,9 +11,7 @@ from octopus.render.core.layout_types import LayoutEvent, PageMetrics
 from octopus.render.core.layout_widths import NOTE_WIDTH, event_duration_weight
 from octopus.render.layout_engine.constructs import first_barline_after as _first_barline_after
 from octopus.render.layout_engine.intrinsic.builder import build_legacy_intrinsic_profile
-from octopus.render.layout_engine.rows.row_projection import (
-    justify_measure_by_duration as _justify_measure_by_duration,
-)
+from octopus.render.layout_engine.rows.row_projection import duration_positions
 from octopus.render.layout_engine.spacing.system_spacing import DSB_INCOMING_CLEARANCE
 from octopus.render.layout_engine.streams import dsb_stream_beat_unit, split_events_into_measures
 
@@ -285,7 +283,9 @@ def _justify_hidden_measure(
                 item.x = cursor
             items[-1].x = left + target_width
             return
-    _justify_measure_by_duration(items, left, target_width / natural_width)
+    positions = duration_positions(items, left, target_width / natural_width)
+    for item, x in zip(items, positions, strict=True):
+        item.x = x
 
 
 def _upper_row(

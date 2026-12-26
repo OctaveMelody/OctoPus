@@ -141,7 +141,6 @@ def build_syllabic_grace_state(
                 stop = bisect_left(onsets, (onsets[i] // beat + 1) * beat)
                 stops[i] = min(stops.get(i, len(row)), stop)
 
-    # Both projection formulas release a grace exactly once at the earlier boundary.
     released = [0.0] * (len(row) + 1)
     for i, stop in stops.items():
         released[stop] += widths[i]
@@ -162,8 +161,6 @@ def build_syllabic_grace_state(
         dotted_hook_positions=frozenset(hooks),
         dsb_anchor_positions=frozenset(anchors),
         fixed_lyric_connector_positions=connectors,
-        width_by_position=widths,
-        released_widths=tuple(released),
         active_widths=tuple(active),
         fixed_width=sum(widths.values()),
     )

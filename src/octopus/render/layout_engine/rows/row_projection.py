@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from itertools import pairwise
+from collections.abc import Iterator
+from itertools import accumulate, pairwise
 
 from ....parser.ast import DURATION_BEARING_KINDS, MusicTokenKind
 from ...core.layout_types import LayoutEvent, LayoutMark
@@ -15,6 +16,7 @@ from ..shared_measure.slicing import row_barline_indices
 from ..streams import _visual_rows
 from ..streams import split_events_into_measures as split_row_into_measures
 from ..visibility import is_synthetic_hidden_rest_placeholder
+from .projection import place_row
 from .row_signatures import row_lyric_profiles
 
 # REF-derived cumulative x offsets for the catalog-grace template rows: the engraver
@@ -52,8 +54,8 @@ def project_ordinary_row(
     available = right - target_left
     if len(measures) <= 1:
         scale = available / (natural_right - natural_left)
-        for event in row:
-            event.x = target_left + (event.x - natural_left) * scale
+        positions = (target_left + (event.x - natural_left) * scale for event in row)
+        place_row(row, positions, scale, "ordinary")
     else:
         width = sum(measure[-1].x - measure[0].x for measure in measures)
         gaps = [b[0].x - a[-1].x for a, b in pairwise(measures)]
@@ -61,12 +63,9 @@ def project_ordinary_row(
         scale = (projected if projected > 0 else available) / width if width > 0 else 1.0
         running_x = target_left
         for measure, gap in zip(measures, [*gaps, 0.0], strict=True):
-            justify_measure_by_duration(measure, running_x, scale)
+            xs = duration_positions(measure, running_x, scale)
+            place_row(measure, xs, scale, "ordinary")
             running_x = measure[-1].x + gap
-    for event in row:
-        event.projection_scale = scale
-        event.projection_kind = "ordinary"
-    if len(measures) > 1:
         apply_catalog_grace_row_template(
             row, target_left=target_left, right=right, grace_raw_by_host=grace_raw_by_host,
         )
@@ -221,32 +220,21 @@ def apply_catalog_grace_row_template(
     else:
         return
     scale = (right - target_left) / offsets[-1]
-    for item, offset in zip(row, offsets, strict=True):
-        item.x = target_left + offset * scale
-        item.projection_scale = scale
-        # Distinct from the generic ordinary fallback so catalog template
-        # rows keep their own provenance and are never re-projected as plain
-        # ordinary rows by later shared passes.
-        item.projection_kind = "catalog_grace"
+    positions = (target_left + offset * scale for offset in offsets)
+    place_row(row, positions, scale, "catalog_grace")
 
 
-def justify_measure_by_duration(
-    measure: list[LayoutEvent],
-    new_left: float,
-    global_scale: float,
-) -> None:
-    if len(measure) < 2:
-        if measure:
-            measure[0].x = new_left
-        return
+def duration_positions(
+    measure: list[LayoutEvent], new_left: float, global_scale: float
+) -> Iterator[float]:
     weights = [event_duration_weight(event) for event in measure[:-1]]
-    interval_weight = sum(weights)
-    if interval_weight <= 0:
-        return
-    scaled_width = (measure[-1].x - measure[0].x) * global_scale
-    unit = scaled_width / interval_weight
-    measure[0].x = new_left
-    offset = 0.0
-    for item, weight in zip(measure[1:], weights, strict=True):
-        offset += weight * unit
-        item.x = measure[0].x + offset
+    total = sum(weights)
+    if len(measure) == 1:
+        yield new_left
+    elif total <= 0:
+        yield from (event.x for event in measure)
+    else:
+        unit = (measure[-1].x - measure[0].x) * global_scale / total
+        yield new_left
+        for offset in accumulate(weight * unit for weight in weights):
+            yield new_left + offset

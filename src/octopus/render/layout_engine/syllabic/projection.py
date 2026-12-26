@@ -5,43 +5,23 @@ from __future__ import annotations
 from math import fsum
 
 from ...core.layout_widths import BZ_OVERLAY_CLEARANCE
+from ..rows.projection import place_row
 from .event_corrections import apply_semantic_corrections
 from .models import SyllabicProjectionPlan
 
 
 def project_syllabic_row(plan: SyllabicProjectionPlan) -> None:
-    row = plan.request.row
-    cursor = row[0].x
-    for index, item in enumerate(row[1:-1], start=1):
-        # A local correction moves the glyph, never the next event's cursor.
-        if plan.iterative:
-            cursor = _advance_cursor(plan, cursor, index)
-            item.x = cursor
-        else:
-            item.x = _prefix_position(plan, index)
+    request, profile = plan.request, plan.profile
+    row = request.row
+    first = request.left + plan.leading_width * plan.scale + plan.grace.active_widths[0]
+    terminal = request.right
+    if request.ragged:
+        width = plan.leading_width + fsum(profile.interval_widths) + profile.raw_terminal_width
+        terminal = request.left + width * plan.scale
+    middle = (_prefix_position(plan, i) for i in range(1, len(row) - 1))
+    place_row(row, [first, *middle, terminal], plan.scale, "syllabic")
+    for index in range(1, len(row) - 1):
         apply_semantic_corrections(plan, index)
-    _project_terminal(plan)
-    for item in row:
-        item.projection_scale = plan.scale
-        item.projection_kind = "syllabic"
-
-
-def _advance_cursor(
-    plan: SyllabicProjectionPlan, cursor: float, index: int
-) -> float:
-    grace = plan.grace
-    cursor += plan.profile.interval_widths[index - 1] * plan.scale
-    if index - 1 in grace.fixed_lyric_connector_positions:
-        cursor += 9.0 * plan.scale
-    if index in grace.dotted_hook_positions:
-        cursor += 9.0 * plan.scale
-    if index in grace.dsb_anchor_positions:
-        cursor += 14.4 * plan.scale
-    if index in plan.bz_overlay_positions:
-        cursor -= BZ_OVERLAY_CLEARANCE * plan.scale
-    cursor += grace.width_by_position.get(index, 0.0)
-    cursor -= grace.released_widths[index]
-    return cursor
 
 
 def _prefix_position(plan: SyllabicProjectionPlan, index: int) -> float:
@@ -68,18 +48,6 @@ def _prefix_position(plan: SyllabicProjectionPlan, index: int) -> float:
         + dotted_width
         + dsb_width
         - bz_width
-    )
-
-
-def _project_terminal(plan: SyllabicProjectionPlan) -> None:
-    request = plan.request
-    profile = plan.profile
-    request.row[-1].x = (
-        request.left
-        + (plan.leading_width + fsum(profile.interval_widths) + profile.raw_terminal_width)
-        * plan.scale
-        if request.ragged
-        else request.right
     )
 
 
