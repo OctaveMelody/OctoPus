@@ -19,7 +19,7 @@ def lyricless_dotted_terminal_transfer(
 ) -> tuple[SourceEventKey, SourceEventKey] | None:
     """Classify the three-measure lyricless row with two internal dotted owners."""
 
-    if not row or not _three_bars(row, (10, 24, 39)):
+    if not _three_bars(row, (10, 24, 39)):
         return None
     if "zkh" not in row[0].event.decorations:
         return None
@@ -49,7 +49,7 @@ def dotted_lyric_terminal_release_indices(
 ) -> tuple[int, ...]:
     """Return dotted lyric intervals paired with reduced terminal ownership."""
 
-    if not row or not _three_bars(row, (10, 17, 27)):
+    if not _three_bars(row, (10, 17, 27)):
         return ()
 
     lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)

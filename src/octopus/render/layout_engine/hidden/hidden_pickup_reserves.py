@@ -150,6 +150,9 @@ def apply_decorated_prebar_reserves(
 
     for release_index in decorated_post_rest_prebar_release_indices(row, time_sig=time_sig):
         current_width = profile.interval_widths[release_index]
+        # A slide keeps its intrinsic clearance at the barline.
+        if {"shy", "xhy"}.intersection(row[release_index].event.decorations):
+            continue
         if abs(current_width - 25.2) <= GEOMETRY_EPSILON:
             continue
         if abs(current_width - 27.0) > GEOMETRY_EPSILON:

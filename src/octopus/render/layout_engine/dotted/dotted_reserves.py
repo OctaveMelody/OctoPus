@@ -35,6 +35,17 @@ def has_tie_role(item: LayoutEvent, position: str) -> bool:
     return bool(tie_role_ids(item, position))
 
 
+def leading_dotted_tie(row: Sequence[LayoutEvent], time_sig: str) -> bool:
+    prefix = row[:3]
+    return (
+        first_meter(time_sig) == (4, 4)
+        and tuple(event_duration_fraction(item.event) for item in prefix)
+        == (Fraction(1, 4), Fraction(3, 4), Fraction(1, 2))
+        and has_tie_role(prefix[1], "start")
+        and has_tie_role(prefix[2], "end")
+    )
+
+
 def _dotted_cadence(row: Sequence[LayoutEvent]) -> bool:
     note = MusicTokenKind.NOTE
     return terminal_signature(row) == (
@@ -56,7 +67,7 @@ def _three_bars(row: Sequence[LayoutEvent], bars: tuple[int, int, int]) -> bool:
         and row[-1].event.kind == MusicTokenKind.BARLINE
         and row[-1].event.code == "|"
         and single_source_line(row)
-        and tuple(i for i, e in enumerate(row) if e.event.kind == MusicTokenKind.BARLINE) == bars
+        and tuple(row_barline_indices(row)) == bars
         and measure_durations(row) == (4, 4, 4)
     )
 
@@ -261,7 +272,7 @@ def lyric_deferred_hook_terminal_transfer_index(
     row: Sequence[LayoutEvent],
     lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
 ) -> int | None:
-    if not row or not _three_bars(row, (12, 22, 32)):
+    if not _three_bars(row, (12, 22, 32)):
         return None
     if "zkh" not in row[0].event.code:
         return None
@@ -273,10 +284,9 @@ def lyric_deferred_hook_terminal_transfer_index(
     ):
         return None
     closer_index = 8
-    opener = row[closer_index - 1].event
-    closer = row[closer_index].event
-    following = row[closer_index + 1].event
-    lyric_onset = row[closer_index + 2].event
+    opener, closer, following, lyric_onset = (
+        item.event for item in row[closer_index - 1:closer_index + 3]
+    )
     if not (
         opener.kind == MusicTokenKind.NOTE
         and event_duration_fraction(opener) == Fraction(1, 4)
@@ -293,9 +303,7 @@ def lyric_deferred_hook_terminal_transfer_index(
         and event_duration_fraction(lyric_onset) == Fraction(1, 4)
     ):
         return None
-    if not _dotted_cadence(row):
-        return None
-    return closer_index
+    return closer_index if _dotted_cadence(row) else None
 
 
 def dual_verse_middle_bar_reserve_index(
@@ -303,16 +311,14 @@ def dual_verse_middle_bar_reserve_index(
     lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
 ) -> int | None:
     bars = (10, 20, 30)
-    if not row or not _three_bars(row, bars):
+    if not _three_bars(row, bars):
         return None
     lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)
     if max((len(texts) for texts in lyric_profiles), default=0) != 2 or not any(
         map(any, lyric_profiles)
     ):
         return None
-    if not _dotted_cadence(row):
-        return None
-    return bars[1] - 1
+    return bars[1] - 1 if _dotted_cadence(row) else None
 
 
 def single_verse_cross_bar_dotted_reserve_indices(
@@ -321,7 +327,7 @@ def single_verse_cross_bar_dotted_reserve_indices(
 ) -> tuple[int, ...]:
     """Return the two dotted intervals owned by a cross-bar single-verse row."""
 
-    if not row or not _three_bars(row, (10, 22, 30)):
+    if not _three_bars(row, (10, 22, 30)):
         return ()
 
     lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)
@@ -350,9 +356,9 @@ def dotted_cross_row_entry_reserve_indices(
     event after the middle barline, and the boundary owner is that barline.
     """
 
-    if not row or not _three_bars(row, (10, 15, 29)):
+    bars = (10, 15, 29)
+    if not _three_bars(row, bars):
         return ()
-    bars = row_barline_indices(row)
     owners = _dotted_eighths(row)
     if owners != (6, 24) or not _at_dotted_onsets(row, owners, (2, 10)):
         return ()
@@ -362,11 +368,7 @@ def dotted_cross_row_entry_reserve_indices(
         not has_single_verse(lyric_profiles)
         or not any(lyric_profiles[owners[0]])
         or lyric_profiles[owners[1]] != ("",)
-    ):
-        return ()
-
-    if (
-        "rit" not in row[owners[0] - 2].event.decorations
+        or "rit" not in row[owners[0] - 2].event.decorations
         or "zkh" not in row[bars[1] + 1].event.decorations
     ):
         return ()

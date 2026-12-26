@@ -7,7 +7,7 @@ from fractions import Fraction
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
-from ..dotted.dotted_reserves import has_tie_role, single_source_line
+from ..dotted.dotted_reserves import has_tie_role, leading_dotted_tie, single_source_line
 from ..hidden.hidden_streams import event_duration_fraction
 from ..shared_measure.slicing import row_barline_indices
 from ..streams import first_meter
@@ -23,45 +23,26 @@ def subdivided_tie_followup_release_index(
     note after a rest.  That decoration does not widen its pre-bar interval.
     """
 
-    if (
-        not row
-        or row[-1].event.code != "|"
-        or not single_source_line(row)
-    ):
+    bars = row_barline_indices(row)
+    if len(bars) != 12 or row[-1].event.code != "|" or not single_source_line(row):
         return None
 
-    bar_indices = row_barline_indices(row)
-    if len(bar_indices) != 12:
-        return None
-
-    candidates: list[int] = []
-    for bar_ordinal in range(1, len(bar_indices)):
-        previous_start = bar_indices[bar_ordinal - 2] + 1 if bar_ordinal >= 2 else 0
-        previous = row[previous_start : bar_indices[bar_ordinal - 1]]
-        current_start = bar_indices[bar_ordinal - 1] + 1
-        current = row[current_start : bar_indices[bar_ordinal]]
+    sounded = {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
+    rests = {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
+    candidates = []
+    for left, middle, right in zip([-1, *bars], bars, bars[1:], strict=False):
+        if middle - left != 4 or right - middle != 3:
+            continue
+        tie, half, whole = (item.event for item in row[left + 1:middle])
+        rest, host = (item.event for item in row[middle + 1:right])
         if (
-            len(previous) == 3
-            and len(current) == 2
-            and previous[0].event.kind
-            in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-            and previous[0].event.duration_slashes == 1
-            and ")" in previous[0].event.code
-            and previous[1].event.kind
-            in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
-            and previous[1].event.duration_slashes == 1
-            and previous[2].event.kind
-            in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
-            and previous[2].event.duration_slashes == 0
-            and current[0].event.kind
-            in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
-            and current[0].event.duration_slashes == 0
-            and current[1].event.kind
-            in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-            and current[1].event.duration_slashes == 0
-            and bool(current[1].event.decorations)
+            tie.kind in sounded and ")" in tie.code
+            and half.kind in rests and whole.kind in rests and rest.kind in rests
+            and host.kind in sounded and host.decorations
+            and (tie.duration_slashes, half.duration_slashes, whole.duration_slashes,
+                 rest.duration_slashes, host.duration_slashes) == (1, 1, 0, 0, 0)
         ):
-            candidates.append(current_start + 1)
+            candidates.append(right - 1)
     return candidates[0] if len(candidates) == 1 else None
 
 
@@ -97,8 +78,6 @@ def decorated_post_rest_prebar_release_indices(
     )
 
 
-
-
 def four_beat_leading_tied_pickup_reserves(
     row: Sequence[LayoutEvent],
     *,
@@ -112,13 +91,8 @@ def four_beat_leading_tied_pickup_reserves(
     and third events.
     """
 
-    bars = tuple(
-        index for index, item in enumerate(row) if item.event.kind == MusicTokenKind.BARLINE
-    )
+    bars = tuple(row_barline_indices(row))
     prefix = row[:7]
-    if len(prefix) != 7:
-        return {}
-    _, _, tie_start, tie_end, *_ = prefix
     if (
         first_meter(time_sig) != (4, 4)
         or bars != (7, 18, 24)
@@ -133,8 +107,8 @@ def four_beat_leading_tied_pickup_reserves(
             Fraction(3, 2),
             Fraction(1, 2),
         )
-        or not has_tie_role(tie_start, "start")
-        or not has_tie_role(tie_end, "end")
+        or not has_tie_role(prefix[2], "start")
+        or not has_tie_role(prefix[3], "end")
     ):
         return {}
     return {2: 3.6, 4: 9.0}
@@ -147,20 +121,9 @@ def four_beat_leading_dotted_tie_reserve_index(
 ) -> int | None:
     """Return the reserve owner for a leading dotted tied pickup."""
 
-    prefix = row[:3]
-    if len(prefix) != 3:
-        return None
-    _, tie_start, tie_end = prefix
-    if (
-        first_meter(time_sig) != (4, 4)
-        or len(row_barline_indices(row)) < 4
-        or tuple(event_duration_fraction(item.event) for item in prefix)
-        != (Fraction(1, 4), Fraction(3, 4), Fraction(1, 2))
-        or not has_tie_role(tie_start, "start")
-        or not has_tie_role(tie_end, "end")
-    ):
-        return None
-    return 1
+    if len(row_barline_indices(row)) >= 4 and leading_dotted_tie(row, time_sig):
+        return 1
+    return None
 
 
 __all__ = [

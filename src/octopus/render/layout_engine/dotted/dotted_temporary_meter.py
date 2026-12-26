@@ -19,7 +19,7 @@ from .dotted_policy_types import (
     SourceIntervalAdjustment,
     SourceIntervalRetention,
 )
-from .dotted_reserves import _dotted_cadence, has_tie_role, single_source_line
+from .dotted_reserves import _dotted_cadence, has_tie_role, leading_dotted_tie, single_source_line
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,20 +45,15 @@ class DottedTemporaryMeterReserve:
             raise ValueError("temporary-meter dotted final denominator must be 864.6")
         if abs(self.denominator_change - 1.8) > GEOMETRY_EPSILON:
             raise ValueError("temporary-meter dotted denominator change must be 1.8")
-        retention = self.retentions[0]
-        if (
-            abs(retention.expected_width - 52.2) > GEOMETRY_EPSILON
-            or abs(retention.retained_width - 43.2) > GEOMETRY_EPSILON
-        ):
-            raise ValueError("temporary-meter dotted retention must measure 52.2 to 43.2")
-        for item, (before, after) in zip(self.additions, ((27.0, 36.0), (23.4, 25.2)), strict=True):
-            if (
-                abs(item.expected_width - before) > GEOMETRY_EPSILON
-                or abs(item.adjusted_width - after) > GEOMETRY_EPSILON
-            ):
-                raise ValueError(
-                    "temporary-meter dotted additions must measure 27.0 to 36.0 and 23.4 to 25.2"
-                )
+        (retention,) = self.retentions
+        measured = (
+            (retention.expected_width, retention.retained_width),
+            *((item.expected_width, item.adjusted_width) for item in self.additions),
+        )
+        expected = ((52.2, 43.2), (27.0, 36.0), (23.4, 25.2))
+        for (before, after), (base, target) in zip(measured, expected, strict=True):
+            if max(abs(before - base), abs(after - target)) > GEOMETRY_EPSILON:
+                raise ValueError(f"temporary-meter reserve must measure {base} to {target}")
 
     @property
     def denominator_change(self) -> float:
@@ -86,26 +81,16 @@ def dotted_temporary_meter_reserve(
         return None
 
     lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)
-    if not any(text for texts in lyric_profiles for text in texts) or any(
-        len(texts) > 2 for texts in lyric_profiles
-    ):
+    if not any(map(any, lyric_profiles)) or any(len(p) > 2 for p in lyric_profiles):
         return None
-
-    note = MusicTokenKind.NOTE
-    if not _dotted_cadence(row):
-        return None
-
-    temporary_closer = row[bars[0] + 1].event
+    closer, restored_note = row[bars[0] + 1], row[bars[2] - 1]
     if not (
-        temporary_closer.kind == note
-        and event_duration_fraction(temporary_closer) == Fraction(1)
-        and "ykh" in temporary_closer.code
-        and has_tie_role(row[bars[0] + 1], "end")
-    ):
-        return None
-    restored_note = row[bars[2] - 1]
-    if not (
-        restored_note.event.kind == note
+        _dotted_cadence(row)
+        and closer.event.kind == MusicTokenKind.NOTE
+        and event_duration_fraction(closer.event) == 1
+        and "ykh" in closer.event.code
+        and has_tie_role(closer, "end")
+        and restored_note.event.kind == MusicTokenKind.NOTE
         and event_duration_fraction(restored_note.event) == Fraction(1, 4)
         and restored_note.event.duration_slashes == 2
         and restored_note.event.duration_dots == 0
@@ -115,7 +100,7 @@ def dotted_temporary_meter_reserve(
     return DottedTemporaryMeterReserve(
         retentions=(SourceIntervalRetention(source_event_key(row[bars[1]]), 52.2, 43.2),),
         additions=(
-            SourceIntervalAdjustment(source_event_key(row[bars[0] + 1]), 27.0, 36.0),
+            SourceIntervalAdjustment(source_event_key(closer), 27.0, 36.0),
             SourceIntervalAdjustment(source_event_key(restored_note), 23.4, 25.2),
         ),
         expected_denominator=862.8,
@@ -139,18 +124,7 @@ def restored_meter_borrowed_cursor_indices(
     policy for shorter qualifying rows.
     """
 
-    prefix = row[:3]
-    if len(prefix) != 3:
-        return frozenset()
-    _, tie_start, tie_end = prefix
-    if (
-        first_meter(time_sig) != (4, 4)
-        or len(row) <= 34
-        or tuple(event_duration_fraction(item.event) for item in prefix)
-        != (Fraction(1, 4), Fraction(3, 4), Fraction(1, 2))
-        or not has_tie_role(tie_start, "start")
-        or not has_tie_role(tie_end, "end")
-    ):
+    if len(row) <= 34 or not leading_dotted_tie(row, time_sig):
         return frozenset()
     temporary = tuple(index for index, item in enumerate(row) if "'p:2/4'" in item.event.code)
     restored = tuple(index for index, item in enumerate(row) if "'p:4/4'" in item.event.code)
