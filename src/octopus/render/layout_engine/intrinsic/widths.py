@@ -33,6 +33,9 @@ _OVERLAY_DECORATIONS = frozenset({
     "sby3", "sby5", "sby7", "shy3", "shy4", "shy6",
 })
 
+_REST_LED_MARKS = _OVERLAY_DECORATIONS | {
+    "bc", "dy", "zy", "hx", "sby+", "xby", "xby+", "cy", "cy+", "yc", "rit",
+}
 
 @dataclass(frozen=True, slots=True)
 class IntrinsicWidthContext:
@@ -144,6 +147,10 @@ def intrinsic_event_width(
         and "ykh" in event.decorations
     ):
         width = SHORT_STEP
+    elif (next_bar and index > 0 and row[index - 1].event.kind in _RESTS
+          and not context.shares_barline_columns and not compound and not event.duration_dots
+          and event.kind == MusicTokenKind.NOTE and set(event.decorations) <= _REST_LED_MARKS):
+        width = BAR_GAP
     elif (next_bar and set(event.decorations) <= {"yc", "rit"} | _OVERLAY_DECORATIONS
           and (context.shares_barline_columns or set(event.decorations) <= {"yc", "rit"}
                or index > 0 and row[index - 1].event.kind in _RESTS)):

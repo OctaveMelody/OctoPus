@@ -6,7 +6,7 @@ from collections.abc import Sequence
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
-from ..dotted.dotted_reserves import has_tie_role, leading_dotted_tie, single_source_line
+from ..dotted.dotted_reserves import leading_dotted_tie, single_source_line, tie_role_ids
 from ..hidden.hidden_streams import event_duration_fraction
 from ..shared_measure.slicing import row_barline_indices
 from ..streams import first_meter
@@ -86,7 +86,7 @@ def four_beat_leading_tied_pickup_reserves(
     # Exact sixteenth units keep fractional tuplets distinct.
     if tuple(4 * event_duration_fraction(i.event) for i in prefix) != (2, 1, 1, 1, 3, 6, 2):
         return {}
-    if not has_tie_role(prefix[2], "start") or not has_tie_role(prefix[3], "end"):
+    if not tie_role_ids(prefix[2], "start") & tie_role_ids(prefix[3], "end"):
         return {}
     return {2: 3.6, 4: 9.0}
 

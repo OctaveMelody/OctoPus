@@ -12,7 +12,7 @@ from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction
 from ..keys import source_event_key
 from ..rows.row_signatures import row_lyric_profiles
-from ..shared_measure.slicing import row_barline_indices
+from ..shared_measure.slicing import row_barline_indices, timed_intervals
 from ..signatures import measure_durations
 from ..streams import first_meter
 from .dotted_policy_types import (
@@ -121,14 +121,9 @@ def restored_meter_borrowed_cursor_indices(
     restored = tuple(index for index, item in enumerate(row) if "'p:4/4'" in item.event.code)
     if len(temporary) != 1 or len(restored) != 1 or temporary[0] >= restored[0]:
         return frozenset()
-    onset = Fraction()
-    borrowed: set[int] = set()
-    for index in range(restored[0] + 1, len(row)):
-        if onset >= 3 or row[index].event.kind == MusicTokenKind.BARLINE:
-            break
-        borrowed.add(index)
-        onset += event_duration_fraction(row[index].event)
-    return frozenset(borrowed)
+    stop = next((i for i in row_barline_indices(row) if i > restored[0]), len(row))
+    intervals = timed_intervals(row, slice(restored[0] + 1, stop)) if stop > restored[0] + 1 else ()
+    return frozenset(i for start, _, i in intervals if start < 3)
 
 
 __all__ = [

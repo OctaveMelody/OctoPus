@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..keys import SourceEventKey, source_event_key
+from ..rows.row_signatures import row_lyric_profiles
 from ..shared_measure.slicing import row_barline_indices
 from .dotted_reserves import single_source_line, tie_role_ids
 
@@ -22,58 +23,29 @@ def hidden_sentinel_dotted_terminal_reserve_indices(
     Selection uses only the local construct topology and lyric ownership. Pitch,
     literal code, row length, event positions, and source identity do not select it.
     """
-    if (
-        len(row) < 4
-        or row[-1].event.kind != MusicTokenKind.BARLINE
-        or not single_source_line(row)
-    ):
-        return None
-
-    sentinels = [
-        index for index, item in enumerate(row)
-        if item.event.kind == MusicTokenKind.HIDDEN_REST
-    ]
     bars = row_barline_indices(row)
-    if len(sentinels) != 1 or len(bars) < 2:
+    if len(bars) < 2 or bars[-1] != len(row) - 1 or not single_source_line(row):
         return None
+    sentinels = [i for i, item in enumerate(row) if item.event.kind == MusicTokenKind.HIDDEN_REST]
+    if len(sentinels) != 1 or sentinels[0] + 2 >= len(row):
+        return None
+    lyrics = row_lyric_profiles(row, lyric_text_by_event)
 
-    def has_lyric(item: LayoutEvent) -> bool:
-        return bool(
-            lyric_text_by_event.get(
-                (item.event.span.start.line, item.event.index),
-                (),
-            )
+    def sung_tie(index: int, stop: int) -> bool:
+        starts = tie_role_ids(row[index], "start")
+        return bool(lyrics[index] and starts) and any(
+            starts & tie_role_ids(item, "end") for item in row[index + 1:stop]
         )
 
-    sentinel = sentinels[0]
-    release_index, transfer_index = sentinel + 1, sentinel + 2
-    if transfer_index >= len(row):
+    first = sentinels[0] + 1
+    release, transfer = row[first:first + 2]
+    if release.event.kind not in _SOUNDED or transfer.event.kind not in _SOUNDED:
         return None
-    release, transfer = row[release_index], row[transfer_index]
-    tie_ids = tie_role_ids(transfer, "start")
-    if (
-        release.event.kind not in _SOUNDED
-        or transfer.event.kind not in _SOUNDED
-        or not tie_ids
-        or not has_lyric(release)
-        or not has_lyric(transfer)
-        or not any(
-            tie_ids & tie_role_ids(item, "end") for item in row[transfer_index + 1 :]
-        )
-    ):
+    if not lyrics[first] or not sung_tie(first + 1, len(row)):
         return None
-
-    last_measure_start = bars[-2] + 1
     dotted_ties = [
-        index
-        for index in range(last_measure_start, bars[-1])
-        if row[index].event.duration_dots > 0
-        and tie_role_ids(row[index], "start")
-        and has_lyric(row[index])
-        and any(
-            tie_role_ids(row[index], "start") & tie_role_ids(later, "end")
-            for later in row[index + 1 : bars[-1]]
-        )
+        i for i in range(bars[-2] + 1, bars[-1])
+        if row[i].event.duration_dots > 0 and sung_tie(i, bars[-1])
     ]
     if len(dotted_ties) != 1:
         return None
