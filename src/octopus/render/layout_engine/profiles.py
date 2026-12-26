@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fractions import Fraction
-from functools import cached_property
+from functools import cached_property, reduce
+from itertools import accumulate
 from math import fsum, isfinite
+from operator import add
 
 
 @dataclass(frozen=True)
@@ -20,14 +22,12 @@ class LegacyIntrinsicProfile:
 
     @property
     def denominator(self) -> float:
-        return fsum(
-            (
-                *self.interval_widths,
-                self.terminal_width,
-                self.final_bar_width,
-                self.denominator_adjustment,
-            )
-        )
+        return self.denominator_for(self.interval_widths)
+
+    def denominator_for(self, steps: tuple[float, ...]) -> float:
+        """Use the same terminal terms after a shared or hidden row replaces its intervals."""
+        return fsum((*steps, self.terminal_width, self.final_bar_width,
+                     self.denominator_adjustment))
 
 
 @dataclass(frozen=True)
@@ -89,22 +89,13 @@ class SystemSpacingProfile:
 
     @property
     def visual_row_offsets(self) -> tuple[int, ...]:
-        offsets: list[int] = []
-        next_offset = 0
-        for chunk_count in self.chunk_counts:
-            offsets.append(next_offset)
-            next_offset += chunk_count
-        return tuple(offsets)
+        return tuple(accumulate(self.chunk_counts[:-1], initial=0))
 
     @property
     def source_line_y_offsets(self) -> tuple[float, ...]:
         offsets = [self.incoming_clearance]
-        for index, line_gap in enumerate(self.line_gaps):
-            offsets.append(
-                offsets[-1]
-                + (self.chunk_counts[index] - 1) * self.chunk_spacing
-                + line_gap
-            )
+        for count, gap in zip(self.chunk_counts[:-1], self.line_gaps, strict=True):
+            offsets.append(offsets[-1] + (count - 1) * self.chunk_spacing + gap)
         return tuple(offsets)
 
     @property
@@ -148,25 +139,18 @@ class SystemTransitionProfile:
     outgoing_dsb_clearance: float
 
     def __post_init__(self) -> None:
-        components = (
-            self.base_tail_height,
-            self.incoming_construct_clearance,
-            self.dsb_transition_clearance,
-            self.hidden_rest_transition_clearance,
-            self.outgoing_dsb_clearance,
-        )
-        if any(not isfinite(value) or value < 0 for value in components):
+        if any(not isfinite(v) or v < 0 for v in self._components()):
             raise ValueError("system transition components must be finite and non-negative")
+
+    def _components(self) -> tuple[float, ...]:
+        return (self.base_tail_height, self.incoming_construct_clearance,
+                self.dsb_transition_clearance, self.hidden_rest_transition_clearance,
+                self.outgoing_dsb_clearance)
 
     @property
     def total_height(self) -> float:
-        return (
-            self.base_tail_height
-            + self.incoming_construct_clearance
-            + self.dsb_transition_clearance
-            + self.hidden_rest_transition_clearance
-            + self.outgoing_dsb_clearance
-        )
+        # Keep the left-to-right order of the five contributions.
+        return reduce(add, self._components())
 
 
 @dataclass(frozen=True)

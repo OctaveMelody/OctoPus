@@ -177,37 +177,27 @@ def _merge_compatible_singleton_onset_widths(
     onsets = [Fraction(), Fraction()]
     prior_match = True
     for ordinal, slices in enumerate(iter_shared_measure_slices(bar_indices)):
-        durations: list[Fraction] = []
-        starts: list[Fraction] = []
-        for voice, (row, span) in enumerate(zip(rows, slices, strict=True)):
-            start, end = span.start, span.stop
-            # A hidden or block event in the prefix disqualifies every later measure.
-            if any(i.block is not None or i.event.kind == Kind.HIDDEN_REST for i in row[start:end]):
-                return
-            content_start = start + int(row[start].event.kind == Kind.BARLINE)
-            if content_start > start and end > start:
-                onsets[voice] += event_duration_fraction(row[start].event)
-            starts.append(onsets[voice])
-            duration = sum(
-                (event_duration_fraction(i.event) for i in row[content_start:end]), Fraction()
-            )
-            durations.append(duration)
-            onsets[voice] += duration
-
+        durations = []
+        for v, span in enumerate(slices):
+            items = rows[v][span]
+            if any(i.block is not None or i.event.kind == Kind.HIDDEN_REST for i in items):
+                return  # A hidden prefix blocks later merges too.
+            if items and items[0].event.kind == Kind.BARLINE:
+                onsets[v] += event_duration_fraction(items[0].event)
+                items = items[1:]
+            durations.append(sum((event_duration_fraction(i.event) for i in items), Fraction()))
+        aligned = onsets[0] == onsets[1]
+        onsets = [x + d for x, d in zip(onsets, durations, strict=True)]
+        difference = abs(durations[0] - durations[1])
         preceding_equal = prior_match
-        prior_match = prior_match and durations[0] == durations[1]
+        prior_match &= not difference
         count = slices[0].stop - slices[0].start - 1
-        codes = frozenset(r[b.start].event.code for r, b in zip(rows, slices, strict=True))
-        if (
-            count < 1
-            or starts[0] != starts[1]
-            or len(codes) > 1
-            and not codes <= _MIXED_ENTRIES
-            or ordinal == len(bar_indices[0]) - 1
-            and any(terminal_punctuation_by_row[:2])
-            or count > 1
-            and (not preceding_equal or abs(durations[0] - durations[1]) != 1)
-        ):
+        if (count < 1 or not aligned
+                or ordinal == len(bar_indices[0]) - 1 and any(terminal_punctuation_by_row[:2])
+                or count > 1 and (not preceding_equal or difference != 1)):
+            continue
+        codes = {r[s.start].event.code for r, s in zip(rows, slices, strict=True)}
+        if len(codes) > 1 and not codes <= _MIXED_ENTRIES:
             continue
         for voice, (row, span) in enumerate(zip(rows, slices, strict=True)):
             start, end = span.start, span.stop

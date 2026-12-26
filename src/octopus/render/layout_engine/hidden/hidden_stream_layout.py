@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from fractions import Fraction
 from itertools import pairwise
-from math import fsum
 
 from octopus.normalization.types import MusicEvent, SemanticConstruct, SystemModel
 from octopus.parser.ast import MusicTokenKind
@@ -275,10 +274,7 @@ def _justify_hidden_measure(
             items, metrics=metrics, left=left, lyric_text_by_event={}
         )
         visible_intervals = profile.interval_widths[1:]
-        denominator = fsum((
-            *visible_intervals, profile.terminal_width, profile.final_bar_width,
-            profile.denominator_adjustment,
-        ))
+        denominator = profile.denominator_for(visible_intervals)
         if len(visible_intervals) == len(items) - 3 and denominator > 0:
             scale = (target_width + 14.0) / denominator
             items[0].x = left

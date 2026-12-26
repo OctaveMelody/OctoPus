@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from fractions import Fraction
-from math import fsum
 
 from octopus.render.core.layout_types import LayoutEvent, PageMetrics
 from octopus.render.layout_engine.grid.beat_grid import GridEventKey
@@ -13,6 +12,7 @@ from octopus.render.layout_engine.spacing.system_spacing import VOICE_GROUP_GUTT
 
 from ....parser.ast import MusicTokenKind
 from ..grid.shared_grid_policies import synthetic_hidden_rest_pre_barline_release_index
+from ..rows.row_signatures import row_lyric_profiles
 from .dsb_continuation_widths import compute_dsb_continuation_widths
 from .dsb_gap_reserves import apply_dsb_gap_reserves
 from .dsb_multiblock_widths import hook_grid_rejected
@@ -76,21 +76,11 @@ def build_shared_projection_plan(
     )
     fixed_grace_width = sum(reserve.width for reserve in grace_timeline)
     profile_denominators = tuple(
-        fsum(
-            (
-                *denominator_row_widths,
-                profile.terminal_width,
-                profile.final_bar_width,
-                profile.denominator_adjustment,
-            )
-        )
-        for denominator_row_widths, profile in zip(reconciled_widths, profiles, strict=True)
+        profile.denominator_for(widths)
+        for widths, profile in zip(reconciled_widths, profiles, strict=True)
     )
-    denominator = (
-        profile_denominators[0]
-        if primary and not compound
-        else max(profile_denominators, default=0.0)
-    )
+    denominator = (profile_denominators[0] if primary and not compound
+                   else max(profile_denominators, default=0.0))
     denominator -= grace_adjustment
     denominator -= leading_pickup_slot_width / 10.0
     denominator += request.shared_leading_accidental_reserve
@@ -98,23 +88,15 @@ def build_shared_projection_plan(
         denominator += SHARED_DSB_PLACEHOLDER_RESERVE * sum(
             item.block == "dsb-placeholder" for row in rows for item in row
         )
-    if (
-        compound and not grace_timeline
-        and any(
-            {index, index + 1} <= skip_indices
-            and any(
-                any(
-                    request.lyric_text_by_voice.get(row[0].voice, {}).get(
-                        (later.event.span.start.line, later.event.index), ()
-                    )
-                )
-                for later in row[index + 2 :]
-            )
-            for row, skip_indices in zip(rows, request.skip_indices_by_row, strict=True)
-            for index in skip_indices
-        )
-    ):
-        denominator -= 9.0
+    if compound and not grace_timeline:
+        for row, skipped in zip(rows, request.skip_indices_by_row, strict=True):
+            pair = min((i for i in skipped if i + 1 in skipped), default=None)
+            if pair is None:
+                continue
+            lyrics = request.lyric_text_by_voice.get(row[0].voice, {})
+            if any(map(any, row_lyric_profiles(row[pair + 2:], lyrics))):
+                denominator -= 9.0
+                break
     right = float(request.metrics.width - request.metrics.margin_right + 3)
     scale_numerator = right - request.left - fixed_grace_width
     if dsb_union_widths is None or not dsb_union_widths[2]:
@@ -125,14 +107,10 @@ def build_shared_projection_plan(
     if denominator <= 0:
         return None
     scale = scale_numerator / denominator
-    if policy.uses_shared_first_onset_grace_anchor:
-        shared_anchor_offset = policy.first_onset_grace_anchor_width
-    elif policy.mixed_origin_four_voice_grid:
-        shared_anchor_offset = leading_pickup_slot_width * scale / 2.0
-    elif request.shared_leading_accidental_reserve:
-        shared_anchor_offset = request.shared_leading_accidental_reserve * scale / 2.0
-    else:
-        shared_anchor_offset = 0.0
+    leading = (leading_pickup_slot_width if policy.mixed_origin_four_voice_grid
+               else request.shared_leading_accidental_reserve)
+    shared_anchor_offset = (policy.first_onset_grace_anchor_width
+                            if policy.uses_shared_first_onset_grace_anchor else leading * scale / 2)
     if hook_grid_rejected(dsb_union_widths, rows, scale, shared_anchor_offset):
         return None
     return SharedProjectionPlan(
@@ -153,8 +131,16 @@ def build_shared_projection_plan(
 def project_shared_system(plan: SharedProjectionPlan) -> None:
     if plan.grid_owned and plan.grid_projection is not None:
         _project_grid_owned_system(plan)
-        _stamp_projection_scale(plan)
-        return
+    else:
+        _project_interval_rows(plan)
+    kind = "grid" if plan.grid_owned else "shared"
+    for row in plan.request.rows:
+        for item in row:
+            item.projection_scale = plan.scale
+            item.projection_kind = kind
+
+
+def _project_interval_rows(plan: SharedProjectionPlan) -> None:
     request = plan.request
     policy = request.policy
     rows = request.rows
@@ -169,11 +155,7 @@ def project_shared_system(plan: SharedProjectionPlan) -> None:
             onset += event_duration_fraction(row[index - 1].event)
             bar = item.event.kind == MusicTokenKind.BARLINE
             base = project_interval_prefix(
-                widths,
-                origin=measure_left,
-                scale=plan.scale,
-                start=measure_start,
-                end=index,
+                widths, origin=measure_left, scale=plan.scale, start=measure_start, end=index,
                 summation="compensated" if compensated else "legacy",
             )
             # A measure origin never includes fixed grace or closer offsets.
@@ -195,15 +177,6 @@ def project_shared_system(plan: SharedProjectionPlan) -> None:
                 item.x -= 3.6 * plan.scale
         row[-1].x = plan.right
     align_host_local_grace_measure_onsets(plan)
-    _stamp_projection_scale(plan)
-
-
-def _stamp_projection_scale(plan: SharedProjectionPlan) -> None:
-    kind = "grid" if plan.grid_owned else "shared"
-    for row in plan.request.rows:
-        for item in row:
-            item.projection_scale = plan.scale
-            item.projection_kind = kind
 
 
 def _grid_x_for_item(plan: SharedProjectionPlan, item: LayoutEvent, ordinal: int) -> float | None:
@@ -268,18 +241,14 @@ def _apply_shared_dsb_nested_tie_reserves(
     for index, item in enumerate(row[:-1]):
         if index >= len(adjusted):
             break
-        tie_roles = tuple(role for role in item.event.construct_roles if ":tie:" in role)
-        next_tie_roles = tuple(
-            role for role in row[index + 1].event.construct_roles if ":tie:" in role
-        )
-        if row[index + 1].block == "dsb-tail" and any(
-            role.endswith(":start") for role in tie_roles
-        ):
+        roles = [role for role in item.event.construct_roles if ":tie:" in role]
+        starts = any(role.endswith(":start") for role in roles)
+        following = row[index + 1]
+        if starts and following.block == "dsb-tail":
             adjusted[index] += 9.0
-        elif len(tie_roles) >= 2 and (
-            any(role.endswith(":start") for role in tie_roles)
-            or sum(role.endswith(":end") for role in next_tie_roles) >= 2
-        ):
+        elif len(roles) >= 2 and (starts or sum(
+            ":tie:" in role and role.endswith(":end") for role in following.event.construct_roles
+        ) >= 2):
             adjusted[index] += 3.6
     return tuple(adjusted)
 
