@@ -20,7 +20,6 @@ from ..reserves.reserve_classifiers import (
     decorated_post_rest_prebar_release_indices,
     four_beat_leading_dotted_tie_reserve_index,
     four_beat_leading_tied_pickup_reserves,
-    subdivided_tie_followup_release_index,
 )
 from ..rows.row_signatures import has_single_verse, row_lyric_profiles
 from ..shared_measure.slicing import row_barline_indices
@@ -130,15 +129,11 @@ def apply_decorated_prebar_reserves(
     """Retain ordinary bar width after a rest-led decorated note."""
 
     owners = decorated_post_rest_prebar_release_indices(row, time_sig=time_sig)
-    tie = subdivided_tie_followup_release_index(row)
     widths = profile.interval_widths
-    targets = dict.fromkeys(owners, 25.2)
-    if tie is not None and tie + 1 < len(widths) and tie not in targets:
-        targets[tie] = widths[tie + 1]
     # Only release the plain style step. Preserve slide, accidental and lyric clearance.
     retain = {
-        i: limit for i, limit in targets.items()
-        if abs(widths[i] - 27.0) <= GEOMETRY_EPSILON and limit < widths[i]
+        i: 25.2 for i in owners
+        if abs(widths[i] - 27.0) <= GEOMETRY_EPSILON
         and not {"shy", "xhy"}.intersection(row[i].event.decorations)
     }
     if not retain:

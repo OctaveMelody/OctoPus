@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import replace
 
 from ....parser.ast import MusicTokenKind
@@ -55,23 +54,8 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
         )
     profile = pickup.apply_decorated_prebar_reserves(row, time_sig=meter, profile=profile)
 
-    terminal = profile.terminal_width
-
-    def add(indices: Iterable[int] | int | None, amount: float = 9.0, *,
-            release: float = 0.0) -> None:
-        nonlocal profile
-        if indices is None:
-            return
-        additions = dict.fromkeys([indices] if isinstance(indices, int) else indices, amount)
-        if additions:
-            profile = reserves.allocate(
-                profile.interval_widths, profile.terminal_width, add=additions, release=release,
-            ).apply_to(profile)
-
     # Shared voices already own their onset columns. Never widen them locally.
     solo = not request.shared_voices and not request.bz_spill_placeholder_positions
-    if solo and first_meter(meter) == (2, 4):
-        add(dotted.lyric_owned_hidden_sentinel_reserve_index(row, lyrics))
     if (solo and first_meter(meter) == (4, 4) and any(i.event.duration_dots for i in row)
             and not any(i.block or "'p:" in i.event.code for i in row)):
         transfer = lyricless_dotted_terminal_transfer(row, lyrics)
@@ -82,8 +66,11 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
             owners, release = reserve
             unpaid = [i for i in owners if before_pickup[i] == after_pickup[i]]
             release = min(release, 9.0 * len(unpaid))
-            if release <= terminal:
-                add(unpaid, release=release)
+            if unpaid and release <= profile.terminal_width:
+                profile = reserves.allocate(
+                    profile.interval_widths, profile.terminal_width,
+                    add=dict.fromkeys(unpaid, 9.0), release=release,
+                ).apply_to(profile)
     correction = hidden_sentinel_dotted_terminal_reserve_indices(row, lyrics)
     if correction is not None:
         release, target, onset = resolve_source_event_key_indices(row, correction)
@@ -91,7 +78,11 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
             profile.interval_widths, profile.terminal_width,
             retain={release: INTRINSIC_SHORT_STEP}, add={target: 3.6, onset: 9.0},
         ).apply_to(profile)
-    add(dotted.dual_verse_middle_bar_reserve_index(row, lyrics), 1.8)
+    middle = dotted.dual_verse_middle_bar_reserve_index(row, lyrics)
+    if middle is not None:
+        profile = reserves.allocate(
+            profile.interval_widths, profile.terminal_width, add={middle: 1.8},
+        ).apply_to(profile)
 
     return SyllabicProfileState(
         profile=profile,

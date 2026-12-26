@@ -161,27 +161,6 @@ def dotted_second_ending_release(
     ))
 
 
-def lyric_owned_hidden_sentinel_reserve_index(
-    row: Sequence[LayoutEvent],
-    lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
-) -> int | None:
-    """A tied hook closes before a zero-time lyric spacer and second ending."""
-    if not row or row[-1].event.code != "|]/" or not single_source_line(row):
-        return None
-    if not has_single_verse(row_lyric_profiles(row, lyric_text_by_event)):
-        return None
-    owners = [
-        i - 1 for i, item in enumerate(row[1:-2], 1)
-        if item.event.kind == MusicTokenKind.HIDDEN_REST and not event_duration_fraction(item.event)
-        and "ykh" in row[i - 1].event.code and has_tie_role(row[i - 1], "end")
-        and row[i - 1].event.kind == MusicTokenKind.NOTE
-        and row[i + 1].event.kind == MusicTokenKind.NOTE and _bracket(row[i + 2], "start")
-        and event_duration_fraction(row[i - 1].event) == 1
-        and event_duration_fraction(row[i + 1].event) == 1
-    ]
-    return owners[0] if len(owners) == 1 else None
-
-
 def dual_verse_middle_bar_reserve_index(
     row: Sequence[LayoutEvent],
     lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
@@ -240,7 +219,6 @@ __all__ = [
     "has_tie_role",
     "dotted_second_ending_release",
     "dual_verse_middle_bar_reserve_index",
-    "lyric_owned_hidden_sentinel_reserve_index",
     "single_source_line",
     "sung_beat_reserves",
     "tie_role_ids",

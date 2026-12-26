@@ -15,31 +15,6 @@ _SOUNDED = {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
 _RESTS = {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
 
 
-def subdivided_tie_followup_release_index(
-    row: Sequence[LayoutEvent],
-) -> int | None:
-    """Find a decorated pre-bar host after a subdivided tied cadence."""
-    bars = row_barline_indices(row)
-    if len(bars) != 12 or row[-1].event.code != "|" or not single_source_line(row):
-        return None
-
-    candidates = []
-    for left, middle, right in zip([-1, *bars], bars, bars[1:], strict=False):
-        if middle - left != 4 or right - middle != 3:
-            continue
-        tie, half, whole = (item.event for item in row[left + 1:middle])
-        rest, host = (item.event for item in row[middle + 1:right])
-        if (
-            tie.kind in _SOUNDED and ")" in tie.code
-            and half.kind in _RESTS and whole.kind in _RESTS and rest.kind in _RESTS
-            and host.kind in _SOUNDED and host.decorations
-            and (tie.duration_slashes, half.duration_slashes, whole.duration_slashes,
-                 rest.duration_slashes, host.duration_slashes) == (1, 1, 0, 0, 0)
-        ):
-            candidates.append(right - 1)
-    return candidates[0] if len(candidates) == 1 else None
-
-
 def decorated_post_rest_prebar_release_indices(
     row: Sequence[LayoutEvent],
     *,
@@ -52,12 +27,16 @@ def decorated_post_rest_prebar_release_indices(
         return ()
     owners = []
     for bar in row_barline_indices(row):
-        if bar < 3 or bar == len(row) - 1:
+        if bar < 2 or bar == len(row) - 1:
             continue
-        prev, rest, host = (i.event for i in row[bar - 3:bar])
-        if (host.kind in _SOUNDED and host.decorations and "zkh" not in host.decorations
-                and rest.kind in _RESTS and (prev.kind in _SOUNDED
-                or prev.kind == rest.kind == MusicTokenKind.HIDDEN_REST)):
+        rest, host = (i.event for i in row[bar - 2:bar])
+        if (rest.kind not in _RESTS or host.kind not in _SOUNDED
+                or not host.decorations or "zkh" in host.decorations):
+            continue
+        prev = row[bar - 3].event.kind if bar > 2 else None
+        if (prev in _SOUNDED or prev == rest.kind == MusicTokenKind.HIDDEN_REST
+                or (prev in (None, MusicTokenKind.BARLINE)
+                    and event_duration_fraction(rest) == event_duration_fraction(host) == 1)):
             owners.append(bar - 1)
     return tuple(owners)
 
@@ -98,5 +77,4 @@ __all__ = [
     "decorated_post_rest_prebar_release_indices",
     "four_beat_leading_tied_pickup_reserves",
     "four_beat_leading_dotted_tie_reserve_index",
-    "subdivided_tie_followup_release_index",
 ]
