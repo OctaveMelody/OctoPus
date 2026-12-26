@@ -61,17 +61,6 @@ def _dotted_cadence(row: Sequence[LayoutEvent]) -> bool:
     )
 
 
-def _three_bars(row: Sequence[LayoutEvent], bars: tuple[int, int, int]) -> bool:
-    return (
-        bool(row)
-        and row[-1].event.kind == MusicTokenKind.BARLINE
-        and row[-1].event.code == "|"
-        and single_source_line(row)
-        and tuple(row_barline_indices(row)) == bars
-        and measure_durations(row) == (4, 4, 4)
-    )
-
-
 def beat_dots(row: Sequence[LayoutEvent]) -> tuple[int, ...]:
     """Dotted eighths completing a beat after a sixteenth in the same measure."""
     if not single_source_line(row):
@@ -182,20 +171,15 @@ def dotted_second_ending_release(
     if len(candidates) != 1:
         return None
     first_owner, second_owner = candidates[0], row[sentinel]
-    # The cadence check fixes the final three hosts. Each requires an explicit blank.
-    for item in row[-4:-1]:
-        key = item.event.span.start.line, item.event.index
-        if key not in lyric_text_by_event or any(lyric_text_by_event[key]):
-            return None
-    # The first owner is a rest-led decorated note: the base width model
-    # already retains the plain 25.2 bar step there, so this retention is a
-    # no-op pin guarding against drift back to the 27.0 reserve.
+    # An absent lyric and an explicit empty syllable have different ownership.
+    if any(not texts or any(texts) for texts in lyric_profiles[-4:-1]):
+        return None
+    # The decorated owner pins its existing bar gap. Only the sentinel releases space.
     return DottedSecondEndingRelease(
         retentions=(
             SourceIntervalRetention(source_event_key(first_owner), 25.2, 25.2),
             SourceIntervalRetention(source_event_key(second_owner), 36.0, 27.0),
         ),
-        source_domain_change=-7.2,
     )
 
 
@@ -265,15 +249,15 @@ def dual_verse_middle_bar_reserve_index(
     row: Sequence[LayoutEvent],
     lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
 ) -> int | None:
-    bars = (10, 20, 30)
-    if not _three_bars(row, bars):
+    bars = row_barline_indices(row)
+    if (bars != [10, 20, 30] or row[-1].event.kind != MusicTokenKind.BARLINE
+            or row[-1].event.code != "|"
+            or not single_source_line(row) or measure_durations(row) != (4, 4, 4)):
         return None
-    lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)
-    if max((len(texts) for texts in lyric_profiles), default=0) != 2 or not any(
-        map(any, lyric_profiles)
-    ):
-        return None
-    return bars[1] - 1 if _dotted_cadence(row) else None
+    lyrics = row_lyric_profiles(row, lyric_text_by_event)
+    if max(map(len, lyrics)) == 2 and any(map(any, lyrics)) and _dotted_cadence(row):
+        return bars[1] - 1
+    return None
 
 
 def single_verse_cross_bar_dotted_reserve_indices(

@@ -22,7 +22,6 @@ from ..keys import resolve_source_event_key_indices
 from ..profiles import LegacyIntrinsicProfile
 from ..reserves import interval_reserves as reserves
 from ..reserves.compound_reserves import apply_compound_beat_boundary_reserves
-from ..reserves.reserve_classifiers import subdivided_tie_followup_release_index
 from ..rows.row_signatures import row_lyric_profiles
 from ..signatures import measure_durations
 from ..streams import first_meter, uses_compound_meter
@@ -59,9 +58,6 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
     profile = pickup.apply_decorated_prebar_reserves(row, time_sig=meter, profile=profile)
 
     widths, terminal = profile.interval_widths, profile.terminal_width
-    tie = subdivided_tie_followup_release_index(row)
-    if tie is not None and tie + 1 < len(widths):
-        widths = reserves.cap_interval(widths, tie, widths[tie + 1]).interval_widths
 
     def add(indices: Iterable[int] | int | None, amount: float = 9.0, *,
             release: float = 0.0) -> None:

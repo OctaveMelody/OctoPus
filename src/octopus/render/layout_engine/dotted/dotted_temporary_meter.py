@@ -72,7 +72,7 @@ def dotted_temporary_meter_reserve(
     if (
         first_meter(time_sig) != (4, 4)
         or not single_source_line(row)
-        or measure_durations(row) != (Fraction(4), Fraction(2), Fraction(4), Fraction(4))
+        or measure_durations(row) != (4, 2, 4, 4)
         or row[-1].event.code != "|"
         or sum(i.event.code.count("'p:") for i in row) != 2
         or row[bars[0]].event.code != "|'p:2/4'"
@@ -113,17 +113,8 @@ def restored_meter_borrowed_cursor_indices(
     *,
     time_sig: str,
 ) -> frozenset[int]:
-    """Return restored-meter events that still carry the temporary borrowed reserve.
-
-    Admission is the leading dotted tied pickup in four-four that borrows across
-    a row's single temporary 2/4 excursion, followed by the restored-meter marker:
-    the row opens with the 1/4, 3/4, 1/2 duration figure with tie start/end roles,
-    and has exactly one 2/4 marker before a 4/4 restoration. The borrowed reserve
-    then expires after three beats or at the next barline. The legacy row-shape
-    bound ``len(row) <= 34`` is retained until reference evidence establishes the
-    policy for shorter qualifying rows.
-    """
-
+    """After the tied pickup and single 2/4 excursion, borrow at most three restored beats."""
+    # Shorter rows lack reference evidence for the borrowed cursor.
     if len(row) <= 34 or not leading_dotted_tie(row, time_sig):
         return frozenset()
     temporary = tuple(index for index, item in enumerate(row) if "'p:2/4'" in item.event.code)

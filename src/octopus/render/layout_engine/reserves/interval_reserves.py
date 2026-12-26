@@ -148,6 +148,15 @@ def apply_measured_reserves(
     widths = profile.interval_widths
     retain, add = {}, {}
     for index, item in zip(indices, owners, strict=True):
+        # A no-op bar-gap pin must preserve additional slide or accidental clearance.
+        if isinstance(item, SourceIntervalRetention) and (
+            item.expected_width == item.retained_width == 25.2
+        ):
+            event = row[index].event
+            slide = bool({"shy", "xhy"}.intersection(event.decorations))
+            extra = 3.6 * (bool(event.accidental) + slide)
+            if extra and abs(widths[index] - item.expected_width - extra) <= GEOMETRY_EPSILON:
+                continue
         if abs(widths[index] - item.expected_width) > GEOMETRY_EPSILON:
             if skip_incompatible_widths:
                 return profile

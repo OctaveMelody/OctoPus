@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from fractions import Fraction
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
@@ -16,13 +15,7 @@ from ..streams import first_meter
 def subdivided_tie_followup_release_index(
     row: Sequence[LayoutEvent],
 ) -> int | None:
-    """Return the style interval released after a subdivided tie/rest cadence.
-
-    The admitted single-voice form closes a tie on a half-beat note, completes
-    the measure with half-/full-beat rests, then places a decorated undivided
-    note after a rest.  That decoration does not widen its pre-bar interval.
-    """
-
+    """Find a decorated pre-bar host after a subdivided tied cadence."""
     bars = row_barline_indices(row)
     if len(bars) != 12 or row[-1].event.code != "|" or not single_source_line(row):
         return None
@@ -83,33 +76,17 @@ def four_beat_leading_tied_pickup_reserves(
     *,
     time_sig: str,
 ) -> dict[int, float]:
-    """Return prefix reserves transferred from a sparse row's terminal owner.
-
-    Admission reads visible facts: four-four, exactly three barlines with the
-    closing barline as the row's final event, the opening measure running the
-    tied pickup duration figure, and that tie spanning the figure's second
-    and third events.
-    """
-
+    """Transfer the sparse tied pickup from the terminal reserve."""
     bars = tuple(row_barline_indices(row))
-    prefix = row[:7]
-    if (
-        first_meter(time_sig) != (4, 4)
-        or bars != (7, 18, 24)
-        or row[-1].event.kind != MusicTokenKind.BARLINE
-        or tuple(event_duration_fraction(item.event) for item in prefix)
-        != (
-            Fraction(1, 2),
-            Fraction(1, 4),
-            Fraction(1, 4),
-            Fraction(1, 4),
-            Fraction(3, 4),
-            Fraction(3, 2),
-            Fraction(1, 2),
-        )
-        or not has_tie_role(prefix[2], "start")
-        or not has_tie_role(prefix[3], "end")
-    ):
+    if first_meter(time_sig) != (4, 4) or bars != (7, 18, 24):
+        return {}
+    if row[-1].event.kind != MusicTokenKind.BARLINE:
+        return {}
+    prefix = row[:bars[0]]
+    # Exact sixteenth units keep fractional tuplets distinct.
+    if tuple(4 * event_duration_fraction(i.event) for i in prefix) != (2, 1, 1, 1, 3, 6, 2):
+        return {}
+    if not has_tie_role(prefix[2], "start") or not has_tie_role(prefix[3], "end"):
         return {}
     return {2: 3.6, 4: 9.0}
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
@@ -14,13 +13,14 @@ from ..dotted.dotted_reserves import (
     _ending_sentinel,
     single_source_line,
 )
-from ..keys import resolve_source_event_key_indices, source_event_key
+from ..keys import source_event_key
 from ..profiles import LegacyIntrinsicProfile
-from ..reserves.interval_reserves import allocate, cap_interval
+from ..reserves.interval_reserves import allocate, apply_measured_reserves
 from ..reserves.reserve_classifiers import (
     decorated_post_rest_prebar_release_indices,
     four_beat_leading_dotted_tie_reserve_index,
     four_beat_leading_tied_pickup_reserves,
+    subdivided_tie_followup_release_index,
 )
 from ..rows.row_signatures import has_single_verse, row_lyric_profiles
 from ..signatures import (
@@ -116,16 +116,11 @@ def apply_hidden_pickup_reserves(
     )
     if leading_release is not None:
         releases = (leading_release, *releases)
-    for retention in releases:
-        release_index = resolve_source_event_key_indices(row, (retention.event_key,))[0]
-        actual_width = profile.interval_widths[release_index]
-        if abs(actual_width - retention.expected_width) > GEOMETRY_EPSILON:
-            raise ValueError(
-                f"hidden pickup base width drift for {retention.event_key}: expected "
-                f"{retention.expected_width}, actual {actual_width}"
-            )
-        release = cap_interval(profile.interval_widths, release_index, retention.retained_width)
-        profile = replace(profile, interval_widths=release.interval_widths)
+    if releases:
+        profile = apply_measured_reserves(
+            row, profile, releases, label="hidden pickup",
+            expected_delta=-9.0 if leading_release else 0.0,
+        )
     pickup_reserves = four_beat_leading_tied_pickup_reserves(row, time_sig=time_sig)
     if pickup_reserves:
         profile = allocate(
@@ -148,21 +143,21 @@ def apply_decorated_prebar_reserves(
 ) -> LegacyIntrinsicProfile:
     """Retain ordinary bar width after a rest-led decorated note."""
 
-    for release_index in decorated_post_rest_prebar_release_indices(row, time_sig=time_sig):
-        current_width = profile.interval_widths[release_index]
-        # A slide keeps its intrinsic clearance at the barline.
-        if {"shy", "xhy"}.intersection(row[release_index].event.decorations):
-            continue
-        if abs(current_width - 25.2) <= GEOMETRY_EPSILON:
-            continue
-        if abs(current_width - 27.0) > GEOMETRY_EPSILON:
-            raise ValueError(
-                f"decorated pre-bar base width drift at interval {release_index}: "
-                f"expected 27.0 or an existing 25.2 retention, actual {current_width}"
-            )
-        release = cap_interval(profile.interval_widths, release_index, 25.2)
-        profile = replace(profile, interval_widths=release.interval_widths)
-    return profile
+    owners = decorated_post_rest_prebar_release_indices(row, time_sig=time_sig)
+    tie = subdivided_tie_followup_release_index(row)
+    widths = profile.interval_widths
+    targets = dict.fromkeys(owners, 25.2)
+    if tie is not None and tie + 1 < len(widths) and tie not in targets:
+        targets[tie] = widths[tie + 1]
+    # Only release the plain style step. Preserve slide, accidental and lyric clearance.
+    retain = {
+        i: limit for i, limit in targets.items()
+        if abs(widths[i] - 27.0) <= GEOMETRY_EPSILON and limit < widths[i]
+        and not {"shy", "xhy"}.intersection(row[i].event.decorations)
+    }
+    if not retain:
+        return profile
+    return allocate(widths, profile.terminal_width, retain=retain).apply_to(profile)
 
 
 __all__ = [
