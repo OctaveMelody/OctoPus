@@ -21,7 +21,7 @@ from ..beat_grid_engine.natural import (
     natural_measure_widths,
     natural_measure_widths_for_lines,
 )
-from ..beat_grid_engine.projection import project_shared_grid
+from ..beat_grid_engine.projection import project_event_keyed_grid, project_shared_grid
 from ..beat_grid_engine.spacing import (
     beat_barline_trailing,
     beat_terminal,
@@ -84,6 +84,7 @@ __all__ = [
     "natural_layout",
     "natural_measure_widths",
     "natural_measure_widths_for_lines",
+    "project_event_keyed_grid",
     "project_shared_grid",
     "syllable_overflows",
     "syllable_texts",

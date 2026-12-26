@@ -139,6 +139,7 @@ def apply_measured_reserves(
     *,
     label: str,
     expected_delta: float,
+    skip_incompatible_widths: bool = False,
 ) -> LegacyIntrinsicProfile:
     """Resolve stable owners before changing any width, including no-op retentions."""
     owners: tuple[SourceIntervalRetention | SourceIntervalAdjustment, ...]
@@ -148,6 +149,8 @@ def apply_measured_reserves(
     retain, add = {}, {}
     for index, item in zip(indices, owners, strict=True):
         if abs(widths[index] - item.expected_width) > GEOMETRY_EPSILON:
+            if skip_incompatible_widths:
+                return profile
             raise ValueError(f"{label} base width drift for {item.event_key}")
         if isinstance(item, SourceIntervalRetention):
             retain[index] = item.retained_width

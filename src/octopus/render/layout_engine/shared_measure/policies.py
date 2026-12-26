@@ -35,6 +35,7 @@ def apply_measure_slack(
     *,
     raw_terminal_width: float,
     deficit: float | None = None,
+    chunk_width: float = INTRINSIC_SHORT_STEP,
 ) -> list[float]:
     """Release a shared-measure deficit terminal-ward, then cap a reserve-only closer.
 
@@ -46,7 +47,7 @@ def apply_measure_slack(
     if deficit is not None:
         remaining = deficit
         for index in range(len(replacement) - 1, -1, -1):
-            addition = min(INTRINSIC_SHORT_STEP, remaining)
+            addition = min(chunk_width, remaining)
             replacement[index] += addition
             remaining -= addition
             if remaining <= GEOMETRY_EPSILON:
@@ -65,4 +66,31 @@ def apply_measure_slack(
     return replacement
 
 
-__all__ = ["apply_measure_slack", "find_punctuation_reserve"]
+def allocate_shared_measure_deficit(
+    current_widths: Sequence[float], deficit: float, *, chunk_width: float = INTRINSIC_SHORT_STEP
+) -> list[float]:
+    """Use the shared allocator without a terminal closer."""
+    return apply_measure_slack(
+        current_widths, (), (), raw_terminal_width=0.0, deficit=deficit, chunk_width=chunk_width
+    )
+
+
+def transfer_terminal_cap_excess(
+    replacement: Sequence[float],
+    current_content: Sequence[LayoutEvent],
+    target_content: Sequence[LayoutEvent],
+    *,
+    raw_terminal_width: float,
+) -> list[float]:
+    """Apply only the terminal cap, preserving the original keyword interface."""
+    return apply_measure_slack(
+        replacement, current_content, target_content, raw_terminal_width=raw_terminal_width
+    )
+
+
+__all__ = [
+    "allocate_shared_measure_deficit",
+    "apply_measure_slack",
+    "find_punctuation_reserve",
+    "transfer_terminal_cap_excess",
+]

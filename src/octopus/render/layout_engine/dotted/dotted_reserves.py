@@ -23,10 +23,6 @@ def single_source_line(row: Sequence[LayoutEvent]) -> bool:
     return len({item.event.span.start.line for item in row}) == 1
 
 
-def _first_event(row: Sequence[LayoutEvent]) -> LayoutEvent:
-    return next(iter(row))
-
-
 def tie_role_ids(item: LayoutEvent, position: str) -> frozenset[str]:
     return frozenset(
         role.rsplit(":", 1)[0]
@@ -226,7 +222,7 @@ def second_ending_dotted_lyric_reserve_indices(
 ) -> tuple[int, ...]:
     if not row:
         return ()
-    opener = _first_event(row)
+    opener = row[0]
     if (
         opener.event.code != "|n['2'"
         or row[-1].event.kind != MusicTokenKind.BARLINE
@@ -267,7 +263,7 @@ def lyric_deferred_hook_terminal_transfer_index(
 ) -> int | None:
     if not row or not _three_bars(row, (12, 22, 32)):
         return None
-    if "zkh" not in _first_event(row).event.code:
+    if "zkh" not in row[0].event.code:
         return None
     lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)
     if (
@@ -348,7 +344,7 @@ def dotted_cross_row_entry_reserve_indices(
 ) -> tuple[int, ...]:
     """Return lyric, boundary, and hook reserves for a dotted cross-row entry.
 
-    The row shape is derived, not counted: ``_three_bars`` pins three barlines
+    The fixed barline tuple in ``_three_bars`` still requires a 30-event row
     with the closing barline as the row's final event. The ritardando is held
     two events before the leading dotted entry, the hook opener is the first
     event after the middle barline, and the boundary owner is that barline.

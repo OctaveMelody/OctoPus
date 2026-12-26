@@ -71,7 +71,7 @@ def dotted_temporary_meter_reserve(
     *,
     time_sig: str,
 ) -> DottedTemporaryMeterReserve | None:
-    """Admit the unique 4/4 row with an internal 2/4 meter transition."""
+    """Identify candidates for the measured 4/4 to 2/4 and back reserve."""
 
     bars = row_barline_indices(row)
     if (

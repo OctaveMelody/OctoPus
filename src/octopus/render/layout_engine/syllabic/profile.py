@@ -52,6 +52,8 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
         profile = reserves.apply_measured_reserves(
             row, profile, temporary.retentions, temporary.additions,
             label="temporary-meter dotted", expected_delta=temporary.denominator_change,
+            # The same meter and cadence can have different lyric or accidental widths.
+            skip_incompatible_widths=True,
         )
     profile = pickup.apply_decorated_prebar_reserves(row, time_sig=meter, profile=profile)
 

@@ -10,7 +10,7 @@ from ..rows.row_signatures import row_lyric_profiles
 from ..signatures import (
     construct_role_signature,
 )
-from .dotted_reserves import _at_dotted_onsets, _dotted_eighths, _first_event, _three_bars
+from .dotted_reserves import _at_dotted_onsets, _dotted_eighths, _three_bars
 
 
 def lyricless_dotted_terminal_transfer(
@@ -21,7 +21,7 @@ def lyricless_dotted_terminal_transfer(
 
     if not row or not _three_bars(row, (10, 24, 39)):
         return None
-    if "zkh" not in _first_event(row).event.decorations:
+    if "zkh" not in row[0].event.decorations:
         return None
 
     if any(map(any, row_lyric_profiles(row, lyric_text_by_event))):
