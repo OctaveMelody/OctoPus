@@ -182,30 +182,6 @@ def lyric_owned_hidden_sentinel_reserve_index(
     return owners[0] if len(owners) == 1 else None
 
 
-def lyric_deferred_hook_terminal_transfer_index(
-    row: Sequence[LayoutEvent],
-    lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
-) -> int | None:
-    """Anchor the hook to the rest before the first sung syllable."""
-    if not row or "zkh" not in row[0].event.code or not single_source_line(row):
-        return None
-    lyrics = row_lyric_profiles(row, lyric_text_by_event)
-    onset = next((i for i, text in enumerate(lyrics) if any(text)), 0)
-    if onset < 3 or max(map(len, lyrics)) != 1:
-        return None
-    start, end, rest, host = row[onset - 3:onset + 1]
-    if (
-        tie_role_ids(start, "start") & tie_role_ids(end, "end")
-        and start.event.kind == end.event.kind == MusicTokenKind.NOTE
-        and "ykh" in end.event.code and rest.event.kind == MusicTokenKind.REST
-        and host.event.kind == MusicTokenKind.NOTE
-        and tuple(event_duration_fraction(i.event) for i in (start, end, rest, host))
-        == (Fraction(1, 4), 1, Fraction(1, 2), Fraction(1, 4))
-    ):
-        return onset - 2
-    return None
-
-
 def dual_verse_middle_bar_reserve_index(
     row: Sequence[LayoutEvent],
     lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
@@ -256,7 +232,7 @@ def sung_beat_reserves(
         if (first >= 2 and "rit" in row[first - 2].event.decorations
                 and any(lyrics[first]) and lyrics[last] == ("",)
                 and "zkh" in after.event.decorations):
-            return (first, bar, last), 0.0
+            return owners, 0.0
     return None
 
 
@@ -264,7 +240,6 @@ __all__ = [
     "has_tie_role",
     "dotted_second_ending_release",
     "dual_verse_middle_bar_reserve_index",
-    "lyric_deferred_hook_terminal_transfer_index",
     "lyric_owned_hidden_sentinel_reserve_index",
     "single_source_line",
     "sung_beat_reserves",

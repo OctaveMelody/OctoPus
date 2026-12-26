@@ -20,7 +20,6 @@ from ..profiles import LegacyIntrinsicProfile
 from ..reserves import interval_reserves as reserves
 from ..reserves.compound_reserves import apply_compound_beat_boundary_reserves
 from ..rows.row_signatures import row_lyric_profiles
-from ..signatures import measure_durations
 from ..streams import first_meter, uses_compound_meter
 from .models import SyllabicProfileState, SyllabicRowRequest
 
@@ -75,20 +74,16 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
         add(dotted.lyric_owned_hidden_sentinel_reserve_index(row, lyrics))
     if (solo and first_meter(meter) == (4, 4) and any(i.event.duration_dots for i in row)
             and not any(i.block or "'p:" in i.event.code for i in row)):
-        plain = row[-1].event.code == "|" and measure_durations(row) == (4, 4, 4)
-        sung = dotted.sung_beat_reserves(row, lyrics)
-        transfer = lyricless_dotted_terminal_transfer(row, lyrics) if plain else None
-        if transfer and terminal >= 18.0:
-            add(resolve_source_event_key_indices(row, transfer), release=18.0)
-        elif sung and 0 < sung[1] <= terminal:
-            unpaid = (i for i in sung[0] if before_pickup[i] == after_pickup[i])
-            add(unpaid, release=sung[1])
-        elif plain and terminal >= 9.0 and (
-            hook := dotted.lyric_deferred_hook_terminal_transfer_index(row, lyrics)
-        ) is not None:
-            add(hook, release=9.0)
-        elif sung and not sung[1] and (plain or row[-1].event.code == "|]/"):
-            add(sung[0])
+        transfer = lyricless_dotted_terminal_transfer(row, lyrics)
+        reserve = (resolve_source_event_key_indices(row, transfer), 18.0) if transfer else (
+            dotted.sung_beat_reserves(row, lyrics)
+        )
+        if reserve:
+            owners, release = reserve
+            unpaid = [i for i in owners if before_pickup[i] == after_pickup[i]]
+            release = min(release, 9.0 * len(unpaid))
+            if release <= terminal:
+                add(unpaid, release=release)
     correction = hidden_sentinel_dotted_terminal_reserve_indices(row, lyrics)
     if correction is not None:
         release, target, onset = resolve_source_event_key_indices(row, correction)
