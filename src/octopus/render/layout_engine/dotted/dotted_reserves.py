@@ -240,7 +240,7 @@ def sung_beat_reserves(
         return None
     if row[-1].event.code != "|":
         return None
-    if len(owners) == 4 and sung and has_tie_role(row[-2], "end"):
+    if sung and has_tie_role(row[-2], "end"):
         return owners, 9.0
     if len(owners) != 2:
         return None

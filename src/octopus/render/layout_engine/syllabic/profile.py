@@ -43,7 +43,9 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
             row, profile, ending.retentions, label="dotted second-ending",
             expected_delta=ending.denominator_change,
         )
+    before_pickup = profile.interval_widths
     profile = pickup.apply_hidden_pickup_reserves(row, lyrics, time_sig=meter, profile=profile)
+    after_pickup = profile.interval_widths
     temporary = dotted_temporary_meter_reserve(row, lyrics, time_sig=meter)
     if temporary is not None:
         profile = reserves.apply_measured_reserves(
@@ -74,19 +76,19 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
     if (solo and first_meter(meter) == (4, 4) and any(i.event.duration_dots for i in row)
             and not any(i.block or "'p:" in i.event.code for i in row)):
         plain = row[-1].event.code == "|" and measure_durations(row) == (4, 4, 4)
-        if plain or row[-1].event.code == "|]/":
-            transfer = lyricless_dotted_terminal_transfer(row, lyrics)
-            sung = dotted.sung_beat_reserves(row, lyrics)
-            if transfer is not None and terminal >= 18.0:
-                add(resolve_source_event_key_indices(row, transfer), release=18.0)
-            elif sung and 0 < sung[1] <= terminal:
-                add(sung[0], release=sung[1])
-            elif plain and terminal >= 9.0 and (
-                hook := dotted.lyric_deferred_hook_terminal_transfer_index(row, lyrics)
-            ) is not None:
-                add(hook, release=9.0)
-            elif sung and not sung[1]:
-                add(sung[0])
+        sung = dotted.sung_beat_reserves(row, lyrics)
+        transfer = lyricless_dotted_terminal_transfer(row, lyrics) if plain else None
+        if transfer and terminal >= 18.0:
+            add(resolve_source_event_key_indices(row, transfer), release=18.0)
+        elif sung and 0 < sung[1] <= terminal:
+            unpaid = (i for i in sung[0] if before_pickup[i] == after_pickup[i])
+            add(unpaid, release=sung[1])
+        elif plain and terminal >= 9.0 and (
+            hook := dotted.lyric_deferred_hook_terminal_transfer_index(row, lyrics)
+        ) is not None:
+            add(hook, release=9.0)
+        elif sung and not sung[1] and (plain or row[-1].event.code == "|]/"):
+            add(sung[0])
     correction = hidden_sentinel_dotted_terminal_reserve_indices(row, lyrics)
     if correction is not None:
         release, target, onset = resolve_source_event_key_indices(row, correction)
