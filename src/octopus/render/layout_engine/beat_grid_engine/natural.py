@@ -8,7 +8,6 @@ from itertools import pairwise, zip_longest
 from octopus.normalization.types import MusicEvent
 from octopus.render.layout_engine.beat_grid_engine.analysis import analyze_line_with_lyric_text
 from octopus.render.layout_engine.beat_grid_engine.spacing import (
-    beat_barline_trailing,
     beat_terminal,
     leading_width,
     within_beat_spacing,
@@ -50,20 +49,16 @@ def natural_layout(lines: Sequence[Line]) -> BeatGridLayout:
                 columns.append(columns[-1] + step)
             for offsets, items in zip(notes, rows, strict=True):
                 offsets.extend(origin + start + column for column in columns[: len(items)])
-            terminals = [beat_terminal([event for event, _ in items]) for items in active]
-            base = columns[-1] + PLAIN_NOTE_STEP + max(terminals, default=0.0)
-            # The longest lyric can belong to a shorter row.
-            widths = [
-                columns[len(items) - 1] + PLAIN_NOTE_STEP + tail + items[-1][1]
-                for items, tail in zip(active, terminals, strict=True)
-            ]
-            bar = (
-                start
-                + columns[-1]
-                + BARLINE_GAP
-                + max(map(beat_barline_trailing, active), default=0.0)
-            )
-            start += max([base, *widths])
+            # A shorter voice can own the widest lyric. Bars use the last shared column.
+            extent = columns[-1] + PLAIN_NOTE_STEP
+            tails = []
+            for items in active:
+                terminal = beat_terminal([event for event, _ in items])
+                tails.append(terminal + items[-1][1])
+                own = columns[len(items) - 1] + PLAIN_NOTE_STEP + terminal + items[-1][1]
+                extent = max(extent, columns[-1] + PLAIN_NOTE_STEP + terminal, own)
+            bar = start + columns[-1] + BARLINE_GAP + max(tails, default=0.0)
+            start += extent
         bars.append(origin + bar)
         origin = bars[-1] + BARLINE_GAP
     return BeatGridLayout(tuple(bars), tuple(map(tuple, notes)), bars[-1] if bars else 0.0)

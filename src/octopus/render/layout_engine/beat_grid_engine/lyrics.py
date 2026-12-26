@@ -62,10 +62,7 @@ def lyric_units(text: str) -> int:
 
 def lyric_overflow(text: str) -> float:
     """Extra width a wide lyric syllable pushes into the following gap."""
-    units = lyric_units(text)
-    if units <= 2:
-        return 0.0
-    return (125.0 * units - 225.0) / 9.0
+    return float(_lyric_overflow_fraction(text))
 
 
 def syllable_overflows(lyric_raws: tuple[str, ...] | list[str]) -> list[float]:

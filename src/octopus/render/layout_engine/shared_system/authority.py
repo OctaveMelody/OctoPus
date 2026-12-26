@@ -77,7 +77,7 @@ def resolve_profile_widths(
         )
     if selected is not None:
         reconciled = [selected.interval_widths] * len(rows)
-        profiles = _share_terminal(profiles, selected)
+        profiles = [_with_terminal(p, selected, selected.terminal_width) for p in profiles]
     elif uses_primary_parallel:
         reconciled = [profiles[0].interval_widths] * len(rows)
     elif classification.uses_primary_compound_beat_grid and (
@@ -97,12 +97,7 @@ def resolve_profile_widths(
                 source, boundary_index=boundary, terminal_reserve=profile.terminal_width
             )
             widths[i] = continuation.interval_widths
-            profiles[i] = replace(
-                profile,
-                terminal_width=continuation.terminal_reserve,
-                final_bar_width=owner.final_bar_width,
-                denominator_adjustment=owner.denominator_adjustment,
-            )
+            profiles[i] = _with_terminal(profile, owner, continuation.terminal_reserve)
     return profiles, widths, uses_primary_parallel
 
 
@@ -199,19 +194,12 @@ def _bilingual_profile(
     return replace(compact, interval_widths=tuple(widths), denominator_adjustment=adjustment)
 
 
-def _share_terminal(
-    profiles: list[LegacyIntrinsicProfile], source: LegacyIntrinsicProfile
-) -> list[LegacyIntrinsicProfile]:
-    """Share terminal geometry without replacing individual raw widths."""
-    return [
-        replace(
-            profile,
-            terminal_width=source.terminal_width,
-            final_bar_width=source.final_bar_width,
-            denominator_adjustment=source.denominator_adjustment,
-        )
-        for profile in profiles
-    ]
+def _with_terminal(
+    profile: LegacyIntrinsicProfile, owner: LegacyIntrinsicProfile, terminal: float,
+) -> LegacyIntrinsicProfile:
+    """Share the final bar and adjustment, preserving each row's raw widths."""
+    return replace(profile, terminal_width=terminal, final_bar_width=owner.final_bar_width,
+                   denominator_adjustment=owner.denominator_adjustment)
 
 
 def _apply_dsb_ghost_substep_reserves(

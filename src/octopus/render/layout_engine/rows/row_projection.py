@@ -9,9 +9,10 @@ from ....parser.ast import DURATION_BEARING_KINDS, MusicTokenKind
 from ...core.layout_types import LayoutEvent, LayoutMark
 from ...core.layout_widths import event_duration_weight
 from ...core.source_timing import duration_fraction
-from ..beat_grid_engine.analysis import analyze_line_with_lyric_text
-from ..beat_grid_engine.lyrics import lyric_overflow
+from ..beat_grid_engine.analysis import analyze_line
+from ..beat_grid_engine.lyrics import _associated_overflow
 from ..beat_grid_engine.natural import compression_scale, natural_layout
+from ..beat_grid_engine.types import SYLLABLE_KINDS
 from ..shared_measure.slicing import row_barline_indices
 from ..streams import _visual_rows
 from ..streams import split_events_into_measures as split_row_into_measures
@@ -89,12 +90,11 @@ def project_short_plain_rows(
         analyzed = []
         for row in group:
             texts = (lyric_text_by_voice or {}).get(row[0].voice, {})
-            # A later wide lyric replaces the earlier verse's width at the same note.
-            last_wide = {
-                key: tuple(text for text in reversed(verses) if lyric_overflow(text) > 0)[:1]
-                for key, verses in texts.items()
-            }
-            analyzed.append(analyze_line_with_lyric_text([item.event for item in row], last_wide))
+            source = [item.event for item in row]
+            overflows = [
+                float(_associated_overflow(e, texts)) for e in source if e.kind in SYLLABLE_KINDS
+            ]
+            analyzed.append(analyze_line(source, overflows))
         # Written hidden rests reserve shared grid columns even when voices enter late.
         # Otherwise unequal measure durations retain the barlines of the per-voice layout.
         if multi_voice and not any(

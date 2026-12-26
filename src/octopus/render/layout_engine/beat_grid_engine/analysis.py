@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from fractions import Fraction
 from itertools import chain, islice
 
 from octopus.normalization.types import MusicEvent
 from octopus.parser.ast import MusicTokenKind
+from octopus.render.core.source_timing import duration_fraction
 from octopus.render.layout_engine.beat_grid_engine.grace import (
     grace_requires_host_timing,
 )
@@ -16,52 +17,26 @@ from octopus.render.layout_engine.beat_grid_engine.lyrics import (
     _associated_overflow,
     lyric_overflow,
 )
-from octopus.render.layout_engine.beat_grid_engine.spacing import (
-    duration_beats,
-    duration_fraction,
-)
 from octopus.render.layout_engine.beat_grid_engine.types import (
     SYLLABLE_KINDS,
     TIMED_KINDS,
+    BeatItem,
     BeatShape,
     Line,
     LyricTextByEvent,
-    Measure,
     _ExactGridItem,
     _ExactLine,
-    _ExactMeasure,
 )
 
 
 def analyze_line(events: Sequence[MusicEvent], overflows: Sequence[float]) -> Line:
-    """Return a line's measures for an event stream.
-
-    ``overflows`` holds one overflow per lyric syllable (in order); the
-    syllable-consuming events index into it sequentially.
-    """
-    measures: Line = []
-    beats: Measure = []
+    """Consume one overflow per lyric-bearing event in source order."""
     lyrics = iter(overflows)
-    elapsed = 0.0
-    previous = None
-    boundary = ""
-    for event in events:
-        if event.kind == MusicTokenKind.BARLINE:
-            if beats:
-                measures.append(beats)
-            beats, elapsed, boundary = [], 0.0, ""
-        elif event.kind in TIMED_KINDS:
-            natural = int(elapsed + 1e-9)
-            if not beats or boundary == "^" or (boundary != "~" and natural != previous):
-                beats.append([])
-            overflow = next(lyrics, 0.0) if event.kind in SYLLABLE_KINDS else 0.0
-            beats[-1].append((event, overflow))
-            previous = natural
-            elapsed += duration_beats(event)
-            boundary = (event.raw or "")[-1:]
-    if beats:
-        measures.append(beats)
-    return measures
+
+    def item(event: MusicEvent, _onset: Fraction, _tied: bool) -> BeatItem:
+        return event, next(lyrics, 0.0) if event.kind in SYLLABLE_KINDS else 0.0
+
+    return _partition(events, item, exact=False)
 
 
 def analyze_line_with_lyric_text(
@@ -79,42 +54,46 @@ def analyze_line_with_lyric_text(
 def _analyze_line_exact(
     events: Sequence[MusicEvent], lyric_text_by_event: LyricTextByEvent
 ) -> _ExactLine:
-    """Analyze one row while retaining exact musical onsets."""
-    measures: _ExactLine = []
-    beats: _ExactMeasure = []
+    def item(event: MusicEvent, onset: Fraction, tied: bool) -> _ExactGridItem:
+        return _ExactGridItem(event, _associated_overflow(event, lyric_text_by_event), onset, tied)
+
+    return _partition(events, item, exact=True)
+
+
+def _partition[T](
+    events: Sequence[MusicEvent], item: Callable[[MusicEvent, Fraction, bool], T], *, exact: bool,
+) -> list[list[list[T]]]:
+    """Share beat boundaries while preserving the two clocks and tie ownership rules."""
+    measures: list[list[list[T]]] = []
+    beats: list[list[T]] = []
     elapsed = absolute = Fraction()
+    floating = 0.0
     previous = None
     boundary = ""
     for event in events:
         if event.kind == MusicTokenKind.BARLINE:
-            # Preserve a leading empty measure for the opening barline.
-            if beats or not measures:
+            if beats or exact and not measures:
                 measures.append(beats)
-            beats, elapsed, boundary = [], Fraction(), ""
-            continue
-        if event.kind not in TIMED_KINDS:
-            continue
-        duration = duration_fraction(event)
-        natural = elapsed // 1
-        # A pitched note crossing out of a partial beat anchors to the next one.
-        if (
-            event.kind == MusicTokenKind.NOTE
-            and elapsed.denominator != 1
-            and elapsed + duration > natural + 1
-        ):
-            natural += 1
-        if not beats or boundary == "^" or (boundary != "~" and natural != previous):
-            beats.append([])
-        # Exact ties retain their host beat even across later natural boundaries.
-        if boundary != "~":
-            previous = natural
-        tied = (event.code or "").endswith("~")
-        beats[-1].append(
-            _ExactGridItem(event, _associated_overflow(event, lyric_text_by_event), absolute, tied)
-        )
-        elapsed += duration
-        absolute += duration
-        boundary = "~" if tied else "^" if (event.raw or "").endswith("^") else ""
+            beats, elapsed, floating, boundary = [], Fraction(), 0.0, ""
+        elif event.kind in TIMED_KINDS:
+            duration = duration_fraction(event)
+            natural = elapsed // 1 if exact else int(floating + 1e-9)
+            if (exact and event.kind == MusicTokenKind.NOTE and elapsed.denominator != 1
+                    and elapsed + duration > natural + 1):
+                natural += 1
+            if not beats or boundary == "^" or (boundary != "~" and natural != previous):
+                beats.append([])
+            if not exact or boundary != "~":
+                previous = natural
+            raw = (event.raw or "")[-1:]
+            tied = (event.code or "").endswith("~") if exact else raw == "~"
+            beats[-1].append(item(event, absolute, tied))
+            boundary = "~" if tied else "^" if raw == "^" else ""
+            if exact:
+                elapsed += duration
+                absolute += duration
+            else:
+                floating += float(duration)
     if beats:
         measures.append(beats)
     return measures
