@@ -9,8 +9,6 @@ from ...core.layout_types import GEOMETRY_EPSILON
 from ...core.layout_widths import BZ_OVERLAY_CLEARANCE, INTRINSIC_SHORT_STEP
 from ...core.lyric_text import CJK_TRAILING_PUNCTUATION, wide_count
 from ..dotted import dotted_reserves as dotted
-from ..dotted.dotted_classifiers import hidden_sentinel_dotted_terminal_reserve_indices
-from ..hidden import hidden_pickup_reserves as pickup
 from ..intrinsic.builder import build_legacy_intrinsic_profile
 from ..keys import resolve_source_event_key_indices
 from ..profiles import LegacyIntrinsicProfile
@@ -41,11 +39,11 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
             ).apply_to(profile)
 
     before_pickup = profile.interval_widths
-    profile = pickup.apply_hidden_pickup_reserves(
+    profile = dotted.apply_hidden_pickup_reserves(
         row, time_sig=meter, profile=profile,
         shared=request.shared_voices or bool(request.bz_spill_placeholder_positions),
     )
-    correction = hidden_sentinel_dotted_terminal_reserve_indices(row, lyrics)
+    correction = dotted.hidden_sentinel_dotted_terminal_reserve_indices(row, lyrics)
     if correction is not None:
         release_index, target, onset = resolve_source_event_key_indices(row, correction)
         profile = reserves.allocate(

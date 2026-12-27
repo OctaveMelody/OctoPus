@@ -9,10 +9,14 @@ from itertools import pairwise
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction
-from ..keys import resolve_source_event_key_indices, source_event_key
+from ..keys import SourceEventKey, resolve_source_event_key_indices, source_event_key
+from ..profiles import LegacyIntrinsicProfile
+from ..reserves.interval_reserves import allocate
 from ..rows.row_signatures import has_single_verse, lyricless_hook, row_lyric_profiles
 from ..shared_measure.slicing import measure_spans, row_barline_indices, timed_intervals
 from ..streams import first_meter
+
+_SOUNDED = {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
 
 
 def single_source_line(row: Sequence[LayoutEvent]) -> bool:
@@ -31,13 +35,17 @@ def has_tie_role(item: LayoutEvent, position: str) -> bool:
     return bool(tie_role_ids(item, position))
 
 
-def leading_dotted_tie(row: Sequence[LayoutEvent], time_sig: str) -> bool:
+def leading_dotted_tie(
+    row: Sequence[LayoutEvent], time_sig: str, *, shared: bool = False,
+) -> bool:
     prefix = row[:3]
     return (
         first_meter(time_sig) == (4, 4)
         and len(prefix) == 3 and event_duration_fraction(prefix[0].event) == Fraction(1, 4)
         and event_duration_fraction(prefix[1].event) == Fraction(3, 4)
         and bool(tie_role_ids(prefix[1], "start") & tie_role_ids(prefix[2], "end"))
+        and (not shared or (len(row_barline_indices(row)) >= 4
+                            and event_duration_fraction(prefix[2].event) == Fraction(1, 2)))
     )
 
 
@@ -95,11 +103,57 @@ def space_ending_hook(
             widths[i] = 27.0
 
 
+def _closed_bars(row: Sequence[LayoutEvent]) -> list[int]:
+    bars = row_barline_indices(row)
+    return bars if bars and bars[-1] == len(row) - 1 and single_source_line(row) else []
+
+
+def hidden_sentinel_dotted_terminal_reserve_indices(
+    row: Sequence[LayoutEvent],
+    lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
+) -> tuple[SourceEventKey, SourceEventKey, SourceEventKey] | None:
+    """Find lyric owners around a hidden-rest tie and final-measure dotted tie.
+
+    Selection uses only the local construct topology and lyric ownership. Pitch,
+    literal code, row length, event positions, and source identity do not select it.
+    """
+    bars = _closed_bars(row)
+    if len(bars) < 2:
+        return None
+    sentinels = [i for i, item in enumerate(row) if item.event.kind == MusicTokenKind.HIDDEN_REST]
+    if len(sentinels) != 1 or sentinels[0] + 2 >= len(row):
+        return None
+    lyrics = row_lyric_profiles(row, lyric_text_by_event)
+
+    def sung_tie(index: int, stop: int) -> bool:
+        starts = tie_role_ids(row[index], "start")
+        return bool(lyrics[index] and starts) and any(
+            starts & tie_role_ids(item, "end") for item in row[index + 1:stop]
+        )
+
+    first = sentinels[0] + 1
+    release, transfer = row[first:first + 2]
+    if release.event.kind not in _SOUNDED or transfer.event.kind not in _SOUNDED:
+        return None
+    if not lyrics[first] or not sung_tie(first + 1, len(row)):
+        return None
+    dotted_ties = [
+        i for i in range(bars[-2] + 1, bars[-1])
+        if row[i].event.duration_dots > 0 and sung_tie(i, bars[-1])
+    ]
+    if len(dotted_ties) != 1:
+        return None
+
+    return (
+        source_event_key(release), source_event_key(transfer), source_event_key(row[dotted_ties[0]])
+    )
+
+
 def sung_beat_reserves(
     row: Sequence[LayoutEvent], lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
 ) -> tuple[tuple[int, ...], float] | None:
     """Return beat-ending owners and the part funded by the terminal reserve."""
-    if not row or (closing := row[-1].event.code) not in {"|", "|]/"}:
+    if not row or (closing := row[-1].event.code) not in {"|", "|]/", "|j", "|y"}:
         return None
     owners = beat_dots(row)
     if closing == "|" and lyricless_hook(row, lyric_text_by_event):
@@ -124,6 +178,40 @@ def sung_beat_reserves(
     return tuple(i for i in owners if needs_gap(i)), 9.0 if funded else 0.0
 
 
+def apply_hidden_pickup_reserves(
+    row: Sequence[LayoutEvent], *, time_sig: str, profile: LegacyIntrinsicProfile,
+    shared: bool = False,
+) -> LegacyIntrinsicProfile:
+    """Apply all admitted hidden-pickup releases with width invariants."""
+
+    if first_meter(time_sig) == (2, 4):
+        # Keep extra clearance for slides, accidentals and wide lyrics.
+        bars = _closed_bars(row)
+        retain = {}
+        for bar in bars[:-1]:
+            if bar < 2:
+                continue
+            rest, host = (item.event for item in row[bar - 2:bar])
+            if (rest.kind in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
+                    and host.kind in _SOUNDED
+                    and host.decorations
+                    and not {"zkh", "shy", "xhy"}.intersection(host.decorations)
+                    and abs(profile.interval_widths[bar - 1] - 27.0) <= GEOMETRY_EPSILON):
+                retain[bar - 1] = 25.2
+        if retain:
+            return allocate(
+                profile.interval_widths, profile.terminal_width, retain=retain,
+            ).apply_to(profile)
+    elif leading_dotted_tie(
+        row, time_sig,
+        shared=shared or any(item.block for item in row) or not single_source_line(row),
+    ):
+        return allocate(
+            profile.interval_widths, profile.terminal_width, add={1: 9.0},
+        ).apply_to(profile)
+    return profile
+
+
 def space_restored_measure(row: Sequence[LayoutEvent], widths: list[float], time_sig: str) -> None:
     """Give a restored 4/4 bar its meter gap and pay each beat-ending dot once."""
     if (not leading_dotted_tie(row, time_sig) or not single_source_line(row)
@@ -144,6 +232,8 @@ def space_restored_measure(row: Sequence[LayoutEvent], widths: list[float], time
 
 
 __all__ = [
+    "apply_hidden_pickup_reserves",
+    "hidden_sentinel_dotted_terminal_reserve_indices",
     "leading_dotted_tie", "space_restored_measure",
     "has_tie_role", "tie_role_ids",
     "space_ending_hook", "sung_beat_reserves",
