@@ -52,26 +52,30 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
         row, time_sig=meter, profile=profile,
         shared=request.shared_voices or bool(request.bz_spill_placeholder_positions),
     )
-    after_pickup = profile.interval_widths
+    correction = hidden_sentinel_dotted_terminal_reserve_indices(row, lyrics)
+    if correction is not None:
+        release_index, target, onset = resolve_source_event_key_indices(row, correction)
+        profile = reserves.allocate(
+            profile.interval_widths, profile.terminal_width,
+            retain={release_index: INTRINSIC_SHORT_STEP}, add={target: 3.6, onset: 9.0},
+        ).apply_to(profile)
+
+    after_reserves = profile.interval_widths
 
     if local_spacing(request) and any(i.event.duration_dots for i in row):
         if reserve := dotted.sung_beat_reserves(row, lyrics):
             owners, release = reserve
-            unpaid = [i for i in owners if before_pickup[i] == after_pickup[i]]
-            release = min(release, 9.0 * len(unpaid))
+            unpaid = {}
+            for i in owners:
+                paid = after_reserves[i] - before_pickup[i]
+                if 0 <= paid < 9.0 - GEOMETRY_EPSILON:
+                    unpaid[i] = 9.0 - paid
+            release = min(release, sum(unpaid.values()))
             if unpaid and release <= profile.terminal_width:
                 profile = reserves.allocate(
                     profile.interval_widths, profile.terminal_width,
-                    add=dict.fromkeys(unpaid, 9.0), release=release,
+                    add=unpaid, release=release,
                 ).apply_to(profile)
-    correction = hidden_sentinel_dotted_terminal_reserve_indices(row, lyrics)
-    if correction is not None:
-        release, target, onset = resolve_source_event_key_indices(row, correction)
-        profile = reserves.allocate(
-            profile.interval_widths, profile.terminal_width,
-            retain={release: INTRINSIC_SHORT_STEP}, add={target: 3.6, onset: 9.0},
-        ).apply_to(profile)
-
     return SyllabicProfileState(
         profile=profile,
         intrinsic_width=profile.denominator + request.intrinsic_width_adjustment,

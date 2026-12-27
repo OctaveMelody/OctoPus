@@ -115,35 +115,20 @@ def sung_beat_reserves(
             return None
         keys = tuple(source_event_key(row[i]) for i in owners)
         return resolve_source_event_key_indices(row, keys), 18.0
-    if not owners:
+    if not owners or closing not in {"|", "|]/"} or not all(lyrics[i] for i in owners):
         return None
-    sung = all(any(lyrics[i]) for i in owners)
-    if closing == "|]/":
-        if len(owners) == 2 and sung and opening.code == "|n['2'":
-            closer = row[-3]
-            if has_tie_role(closer, "end") and closer.event.duration_dots and not any(lyrics[-3]):
-                return owners, 0.0
-        return None
-    if closing != "|":
-        return None
-    if sung and has_tie_role(row[-2], "end"):
-        return owners, 9.0
-    if len(owners) != 2:
-        return None
-    first, last = owners
-    hooked = any("zkh" in i.event.decorations for i in row)
-    for bar in row_barline_indices(row):
-        if not first < bar < last:
-            continue
-        before, after = row[bar - 1], row[bar + 1]
-        if (not hooked and before.event.duration_slashes == after.event.duration_slashes == 2
-                and tie_role_ids(before, "start") & tie_role_ids(after, "end")):
-            return owners, 0.0
-        if (first >= 2 and "rit" in row[first - 2].event.decorations
-                and any(lyrics[first]) and lyrics[last] == ("",)
-                and "zkh" in after.event.decorations):
-            return owners, 0.0
-    return None
+
+    def needs_gap(i: int) -> bool:
+        following = row[i + 1].event
+        if following.kind == MusicTokenKind.BARLINE:
+            return False
+        if following.kind in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}:
+            return not any(lyrics[i])
+        return not (following.duration_dots and not following.duration_slashes
+                    and not has_tie_role(row[i], "start"))
+
+    funded = closing == "|" and has_tie_role(row[-2], "end") and all(any(lyrics[i]) for i in owners)
+    return tuple(i for i in owners if needs_gap(i)), 9.0 if funded else 0.0
 
 
 def space_restored_measure(row: Sequence[LayoutEvent], widths: list[float], time_sig: str) -> None:
