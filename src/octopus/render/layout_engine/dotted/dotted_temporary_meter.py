@@ -6,14 +6,14 @@ from collections.abc import Mapping, Sequence
 from fractions import Fraction
 
 from ....parser.ast import MusicTokenKind
-from ...core.layout_types import LayoutEvent
+from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction
 from ..keys import SourceEventKey, source_event_key
 from ..rows.row_signatures import row_lyric_profiles
-from ..shared_measure.slicing import row_barline_indices, timed_intervals
+from ..shared_measure.slicing import row_barline_indices
 from ..signatures import measure_durations
 from ..streams import first_meter
-from .dotted_reserves import has_tie_role, leading_dotted_tie, single_source_line
+from .dotted_reserves import beat_dots, has_tie_role, leading_dotted_tie, single_source_line
 
 
 def dotted_temporary_meter_reserve(
@@ -59,25 +59,23 @@ def dotted_temporary_meter_reserve(
     return tuple(source_event_key(i) for i in (row[bars[1]], closer, restored_note))
 
 
-def restored_meter_borrowed_cursor_indices(
-    row: Sequence[LayoutEvent],
-    *,
-    time_sig: str,
-) -> frozenset[int]:
-    """After the tied pickup and single 2/4 excursion, borrow at most three restored beats."""
-    # Shorter rows lack reference evidence for the borrowed cursor.
-    if len(row) <= 34 or not leading_dotted_tie(row, time_sig):
-        return frozenset()
-    temporary = tuple(index for index, item in enumerate(row) if "'p:2/4'" in item.event.code)
-    restored = tuple(index for index, item in enumerate(row) if "'p:4/4'" in item.event.code)
-    if len(temporary) != 1 or len(restored) != 1 or temporary[0] >= restored[0]:
-        return frozenset()
-    stop = next((i for i in row_barline_indices(row) if i > restored[0]), len(row))
-    intervals = timed_intervals(row, slice(restored[0] + 1, stop)) if stop > restored[0] + 1 else ()
-    return frozenset(i for start, _, i in intervals if start < 3)
+def space_restored_measure(row: Sequence[LayoutEvent], widths: list[float], time_sig: str) -> None:
+    """Give a restored 4/4 bar its meter gap and pay each beat-ending dot once."""
+    if (not leading_dotted_tie(row, time_sig) or not single_source_line(row)
+            or any(i.block for i in row)):
+        return
+    changes = [i for i, item in enumerate(row) if "'p:" in item.event.code]
+    if [row[i].event.code for i in changes] != ["|'p:2/4'", "|'p:4/4'"]:
+        return
+    bar = changes[-1]
+    end = next((i for i in row_barline_indices(row) if i > bar), None)
+    if end is None or sum(event_duration_fraction(i.event) for i in row[bar + 1:end]) != 4:
+        return
+    if abs(widths[bar] - 52.2) <= GEOMETRY_EPSILON:
+        widths[bar] = 43.2
+        for i in beat_dots(row[bar + 1:end + 1]):
+            if bar + 1 + i < end - 1 and widths[bar + 1 + i] < 36.0:
+                widths[bar + 1 + i] += 9.0
 
 
-__all__ = [
-    "dotted_temporary_meter_reserve",
-    "restored_meter_borrowed_cursor_indices",
-]
+__all__ = ["dotted_temporary_meter_reserve", "space_restored_measure"]

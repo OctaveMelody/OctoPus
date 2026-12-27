@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from ....parser.ast import MusicTokenKind
-from ..dotted.dotted_temporary_meter import restored_meter_borrowed_cursor_indices
 from ..intrinsic.terminal import compact_terminal_run
 from ..rows.row_signatures import row_lyric_profiles
 from .grace import build_syllabic_grace_state
@@ -58,9 +57,6 @@ def build_syllabic_projection_plan(
         scale=scale,
         bz_overlay_positions=overlays,
         lyrics=lyrics,
-        borrowed_positions=restored_meter_borrowed_cursor_indices(
-            row, time_sig=request.metrics.time_sig
-        ),
         compact_terminal=not state.uses_compound_meter
         and compact_terminal_run(row, lyrics),
         dotted_tail=bool(

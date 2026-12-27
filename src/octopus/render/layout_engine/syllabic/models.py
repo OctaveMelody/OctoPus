@@ -63,7 +63,6 @@ class SyllabicProjectionPlan:
     scale: float
     bz_overlay_positions: frozenset[int]
     lyrics: tuple[Sequence[str], ...]
-    borrowed_positions: frozenset[int]
     compact_terminal: bool
     dotted_tail: bool
 

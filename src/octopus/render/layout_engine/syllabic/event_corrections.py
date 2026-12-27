@@ -17,9 +17,7 @@ def apply_semantic_corrections(plan: SyllabicProjectionPlan, index: int) -> None
     row, scale = request.row, plan.scale
     item = row[index]
     lyrics = plan.lyrics
-    if index in plan.borrowed_positions:
-        item.x -= 9.0 * scale
-    elif request.uses_numbered_cjk_verse_label and index == len(row) - 2:
+    if request.uses_numbered_cjk_verse_label and index == len(row) - 2:
         item.x += 20.0 * scale
     elif (
         request.localizes_cross_row_hook_opener
