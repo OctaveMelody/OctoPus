@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
 from ..dotted.dotted_policy_types import PICKUPS
-from ..dotted.dotted_reserves import four_beat_pickup_reserves, single_source_line
+from ..dotted.dotted_reserves import leading_dotted_tie, single_source_line
 from ..keys import SourceEventKey, source_event_key
 from ..profiles import LegacyIntrinsicProfile
 from ..reserves.interval_reserves import allocate, apply_measured_reserves
@@ -74,10 +74,9 @@ def apply_hidden_pickup_reserves(
             return allocate(
                 profile.interval_widths, profile.terminal_width, retain=retain,
             ).apply_to(profile)
-    elif meter == (4, 4) and (pickup := four_beat_pickup_reserves(row, time_sig=time_sig)):
-        additions, release = pickup
+    elif len(row_barline_indices(row)) >= 4 and leading_dotted_tie(row, time_sig):
         return allocate(
-            profile.interval_widths, profile.terminal_width, add=additions, release=release,
+            profile.interval_widths, profile.terminal_width, add={1: 9.0},
         ).apply_to(profile)
     return profile
 

@@ -23,6 +23,13 @@ from ..streams import first_meter, uses_compound_meter
 from .models import SyllabicProfileState, SyllabicRowRequest
 
 
+def local_spacing(request: SyllabicRowRequest) -> bool:
+    """Shared voices already own their onset columns."""
+    return (not request.shared_voices and not request.bz_spill_placeholder_positions
+            and first_meter(request.metrics.time_sig) == (4, 4)
+            and not any(i.block or "'p:" in i.event.code for i in request.row))
+
+
 def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfileState:
     """Apply row reserves in order, keeping event indices for projection."""
     row, lyrics = request.row, request.lyric_text_by_event
@@ -45,10 +52,7 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
     if temporary is not None:
         profile = reserves.apply_measured_reserves(row, profile, temporary, TEMPORARY)
 
-    # Shared voices already own their onset columns. Never widen them locally.
-    solo = not request.shared_voices and not request.bz_spill_placeholder_positions
-    if (solo and first_meter(meter) == (4, 4) and any(i.event.duration_dots for i in row)
-            and not any(i.block or "'p:" in i.event.code for i in row)):
+    if local_spacing(request) and any(i.event.duration_dots for i in row):
         if reserve := dotted.sung_beat_reserves(row, lyrics):
             owners, release = reserve
             unpaid = [i for i in owners if before_pickup[i] == after_pickup[i]]
@@ -132,6 +136,11 @@ def _build_base_syllabic_profile(
         )
         widths = list(profile.interval_widths)
     notes = {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
+    local = local_spacing(request)
+    first = row[0].event
+    if (local and first.accidental and first.duration_slashes == 1
+            and row[1].event.duration_slashes > 1):
+        widths[0] += 3.6
     closers = set()
     for index, item in enumerate(row[:-1]):
         event = item.event
@@ -147,6 +156,11 @@ def _build_base_syllabic_profile(
             request.reserves_lyric_dotted_notes and index < len(row) - 2
             and event.kind in notes and lyrics[index]
         ):
+            widths[index] += 9.0
+        elif (local and index < len(widths) and widths[index] < 36.0
+              and event.duration_slashes == event.duration_dots == 1
+              and row[index + 1].event.duration_dots and not row[index + 1].event.duration_slashes
+              and not dotted.has_tie_role(item, "start")):
             widths[index] += 9.0
     anchor = next((i for i, x in enumerate(row) if "&dsb_a" in x.event.code), None)
     tail_grid = leading_hook and anchor is not None and any(x.block == "dsb-tail" for x in row)

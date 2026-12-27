@@ -22,6 +22,7 @@ from .models import (
     SyllabicProfileState,
     SyllabicRowRequest,
 )
+from .profile import local_spacing
 
 
 def uses_hidden_rest_led_internal_zkh_reserve_release(
@@ -79,7 +80,8 @@ def build_syllabic_grace_state(
         and len(row) >= 4 and [e.kind for e in events[-3:]] == [dash, dash, bar]
     ):
         accidental = 7.2
-        width += accidental + 9.0
+        subdivided = local_spacing(request) and events[1].duration_slashes > 1
+        width += accidental / 2.0 if subdivided else accidental + 9.0
     if tail_grid:
         width += 9.0
     if (
