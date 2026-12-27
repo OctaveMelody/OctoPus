@@ -44,7 +44,6 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
     temporary = dotted_temporary_meter_reserve(row, lyrics, time_sig=meter)
     if temporary is not None:
         profile = reserves.apply_measured_reserves(row, profile, temporary, TEMPORARY)
-    profile = pickup.apply_decorated_prebar_reserves(row, time_sig=meter, profile=profile)
 
     # Shared voices already own their onset columns. Never widen them locally.
     solo = not request.shared_voices and not request.bz_spill_placeholder_positions

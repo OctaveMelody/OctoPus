@@ -12,7 +12,6 @@ from ..keys import SourceEventKey, source_event_key
 from ..profiles import LegacyIntrinsicProfile
 from ..reserves.interval_reserves import allocate, apply_measured_reserves
 from ..reserves.reserve_classifiers import (
-    decorated_post_rest_prebar_release_indices,
     four_beat_leading_dotted_tie_reserve_index,
     four_beat_leading_tied_pickup_reserves,
 )
@@ -59,7 +58,26 @@ def apply_hidden_pickup_reserves(
     if meter == (2, 4):
         pins = repeated_hidden_pickup_releases(row, lyric_text_by_event, time_sig=time_sig)
         if pins:
-            return apply_measured_reserves(row, profile, pins, PICKUPS)
+            profile = apply_measured_reserves(row, profile, pins, PICKUPS)
+        # Keep extra clearance for slides, accidentals and wide lyrics.
+        bars = row_barline_indices(row)
+        if not bars or bars[-1] + 1 != len(row) or not single_source_line(row):
+            return profile
+        retain = {}
+        for bar in bars[:-1]:
+            if bar < 2:
+                continue
+            rest, host = (item.event for item in row[bar - 2:bar])
+            if (rest.kind in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
+                    and host.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
+                    and host.decorations
+                    and not {"zkh", "shy", "xhy"}.intersection(host.decorations)
+                    and abs(profile.interval_widths[bar - 1] - 27.0) <= GEOMETRY_EPSILON):
+                retain[bar - 1] = 25.2
+        if retain:
+            return allocate(
+                profile.interval_widths, profile.terminal_width, retain=retain,
+            ).apply_to(profile)
     elif meter == (4, 4):
         additions = four_beat_leading_tied_pickup_reserves(row, time_sig=time_sig)
         release = sum(additions.values())
@@ -73,29 +91,7 @@ def apply_hidden_pickup_reserves(
     return profile
 
 
-def apply_decorated_prebar_reserves(
-    row: list[LayoutEvent],
-    *,
-    time_sig: str,
-    profile: LegacyIntrinsicProfile,
-) -> LegacyIntrinsicProfile:
-    """Retain ordinary bar width after a rest-led decorated note."""
-
-    owners = decorated_post_rest_prebar_release_indices(row, time_sig=time_sig)
-    widths = profile.interval_widths
-    # Only release the plain style step. Preserve slide, accidental and lyric clearance.
-    retain = {
-        i: 25.2 for i in owners
-        if abs(widths[i] - 27.0) <= GEOMETRY_EPSILON
-        and not {"shy", "xhy"}.intersection(row[i].event.decorations)
-    }
-    if not retain:
-        return profile
-    return allocate(widths, profile.terminal_width, retain=retain).apply_to(profile)
-
-
 __all__ = [
-    "apply_decorated_prebar_reserves",
     "apply_hidden_pickup_reserves",
     "repeated_hidden_pickup_releases",
 ]
