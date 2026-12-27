@@ -40,13 +40,6 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
                 profile.interval_widths, profile.terminal_width, index, excess
             ).apply_to(profile)
 
-    ending = dotted.ending_hook_spacer(row, lyrics, time_sig=meter)
-    if ending is not None:
-        index, = resolve_source_event_key_indices(row, ending)
-        if abs(profile.interval_widths[index] - 36.0) <= GEOMETRY_EPSILON:
-            profile = reserves.allocate(
-                profile.interval_widths, profile.terminal_width, retain={index: 27.0},
-            ).apply_to(profile)
     before_pickup = profile.interval_widths
     profile = pickup.apply_hidden_pickup_reserves(
         row, time_sig=meter, profile=profile,
@@ -118,6 +111,8 @@ def _build_base_syllabic_profile(
     opening = next((i for i, x in enumerate(row[:-1]) if "zkh" in x.event.decorations), None)
     if request.localizes_cross_row_hook_opener and opening is not None and opening < len(widths):
         widths[opening] += 9.0
+
+    dotted.space_ending_hook(row, widths, lyrics, metrics.time_sig)
 
     compound = uses_compound_meter(metrics.time_sig)
     internal_meter = compound and any("'p:" in item.event.code for item in row[1:-1])

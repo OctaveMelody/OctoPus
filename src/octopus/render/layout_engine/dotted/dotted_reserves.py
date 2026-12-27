@@ -9,7 +9,7 @@ from itertools import pairwise
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction
-from ..keys import SourceEventKey, resolve_source_event_key_indices, source_event_key
+from ..keys import resolve_source_event_key_indices, source_event_key
 from ..rows.row_signatures import has_single_verse, row_lyric_profiles
 from ..shared_measure.slicing import measure_spans, row_barline_indices, timed_intervals
 from ..streams import first_meter
@@ -62,39 +62,37 @@ def beat_dots(row: Sequence[LayoutEvent]) -> tuple[int, ...]:
     return tuple(owners)
 
 
-def ending_hook_spacer(
-    row: Sequence[LayoutEvent],
-    lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
-    *,
-    time_sig: str,
-) -> tuple[SourceEventKey, ...] | None:
-    """Find one zero-time hook spacer in a closed repeat ending on this row."""
-    if (first_meter(time_sig) != (2, 4) or not single_source_line(row)
-            or any("'p:" in e.event.code for e in row)):
-        return None
+def space_ending_hook(
+    row: Sequence[LayoutEvent], widths: list[float], lyrics: Sequence[Sequence[str]], meter: str,
+) -> None:
+    """A tied quarter and a hook share one zero-time spacer inside a closed ending."""
+    if (first_meter(meter) != (2, 4) or not single_source_line(row)
+            or any("'p:" in e.event.code for e in row) or not has_single_verse(lyrics)):
+        return
     candidates = []
-    for i, item in enumerate(row[1:-1], 1):
-        event = item.event
-        before, after = row[i - 1], row[i + 1]
-        if (event.kind != MusicTokenKind.HIDDEN_REST or event.code != "8"
-                or event_duration_fraction(event) or not has_tie_role(before, "end")
-                or event_duration_fraction(before.event) != 1
-                or event_duration_fraction(after.event) != 1
-                or after.event.kind != MusicTokenKind.NOTE
-                or "zkh" not in after.event.decorations):
+    for i, spacer in enumerate(row):
+        e = spacer.event
+        if (e.code != "8" or e.kind != MusicTokenKind.HIDDEN_REST or event_duration_fraction(e)
+                or not 0 < i < len(row) - 1):
             continue
-        for role in event.construct_roles:
-            if ":bracket:" not in role or not role.endswith(":inside"):
-                continue
-            prefix = role.removesuffix("inside")
-            if (role in before.event.construct_roles and role in after.event.construct_roles
-                    and any(prefix + "start" in e.event.construct_roles for e in row[:i])
-                    and any(e.event.code == "|]/" and prefix + "end" in e.event.construct_roles
-                            for e in row[i + 1:])):
-                candidates.append(item)
-    if len(candidates) == 1 and has_single_verse(row_lyric_profiles(row, lyric_text_by_event)):
-        return (source_event_key(candidates[0]),)
-    return None
+        tied, host = row[i - 1], row[i + 1].event
+        if (not has_tie_role(tied, "end") or host.kind != MusicTokenKind.NOTE
+                or "zkh" not in host.decorations
+                or event_duration_fraction(tied.event) != 1 or event_duration_fraction(host) != 1):
+            continue
+        roles = set(e.construct_roles)
+        roles.intersection_update(tied.event.construct_roles, host.construct_roles)
+        for role in roles:
+            if ":bracket:" in role and role.endswith(":inside"):
+                prefix = role.removesuffix("inside")
+                if (any(prefix + "start" in a.event.construct_roles for a in row[:i])
+                        and any(a.event.code == "|]/" and prefix + "end" in a.event.construct_roles
+                                for a in row[i + 1:])):
+                    candidates.append(source_event_key(spacer))
+    if len(candidates) == 1:
+        i, = resolve_source_event_key_indices(row, candidates)
+        if abs(widths[i] - 36.0) <= GEOMETRY_EPSILON:
+            widths[i] = 27.0
 
 
 def sung_beat_reserves(
@@ -153,6 +151,6 @@ def space_restored_measure(row: Sequence[LayoutEvent], widths: list[float], time
 __all__ = [
     "leading_dotted_tie", "space_restored_measure",
     "has_tie_role", "tie_role_ids",
-    "ending_hook_spacer", "sung_beat_reserves",
+    "space_ending_hook", "sung_beat_reserves",
     "single_source_line",
 ]
