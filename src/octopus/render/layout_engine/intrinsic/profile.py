@@ -12,6 +12,7 @@ from ...core.lyric_text import CJK_TRAILING_PUNCTUATION, is_wide, wide_count
 from ..hidden.hidden_streams import event_duration_fraction
 from ..signatures import measure_durations
 from . import terminal
+from .widths import restores_repeat
 
 
 def collect_intrinsic_lyric_inputs(
@@ -187,7 +188,7 @@ def apply_late_terminal_width_corrections(
     else:
         # A single lyric character needs no compression. Preserve measured meter transfers.
         if (has_single_cjk_lyric_anchor(lyric_texts_by_position[bar - 1])
-                and not any("'p:" in item.event.code for item in row)):
+                and (not any("'p:" in item.event.code for item in row) or restores_repeat(row))):
             return
         release = count >= 7 and both_verses(-2) and all(
             row[i].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}

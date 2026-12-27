@@ -10,8 +10,7 @@ from ...core.layout_widths import BZ_OVERLAY_CLEARANCE, INTRINSIC_SHORT_STEP
 from ...core.lyric_text import CJK_TRAILING_PUNCTUATION, wide_count
 from ..dotted import dotted_reserves as dotted
 from ..dotted.dotted_classifiers import hidden_sentinel_dotted_terminal_reserve_indices
-from ..dotted.dotted_policy_types import ENDING, TEMPORARY
-from ..dotted.dotted_temporary_meter import dotted_temporary_meter_reserve, space_restored_measure
+from ..dotted.dotted_policy_types import ENDING
 from ..hidden import hidden_pickup_reserves as pickup
 from ..intrinsic.builder import build_legacy_intrinsic_profile
 from ..keys import resolve_source_event_key_indices
@@ -48,9 +47,6 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
     before_pickup = profile.interval_widths
     profile = pickup.apply_hidden_pickup_reserves(row, lyrics, time_sig=meter, profile=profile)
     after_pickup = profile.interval_widths
-    temporary = dotted_temporary_meter_reserve(row, lyrics, time_sig=meter)
-    if temporary is not None:
-        profile = reserves.apply_measured_reserves(row, profile, temporary, TEMPORARY)
 
     if local_spacing(request) and any(i.event.duration_dots for i in row):
         if reserve := dotted.sung_beat_reserves(row, lyrics):
@@ -163,7 +159,7 @@ def _build_base_syllabic_profile(
               and not dotted.has_tie_role(item, "start")):
             widths[index] += 9.0
     if not request.shared_voices and not request.bz_spill_placeholder_positions:
-        space_restored_measure(row, widths, metrics.time_sig)
+        dotted.space_restored_measure(row, widths, metrics.time_sig)
     anchor = next((i for i, x in enumerate(row) if "&dsb_a" in x.event.code), None)
     tail_grid = leading_hook and anchor is not None and any(x.block == "dsb-tail" for x in row)
     if tail_grid and anchor is not None:

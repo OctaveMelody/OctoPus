@@ -16,6 +16,7 @@ from ...core.layout_widths import (
 )
 from ...core.lyric_text import CJK_TRAILING_PUNCTUATION, wide_count
 from ...core.source_timing import duration_marker_in_event
+from ..dotted.dotted_reserves import has_tie_role
 
 SHORT_STEP = INTRINSIC_SHORT_STEP
 PLAIN_STEP = INTRINSIC_PLAIN_STEP
@@ -132,6 +133,7 @@ def intrinsic_event_width(
             width = EXTENDED_BAR_GAP if extended else BAR_GAP
         if (
             meter and row[-1].event.code != "|w"
+            and not (code == "|z'p:4/4'" and restores_repeat(row))
             and any("'p:" in prior.event.code for prior in row[:index])
             and sum(x.event.kind in _RESTS for x in row[:-1]) < 6
             and not (row[-1].event.code == "|]/" and any(
@@ -199,7 +201,10 @@ def intrinsic_event_width(
         width += 5.4
     if "zkh" in event.decorations and not grouped:
         width += 7.2 if next_bar else 9.0
-    if "ykh" in event.decorations:
+    if "ykh" in event.decorations or (
+        index and row[index - 1].event.code == "|'p:2/4'" and "&ykh" in event.code
+        and has_tie_role(row[index], "end") and restores_repeat(row)
+    ):
         width += 7.2 if next_bar else 9.0
     # Accent-mark trailing reserves (oracle-decoded on Half-Pot-of-Yarn p1):
     # a shy/xhy note holds extra space before the following step — five-point-
@@ -307,3 +312,8 @@ def assemble_intrinsic_widths(
             context=context, closed_reserve=reserved,
         ))
     return widths, release
+
+
+def restores_repeat(row: Sequence[LayoutEvent]) -> bool:
+    changes = [i.event.code for i in row if "'p:" in i.event.code]
+    return changes == ["|'p:2/4'", "|z'p:4/4'"] and not any(i.block for i in row)

@@ -7,7 +7,7 @@ from fractions import Fraction
 from itertools import pairwise
 
 from ....parser.ast import MusicTokenKind
-from ...core.layout_types import LayoutEvent
+from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction
 from ..keys import SourceEventKey, resolve_source_event_key_indices, source_event_key
 from ..rows.row_signatures import has_single_verse, row_lyric_profiles
@@ -146,11 +146,28 @@ def sung_beat_reserves(
     return None
 
 
+def space_restored_measure(row: Sequence[LayoutEvent], widths: list[float], time_sig: str) -> None:
+    """Give a restored 4/4 bar its meter gap and pay each beat-ending dot once."""
+    if (not leading_dotted_tie(row, time_sig) or not single_source_line(row)
+            or any(i.block for i in row)):
+        return
+    changes = [i for i, item in enumerate(row) if "'p:" in item.event.code]
+    if [row[i].event.code for i in changes] != ["|'p:2/4'", "|'p:4/4'"]:
+        return
+    bar = changes[-1]
+    end = next((i for i in row_barline_indices(row) if i > bar), None)
+    if end is None or sum(event_duration_fraction(i.event) for i in row[bar + 1:end]) != 4:
+        return
+    if abs(widths[bar] - 52.2) <= GEOMETRY_EPSILON:
+        widths[bar] = 43.2
+        for i in beat_dots(row[bar + 1:end + 1]):
+            if bar + 1 + i < end - 1 and widths[bar + 1 + i] < 36.0:
+                widths[bar + 1 + i] += 9.0
+
+
 __all__ = [
-    "leading_dotted_tie",
-    "has_tie_role",
-    "ending_hook_spacer",
+    "leading_dotted_tie", "space_restored_measure",
+    "has_tie_role", "tie_role_ids",
+    "ending_hook_spacer", "sung_beat_reserves",
     "single_source_line",
-    "sung_beat_reserves",
-    "tie_role_ids",
 ]
