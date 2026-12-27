@@ -185,6 +185,10 @@ def apply_late_terminal_width_corrections(
     if row[-2].event.kind == MusicTokenKind.EXTENSION:
         release = count >= 4 and row[-3].event.octave < 0 and both_verses(-3)
     else:
+        # A single lyric character needs no compression. Preserve measured meter transfers.
+        if (has_single_cjk_lyric_anchor(lyric_texts_by_position[bar - 1])
+                and not any("'p:" in item.event.code for item in row)):
+            return
         release = count >= 7 and both_verses(-2) and all(
             row[i].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
             and (")" in row[i].event.code or both_verses(i))

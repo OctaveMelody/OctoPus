@@ -9,7 +9,7 @@ from itertools import pairwise
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction
-from ..keys import SourceEventKey, source_event_key
+from ..keys import SourceEventKey, resolve_source_event_key_indices, source_event_key
 from ..rows.row_signatures import has_single_verse, row_lyric_profiles
 from ..shared_measure.slicing import measure_spans, row_barline_indices, timed_intervals
 from ..signatures import measure_durations, terminal_signature
@@ -157,35 +157,29 @@ def dotted_second_ending_release(
     return source_event_key(candidates[0]), source_event_key(row[sentinel])
 
 
-def dual_verse_middle_bar_reserve_index(
-    row: Sequence[LayoutEvent],
-    lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
-) -> int | None:
-    bars = row_barline_indices(row)
-    if (bars != [10, 20, 30] or bars[-1] + 1 != len(row)
-            or row[-1].event.code != "|"
-            or not single_source_line(row) or measure_durations(row) != (4, 4, 4)):
-        return None
-    lyrics = row_lyric_profiles(row, lyric_text_by_event)
-    if max(map(len, lyrics)) == 2 and any(map(any, lyrics)) and _dotted_cadence(row):
-        return bars[1] - 1
-    return None
-
-
 def sung_beat_reserves(
     row: Sequence[LayoutEvent], lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
 ) -> tuple[tuple[int, ...], float] | None:
     """Return beat-ending owners and the part funded by the terminal reserve."""
     lyrics = row_lyric_profiles(row, lyric_text_by_event)
-    if not has_single_verse(lyrics):
+    if not row:
+        return None
+    opening = row[0].event
+    closing = row[-1].event.code
+    lyricless = closing == "|" and "zkh" in opening.decorations and not any(map(any, lyrics))
+    if not lyricless and not has_single_verse(lyrics):
         return None
     owners = beat_dots(row)
+    if lyricless:
+        if len(owners) != 2 or not has_tie_role(row[owners[1]], "start"):
+            return None
+        keys = tuple(source_event_key(row[i]) for i in owners)
+        return resolve_source_event_key_indices(row, keys), 18.0
     if not owners:
         return None
     sung = all(any(lyrics[i]) for i in owners)
-    closing = row[-1].event.code
     if closing == "|]/":
-        if len(owners) == 2 and sung and row[0].event.code == "|n['2'":
+        if len(owners) == 2 and sung and opening.code == "|n['2'":
             closer = row[-3]
             if has_tie_role(closer, "end") and closer.event.duration_dots and not any(lyrics[-3]):
                 return owners, 0.0
@@ -215,7 +209,6 @@ def sung_beat_reserves(
 __all__ = [
     "has_tie_role",
     "dotted_second_ending_release",
-    "dual_verse_middle_bar_reserve_index",
     "single_source_line",
     "sung_beat_reserves",
     "tie_role_ids",

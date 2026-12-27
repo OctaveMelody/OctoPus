@@ -12,7 +12,6 @@ from ..dotted import dotted_reserves as dotted
 from ..dotted.dotted_classifiers import hidden_sentinel_dotted_terminal_reserve_indices
 from ..dotted.dotted_policy_types import SECOND_ENDING, TEMPORARY
 from ..dotted.dotted_temporary_meter import dotted_temporary_meter_reserve
-from ..dotted.dotted_terminal_transfers import lyricless_dotted_terminal_transfer
 from ..hidden import hidden_pickup_reserves as pickup
 from ..intrinsic.builder import build_legacy_intrinsic_profile
 from ..keys import resolve_source_event_key_indices
@@ -51,11 +50,7 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
     solo = not request.shared_voices and not request.bz_spill_placeholder_positions
     if (solo and first_meter(meter) == (4, 4) and any(i.event.duration_dots for i in row)
             and not any(i.block or "'p:" in i.event.code for i in row)):
-        transfer = lyricless_dotted_terminal_transfer(row, lyrics)
-        reserve = (resolve_source_event_key_indices(row, transfer), 18.0) if transfer else (
-            dotted.sung_beat_reserves(row, lyrics)
-        )
-        if reserve:
+        if reserve := dotted.sung_beat_reserves(row, lyrics):
             owners, release = reserve
             unpaid = [i for i in owners if before_pickup[i] == after_pickup[i]]
             release = min(release, 9.0 * len(unpaid))
@@ -70,11 +65,6 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
         profile = reserves.allocate(
             profile.interval_widths, profile.terminal_width,
             retain={release: INTRINSIC_SHORT_STEP}, add={target: 3.6, onset: 9.0},
-        ).apply_to(profile)
-    middle = dotted.dual_verse_middle_bar_reserve_index(row, lyrics)
-    if middle is not None:
-        profile = reserves.allocate(
-            profile.interval_widths, profile.terminal_width, add={middle: 1.8},
         ).apply_to(profile)
 
     return SyllabicProfileState(
