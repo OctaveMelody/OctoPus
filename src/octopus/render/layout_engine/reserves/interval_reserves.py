@@ -6,9 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from math import fsum, isfinite
 
-from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
-from ..dotted.dotted_policy_types import BAR_PIN, MeasuredReserve
-from ..keys import SourceEventKey, resolve_source_event_key_indices
+from ...core.layout_types import GEOMETRY_EPSILON
 from ..profiles import LegacyIntrinsicProfile
 
 
@@ -131,54 +129,6 @@ def transfer_to_terminal(
     return change
 
 
-def apply_measured_reserves(
-    row: list[LayoutEvent],
-    profile: LegacyIntrinsicProfile,
-    keys: tuple[SourceEventKey, ...],
-    policy: MeasuredReserve,
-) -> LegacyIntrinsicProfile:
-    """Resolve stable owners and validate every base width before allocating."""
-    label = policy.label
-    indices = resolve_source_event_key_indices(row, keys)
-    if not isfinite(policy.expected_delta):
-        raise ValueError(f"{label} denominator delta must be finite")
-    if len(indices) != len(policy.widths):
-        raise ValueError(f"{label} invalid owner count")
-    widths = profile.interval_widths
-    retain, add = {}, {}
-    for index, (base, target) in zip(indices, policy.widths, strict=True):
-        if not (0 <= base < float("inf") and 0 <= target < float("inf")):
-            raise ValueError(f"{label} widths must be finite and non-negative")
-        if (base, target) == BAR_PIN:
-            event = row[index].event
-            slide = bool({"shy", "xhy"}.intersection(event.decorations))
-            extra = 3.6 * (bool(event.accidental) + slide)
-            hook = {"zkh", "ykh"}.intersection(event.decorations)
-            pin = 34.2 if hook else base
-            if (hook or extra) and abs(widths[index] - pin - extra) <= GEOMETRY_EPSILON:
-                continue
-        if abs(widths[index] - base) > GEOMETRY_EPSILON:
-            if policy.skip_incompatible_widths:
-                return profile
-            raise ValueError(f"{label} base width drift for {index}")
-        if target <= base:
-            retain[index] = target
-        else:
-            add[index] = target - base
-    change = allocate(widths, profile.terminal_width, retain=retain, add=add)
-    if abs(change.denominator_change - policy.expected_delta) > GEOMETRY_EPSILON:
-        raise ValueError(f"{label} denominator delta is inconsistent")
-    if change.terminal_reserve != profile.terminal_width or any(
-        width != change.interval_widths[i] for i, width in enumerate(widths) if i not in indices
-    ):
-        raise ValueError(f"{label} changed an unrelated reserve")
-    updated = change.apply_to(profile)
-    expected = profile.denominator + change.denominator_change
-    if abs(updated.denominator - expected) > GEOMETRY_EPSILON:
-        raise ValueError(f"{label} final denominator is inconsistent")
-    return updated
-
-
 def allocate_continuation_boundary_reserve(
     interval_widths: tuple[float, ...],
     *,
@@ -199,6 +149,6 @@ def allocate_continuation_boundary_reserve(
 
 __all__ = [
     "ReserveChange", "allocate", "allocate_continuation_boundary_reserve",
-    "alternating_extension_hook_reserve", "apply_measured_reserves", "cap_interval",
+    "alternating_extension_hook_reserve", "cap_interval",
     "require_width", "transfer_terminal_reserve_excess", "transfer_to_terminal",
 ]

@@ -10,7 +10,6 @@ from ...core.layout_widths import BZ_OVERLAY_CLEARANCE, INTRINSIC_SHORT_STEP
 from ...core.lyric_text import CJK_TRAILING_PUNCTUATION, wide_count
 from ..dotted import dotted_reserves as dotted
 from ..dotted.dotted_classifiers import hidden_sentinel_dotted_terminal_reserve_indices
-from ..dotted.dotted_policy_types import ENDING
 from ..hidden import hidden_pickup_reserves as pickup
 from ..intrinsic.builder import build_legacy_intrinsic_profile
 from ..keys import resolve_source_event_key_indices
@@ -43,9 +42,16 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
 
     ending = dotted.ending_hook_spacer(row, lyrics, time_sig=meter)
     if ending is not None:
-        profile = reserves.apply_measured_reserves(row, profile, ending, ENDING)
+        index, = resolve_source_event_key_indices(row, ending)
+        if abs(profile.interval_widths[index] - 36.0) <= GEOMETRY_EPSILON:
+            profile = reserves.allocate(
+                profile.interval_widths, profile.terminal_width, retain={index: 27.0},
+            ).apply_to(profile)
     before_pickup = profile.interval_widths
-    profile = pickup.apply_hidden_pickup_reserves(row, lyrics, time_sig=meter, profile=profile)
+    profile = pickup.apply_hidden_pickup_reserves(
+        row, time_sig=meter, profile=profile,
+        shared=request.shared_voices or bool(request.bz_spill_placeholder_positions),
+    )
     after_pickup = profile.interval_widths
 
     if local_spacing(request) and any(i.event.duration_dots for i in row):

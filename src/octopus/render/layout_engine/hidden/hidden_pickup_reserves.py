@@ -2,59 +2,27 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
-from ..dotted.dotted_policy_types import PICKUPS
 from ..dotted.dotted_reserves import leading_dotted_tie, single_source_line
-from ..keys import SourceEventKey, source_event_key
 from ..profiles import LegacyIntrinsicProfile
-from ..reserves.interval_reserves import allocate, apply_measured_reserves
-from ..rows.row_signatures import has_single_verse, row_lyric_profiles
+from ..reserves.interval_reserves import allocate
 from ..shared_measure.slicing import row_barline_indices
 from ..streams import first_meter
 from .hidden_streams import event_duration_fraction
 
 
-def repeated_hidden_pickup_releases(
-    row: Sequence[LayoutEvent],
-    lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
-    *,
-    time_sig: str,
-) -> tuple[SourceEventKey, ...]:
-    """Pin ordinary bar gaps for a matching pair of hidden pickups."""
-
-    if (first_meter(time_sig) != (2, 4) or not row or row[-1].event.code != "|"
-            or not single_source_line(row)
-            or not has_single_verse(row_lyric_profiles(row, lyric_text_by_event))):
-        return ()
-    pins = []
-    for bar in row_barline_indices(row):
-        if bar < 3:
-            continue
-        hidden, rest, host = (i.event for i in row[bar - 3:bar])
-        if (hidden.kind == MusicTokenKind.HIDDEN_REST and not event_duration_fraction(hidden)
-                and rest.kind == MusicTokenKind.REST and host.kind == MusicTokenKind.NOTE
-                and rest.duration_slashes == host.duration_slashes == 2):
-            pins.append(source_event_key(row[bar - 1]))
-    return tuple(pins) if len(pins) == 2 else ()
-
-
 def apply_hidden_pickup_reserves(
     row: list[LayoutEvent],
-    lyric_text_by_event: dict[tuple[int, int], tuple[str, ...]],
     *,
     time_sig: str,
     profile: LegacyIntrinsicProfile,
+    shared: bool = False,
 ) -> LegacyIntrinsicProfile:
     """Apply all admitted hidden-pickup releases with width invariants."""
 
     meter = first_meter(time_sig)
     if meter == (2, 4):
-        pins = repeated_hidden_pickup_releases(row, lyric_text_by_event, time_sig=time_sig)
-        if pins:
-            profile = apply_measured_reserves(row, profile, pins, PICKUPS)
         # Keep extra clearance for slides, accidentals and wide lyrics.
         bars = row_barline_indices(row)
         if not bars or bars[-1] + 1 != len(row) or not single_source_line(row):
@@ -74,14 +42,14 @@ def apply_hidden_pickup_reserves(
             return allocate(
                 profile.interval_widths, profile.terminal_width, retain=retain,
             ).apply_to(profile)
-    elif len(row_barline_indices(row)) >= 4 and leading_dotted_tie(row, time_sig):
+    elif leading_dotted_tie(row, time_sig):
+        if shared or any(item.block for item in row) or not single_source_line(row):
+            if len(row_barline_indices(row)) < 4 or event_duration_fraction(row[2].event) != 0.5:
+                return profile
         return allocate(
             profile.interval_widths, profile.terminal_width, add={1: 9.0},
         ).apply_to(profile)
     return profile
 
 
-__all__ = [
-    "apply_hidden_pickup_reserves",
-    "repeated_hidden_pickup_releases",
-]
+__all__ = ["apply_hidden_pickup_reserves"]

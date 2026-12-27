@@ -35,6 +35,7 @@ _OVERLAY_DECORATIONS = frozenset({
 })
 
 _REST_LED_MARKS = _OVERLAY_DECORATIONS | {
+    "dim", "cresc", "sf", "fp", "sfp",
     "bc", "dy", "zy", "hx", "sby+", "xby", "xby+", "cy", "cy+", "yc", "rit",
 }
 

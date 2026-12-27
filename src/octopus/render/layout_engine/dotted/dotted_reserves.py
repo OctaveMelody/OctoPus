@@ -35,8 +35,8 @@ def leading_dotted_tie(row: Sequence[LayoutEvent], time_sig: str) -> bool:
     prefix = row[:3]
     return (
         first_meter(time_sig) == (4, 4)
-        and tuple(event_duration_fraction(item.event) for item in prefix)
-        == (Fraction(1, 4), Fraction(3, 4), Fraction(1, 2))
+        and len(prefix) == 3 and event_duration_fraction(prefix[0].event) == Fraction(1, 4)
+        and event_duration_fraction(prefix[1].event) == Fraction(3, 4)
         and bool(tie_role_ids(prefix[1], "start") & tie_role_ids(prefix[2], "end"))
     )
 
