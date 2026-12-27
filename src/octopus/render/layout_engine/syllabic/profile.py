@@ -10,7 +10,7 @@ from ...core.layout_widths import BZ_OVERLAY_CLEARANCE, INTRINSIC_SHORT_STEP
 from ...core.lyric_text import CJK_TRAILING_PUNCTUATION, wide_count
 from ..dotted import dotted_reserves as dotted
 from ..dotted.dotted_classifiers import hidden_sentinel_dotted_terminal_reserve_indices
-from ..dotted.dotted_policy_types import SECOND_ENDING, TEMPORARY
+from ..dotted.dotted_policy_types import ENDING, TEMPORARY
 from ..dotted.dotted_temporary_meter import dotted_temporary_meter_reserve
 from ..hidden import hidden_pickup_reserves as pickup
 from ..intrinsic.builder import build_legacy_intrinsic_profile
@@ -35,9 +35,9 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
                 profile.interval_widths, profile.terminal_width, index, excess
             ).apply_to(profile)
 
-    ending = dotted.dotted_second_ending_release(row, lyrics, time_sig=meter)
+    ending = dotted.ending_hook_spacer(row, lyrics, time_sig=meter)
     if ending is not None:
-        profile = reserves.apply_measured_reserves(row, profile, ending, SECOND_ENDING)
+        profile = reserves.apply_measured_reserves(row, profile, ending, ENDING)
     before_pickup = profile.interval_widths
     profile = pickup.apply_hidden_pickup_reserves(row, lyrics, time_sig=meter, profile=profile)
     after_pickup = profile.interval_widths

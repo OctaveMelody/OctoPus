@@ -12,7 +12,7 @@ from ..hidden.hidden_streams import event_duration_fraction
 from ..keys import SourceEventKey, resolve_source_event_key_indices, source_event_key
 from ..rows.row_signatures import has_single_verse, row_lyric_profiles
 from ..shared_measure.slicing import measure_spans, row_barline_indices, timed_intervals
-from ..signatures import measure_durations, terminal_signature
+from ..signatures import terminal_signature
 from ..streams import first_meter
 
 
@@ -78,83 +78,39 @@ def beat_dots(row: Sequence[LayoutEvent]) -> tuple[int, ...]:
     return tuple(owners)
 
 
-def _bracket(item: LayoutEvent, position: str) -> bool:
-    return any(
-        ":bracket:" in role and role.endswith(":" + position) for role in item.event.construct_roles
-    )
-
-
-def _ending_sentinel(row: Sequence[LayoutEvent]) -> int | None:
-    """The unique zero-time sentinel between a tie end and a hook opening."""
-    candidates = [
-        i
-        for i, item in enumerate(row[1:-1], 1)
-        if item.event.kind == MusicTokenKind.HIDDEN_REST
-        and event_duration_fraction(item.event) == 0
-        and _bracket(item, "inside")
-        and has_tie_role(row[i - 1], "end")
-        and row[i + 1].event.kind == MusicTokenKind.NOTE
-        and "zkh" in row[i + 1].event.decorations
-    ]
-    return candidates[0] if len(candidates) == 1 else None
-
-
-def _ending_cadence(row: Sequence[LayoutEvent]) -> bool:
-    note = MusicTokenKind.NOTE
-    return terminal_signature(row) == (
-        (note, Fraction(1), 0, 0, 0, 0),
-        (note, Fraction(3, 4), 1, 1, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-    )
-
-
-def dotted_second_ending_release(
+def ending_hook_spacer(
     row: Sequence[LayoutEvent],
     lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
     *,
     time_sig: str,
 ) -> tuple[SourceEventKey, ...] | None:
-    """Keep separate widths for the decorated note and the bracketed sentinel."""
-    bars = row_barline_indices(row)
-    if (
-        first_meter(time_sig) != (2, 4)
-        or not row
-        or not single_source_line(row)
-        or bars != [3, 7, 10, 14, 18, 21, 24, 28, 32, 35, 38, 42, 46]
-        or measure_durations(row) != (2,) * 13
-        or bars[-1] + 1 != len(row)
-        or row[-1].event.code != "|]/"
-        or not _ending_cadence(row)
-    ):
+    """Find one zero-time hook spacer in a closed repeat ending on this row."""
+    if (first_meter(time_sig) != (2, 4) or not single_source_line(row)
+            or any("'p:" in e.event.code for e in row)):
         return None
-    lyric_profiles = row_lyric_profiles(row, lyric_text_by_event)
-    if not has_single_verse(lyric_profiles) or any(
-        any(texts) and item.event.kind not in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-        for item, texts in zip(row, lyric_profiles, strict=True)
-    ):
-        return None
-    bracket = row[bars[8]:]
-    if not (_bracket(bracket[0], "start") and _bracket(bracket[-1], "end")
-            and all(_bracket(i, "inside") for i in bracket[1:-1])):
-        return None
-    # The terminal syllables must be present and explicitly empty.
-    if any(not texts or any(texts) for texts in lyric_profiles[-4:-1]):
-        return None
-    sentinel = _ending_sentinel(row)
-    candidates = [
-        row[i - 1]
-        for i in bars
-        if row[i - 2].event.kind == MusicTokenKind.HIDDEN_REST
-        and event_duration_fraction(row[i - 2].event) == 0
-        and (host := row[i - 1].event).kind == MusicTokenKind.NOTE
-        and event_duration_fraction(host) == 1
-        and host.duration_dots == host.duration_slashes == 0
-        and host.decorations and "zkh" not in host.decorations
-    ]
-    if sentinel is None or len(candidates) != 1:
-        return None
-    # Only the sentinel releases width. The decorated host pins its existing gap.
-    return source_event_key(candidates[0]), source_event_key(row[sentinel])
+    candidates = []
+    for i, item in enumerate(row[1:-1], 1):
+        event = item.event
+        before, after = row[i - 1], row[i + 1]
+        if (event.kind != MusicTokenKind.HIDDEN_REST or event.code != "8"
+                or event_duration_fraction(event) or not has_tie_role(before, "end")
+                or event_duration_fraction(before.event) != 1
+                or event_duration_fraction(after.event) != 1
+                or after.event.kind != MusicTokenKind.NOTE
+                or "zkh" not in after.event.decorations):
+            continue
+        for role in event.construct_roles:
+            if ":bracket:" not in role or not role.endswith(":inside"):
+                continue
+            prefix = role.removesuffix("inside")
+            if (role in before.event.construct_roles and role in after.event.construct_roles
+                    and any(prefix + "start" in e.event.construct_roles for e in row[:i])
+                    and any(e.event.code == "|]/" and prefix + "end" in e.event.construct_roles
+                            for e in row[i + 1:])):
+                candidates.append(item)
+    if len(candidates) == 1 and has_single_verse(row_lyric_profiles(row, lyric_text_by_event)):
+        return (source_event_key(candidates[0]),)
+    return None
 
 
 def sung_beat_reserves(
@@ -208,7 +164,7 @@ def sung_beat_reserves(
 
 __all__ = [
     "has_tie_role",
-    "dotted_second_ending_release",
+    "ending_hook_spacer",
     "single_source_line",
     "sung_beat_reserves",
     "tie_role_ids",
