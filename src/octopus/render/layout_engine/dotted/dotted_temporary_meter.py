@@ -13,7 +13,7 @@ from ..rows.row_signatures import row_lyric_profiles
 from ..shared_measure.slicing import row_barline_indices, timed_intervals
 from ..signatures import measure_durations
 from ..streams import first_meter
-from .dotted_reserves import _dotted_cadence, has_tie_role, leading_dotted_tie, single_source_line
+from .dotted_reserves import has_tie_role, leading_dotted_tie, single_source_line
 
 
 def dotted_temporary_meter_reserve(
@@ -40,8 +40,11 @@ def dotted_temporary_meter_reserve(
     if not any(map(any, lyric_profiles)) or any(len(p) > 2 for p in lyric_profiles):
         return None
     closer, restored_note = row[bars[0] + 1], row[bars[2] - 1]
+    opener = row[bars[2] + 1].event
     if not (
-        _dotted_cadence(row)
+        opener.kind == MusicTokenKind.NOTE
+        and opener.duration_dots == opener.duration_slashes == 1
+        and event_duration_fraction(opener) == Fraction(3, 4)
         and closer.event.kind == MusicTokenKind.NOTE
         and event_duration_fraction(closer.event) == 1
         and "ykh" in closer.event.code

@@ -12,7 +12,6 @@ from ..hidden.hidden_streams import event_duration_fraction
 from ..keys import SourceEventKey, resolve_source_event_key_indices, source_event_key
 from ..rows.row_signatures import has_single_verse, row_lyric_profiles
 from ..shared_measure.slicing import measure_spans, row_barline_indices, timed_intervals
-from ..signatures import terminal_signature
 from ..streams import first_meter
 
 
@@ -39,21 +38,6 @@ def leading_dotted_tie(row: Sequence[LayoutEvent], time_sig: str) -> bool:
         and tuple(event_duration_fraction(item.event) for item in prefix)
         == (Fraction(1, 4), Fraction(3, 4), Fraction(1, 2))
         and bool(tie_role_ids(prefix[1], "start") & tie_role_ids(prefix[2], "end"))
-    )
-
-
-def _dotted_cadence(row: Sequence[LayoutEvent]) -> bool:
-    note = MusicTokenKind.NOTE
-    return terminal_signature(row) == (
-        (note, Fraction(3, 4), 1, 1, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 2), 0, 1, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 1, 0),
-        (note, Fraction(1, 2), 0, 1, 0, 1),
-        (note, Fraction(1), 0, 0, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
     )
 
 

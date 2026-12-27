@@ -8,6 +8,7 @@ from fractions import Fraction
 from ...parser.ast import MusicTokenKind
 from ..core.layout_types import LayoutEvent
 from .hidden.hidden_streams import event_duration_fraction
+from .shared_measure.slicing import row_barline_indices
 
 
 def measure_durations(
@@ -31,14 +32,7 @@ def measure_durations(
 def terminal_signature(row: Sequence[LayoutEvent]) -> tuple[tuple[object, ...], ...]:
     """Return the exact event-shape signature after the final completed barline."""
 
-    final_start = (
-        max(
-            index
-            for index, item in enumerate(row[:-1])
-            if item.event.kind == MusicTokenKind.BARLINE
-        )
-        + 1
-    )
+    final_start = max(row_barline_indices(row[:-1])) + 1
     return tuple(event_signature(item) for item in row[final_start:-1])
 
 
