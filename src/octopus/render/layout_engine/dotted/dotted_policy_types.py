@@ -1,78 +1,21 @@
-"""Typed value objects shared by dotted reserve classifiers and mutations."""
+"""Fixed interval transitions in source-key order, measured in intrinsic units."""
 
-from __future__ import annotations
-
-from dataclasses import dataclass
-from math import fsum, isfinite
-
-from ...core.layout_types import GEOMETRY_EPSILON
-from ..keys import SourceEventKey
+from typing import NamedTuple
 
 
-@dataclass(frozen=True, slots=True)
-class SourceIntervalRetention:
-    """One stable event owner and its measured dotted reserve retention."""
-
-    event_key: SourceEventKey
-    expected_width: float
-    retained_width: float
-
-    def __post_init__(self) -> None:
-        if not isfinite(self.expected_width) or not isfinite(self.retained_width):
-            raise ValueError("dotted interval widths must be finite")
-        if self.expected_width < 0 or self.retained_width < 0:
-            raise ValueError("dotted interval widths must be non-negative")
-        if self.retained_width > self.expected_width:
-            raise ValueError("dotted retention must not exceed expected width")
+class MeasuredReserve(NamedTuple):
+    label: str
+    widths: tuple[tuple[float, float], ...]
+    expected_delta: float
+    skip_incompatible_widths: bool = False
 
 
-@dataclass(frozen=True, slots=True)
-class DottedSecondEndingRelease:
-    """Two source-owned interval releases in the simple-meter second ending."""
-
-    retentions: tuple[SourceIntervalRetention, ...]
-    source_domain_change: float = -7.2
-
-    def __post_init__(self) -> None:
-        if len(self.retentions) != 2:
-            raise ValueError("dotted second-ending release requires two retentions")
-        keys = tuple(retention.event_key for retention in self.retentions)
-        if len(set(keys)) != len(keys):
-            raise ValueError("dotted second-ending retention keys must be unique")
-        if not isfinite(self.source_domain_change):
-            raise ValueError("source-domain denominator change must be finite")
-        if abs(self.source_domain_change - (-7.2)) > GEOMETRY_EPSILON:
-            raise ValueError("dotted second-ending source-domain change must be -7.2")
-
-    @property
-    def denominator_change(self) -> float:
-        return fsum(
-            retention.retained_width - retention.expected_width
-            for retention in self.retentions
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class SourceIntervalAdjustment:
-    """One stable event owner and its measured shared-grid adjustment."""
-
-    event_key: SourceEventKey
-    expected_width: float
-    adjusted_width: float
-
-    def __post_init__(self) -> None:
-        if not isfinite(self.expected_width) or not isfinite(self.adjusted_width):
-            raise ValueError("shared dotted interval widths must be finite")
-        if self.expected_width < 0 or self.adjusted_width < 0:
-            raise ValueError("shared dotted interval widths must be non-negative")
-
-    @property
-    def delta(self) -> float:
-        return self.adjusted_width - self.expected_width
-
-
-__all__ = [
-    "DottedSecondEndingRelease",
-    "SourceIntervalAdjustment",
-    "SourceIntervalRetention",
-]
+BAR_PIN = (25.2, 25.2)
+SENTINEL = (36.0, 27.0)
+FIRST_ENDING = MeasuredReserve("hidden pickup", (SENTINEL,), -9.0)
+PICKUPS = MeasuredReserve("hidden pickup", (BAR_PIN, BAR_PIN), 0.0)
+SECOND_ENDING = MeasuredReserve("dotted second-ending", (BAR_PIN, SENTINEL), -9.0)
+TEMPORARY = MeasuredReserve(
+    "temporary-meter dotted", ((52.2, 43.2), (27.0, 36.0), (23.4, 25.2)), 1.8,
+    skip_incompatible_widths=True,
+)

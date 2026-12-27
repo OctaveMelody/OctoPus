@@ -3,61 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from fractions import Fraction
-from math import isfinite
 
 from ....parser.ast import MusicTokenKind
-from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
+from ...core.layout_types import LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction
-from ..keys import source_event_key
+from ..keys import SourceEventKey, source_event_key
 from ..rows.row_signatures import row_lyric_profiles
 from ..shared_measure.slicing import row_barline_indices, timed_intervals
 from ..signatures import measure_durations
 from ..streams import first_meter
-from .dotted_policy_types import (
-    SourceIntervalAdjustment,
-    SourceIntervalRetention,
-)
 from .dotted_reserves import _dotted_cadence, has_tie_role, leading_dotted_tie, single_source_line
-
-
-@dataclass(frozen=True, slots=True)
-class DottedTemporaryMeterReserve:
-    """Source-owned reserve transfer at a temporary-meter dotted row."""
-
-    retentions: tuple[SourceIntervalRetention, ...]
-    additions: tuple[SourceIntervalAdjustment, ...]
-    expected_denominator: float
-    final_denominator: float
-
-    def __post_init__(self) -> None:
-        if len(self.retentions) != 1 or len(self.additions) != 2:
-            raise ValueError("temporary-meter dotted reserve has an invalid owner count")
-        all_keys = tuple(item.event_key for item in (*self.retentions, *self.additions))
-        if len(set(all_keys)) != len(all_keys):
-            raise ValueError("temporary-meter dotted reserve keys must be unique")
-        if not isfinite(self.expected_denominator) or not isfinite(self.final_denominator):
-            raise ValueError("temporary-meter dotted denominators must be finite")
-        if abs(self.expected_denominator - 862.8) > GEOMETRY_EPSILON:
-            raise ValueError("temporary-meter dotted base denominator must be 862.8")
-        if abs(self.final_denominator - 864.6) > GEOMETRY_EPSILON:
-            raise ValueError("temporary-meter dotted final denominator must be 864.6")
-        if abs(self.denominator_change - 1.8) > GEOMETRY_EPSILON:
-            raise ValueError("temporary-meter dotted denominator change must be 1.8")
-        (retention,) = self.retentions
-        measured = (
-            (retention.expected_width, retention.retained_width),
-            *((item.expected_width, item.adjusted_width) for item in self.additions),
-        )
-        expected = ((52.2, 43.2), (27.0, 36.0), (23.4, 25.2))
-        for (before, after), (base, target) in zip(measured, expected, strict=True):
-            if max(abs(before - base), abs(after - target)) > GEOMETRY_EPSILON:
-                raise ValueError(f"temporary-meter reserve must measure {base} to {target}")
-
-    @property
-    def denominator_change(self) -> float:
-        return self.final_denominator - self.expected_denominator
 
 
 def dotted_temporary_meter_reserve(
@@ -65,7 +21,7 @@ def dotted_temporary_meter_reserve(
     lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
     *,
     time_sig: str,
-) -> DottedTemporaryMeterReserve | None:
+) -> tuple[SourceEventKey, ...] | None:
     """Identify candidates for the measured 4/4 to 2/4 and back reserve."""
 
     bars = row_barline_indices(row)
@@ -97,15 +53,7 @@ def dotted_temporary_meter_reserve(
     ):
         return None
 
-    return DottedTemporaryMeterReserve(
-        retentions=(SourceIntervalRetention(source_event_key(row[bars[1]]), 52.2, 43.2),),
-        additions=(
-            SourceIntervalAdjustment(source_event_key(closer), 27.0, 36.0),
-            SourceIntervalAdjustment(source_event_key(restored_note), 23.4, 25.2),
-        ),
-        expected_denominator=862.8,
-        final_denominator=864.6,
-    )
+    return tuple(source_event_key(i) for i in (row[bars[1]], closer, restored_note))
 
 
 def restored_meter_borrowed_cursor_indices(
@@ -127,7 +75,6 @@ def restored_meter_borrowed_cursor_indices(
 
 
 __all__ = [
-    "DottedTemporaryMeterReserve",
     "dotted_temporary_meter_reserve",
     "restored_meter_borrowed_cursor_indices",
 ]

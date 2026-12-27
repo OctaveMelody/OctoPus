@@ -7,8 +7,8 @@ from dataclasses import dataclass, replace
 from math import fsum, isfinite
 
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
-from ..dotted.dotted_policy_types import SourceIntervalAdjustment, SourceIntervalRetention
-from ..keys import resolve_source_event_key_indices
+from ..dotted.dotted_policy_types import BAR_PIN, MeasuredReserve
+from ..keys import SourceEventKey, resolve_source_event_key_indices
 from ..profiles import LegacyIntrinsicProfile
 
 
@@ -134,41 +134,39 @@ def transfer_to_terminal(
 def apply_measured_reserves(
     row: list[LayoutEvent],
     profile: LegacyIntrinsicProfile,
-    retentions: tuple[SourceIntervalRetention, ...],
-    additions: tuple[SourceIntervalAdjustment, ...] = (),
-    *,
-    label: str,
-    expected_delta: float,
-    skip_incompatible_widths: bool = False,
+    keys: tuple[SourceEventKey, ...],
+    policy: MeasuredReserve,
 ) -> LegacyIntrinsicProfile:
-    """Resolve stable owners before changing any width, including no-op retentions."""
-    owners: tuple[SourceIntervalRetention | SourceIntervalAdjustment, ...]
-    owners = (*retentions, *additions)
-    indices = resolve_source_event_key_indices(row, tuple(item.event_key for item in owners))
+    """Resolve stable owners and validate every base width before allocating."""
+    label = policy.label
+    indices = resolve_source_event_key_indices(row, keys)
+    if not isfinite(policy.expected_delta):
+        raise ValueError(f"{label} denominator delta must be finite")
+    if len(indices) != len(policy.widths):
+        raise ValueError(f"{label} invalid owner count")
     widths = profile.interval_widths
     retain, add = {}, {}
-    for index, item in zip(indices, owners, strict=True):
-        # A plain bar-gap pin must preserve measured hook, slide and accidental clearance.
-        if isinstance(item, SourceIntervalRetention) and (
-            item.expected_width == item.retained_width == 25.2
-        ):
+    for index, (base, target) in zip(indices, policy.widths, strict=True):
+        if not (0 <= base < float("inf") and 0 <= target < float("inf")):
+            raise ValueError(f"{label} widths must be finite and non-negative")
+        if (base, target) == BAR_PIN:
             event = row[index].event
             slide = bool({"shy", "xhy"}.intersection(event.decorations))
             extra = 3.6 * (bool(event.accidental) + slide)
             hook = {"zkh", "ykh"}.intersection(event.decorations)
-            base = 34.2 if hook else item.expected_width
-            if (hook or extra) and abs(widths[index] - base - extra) <= GEOMETRY_EPSILON:
+            pin = 34.2 if hook else base
+            if (hook or extra) and abs(widths[index] - pin - extra) <= GEOMETRY_EPSILON:
                 continue
-        if abs(widths[index] - item.expected_width) > GEOMETRY_EPSILON:
-            if skip_incompatible_widths:
+        if abs(widths[index] - base) > GEOMETRY_EPSILON:
+            if policy.skip_incompatible_widths:
                 return profile
-            raise ValueError(f"{label} base width drift for {item.event_key}")
-        if isinstance(item, SourceIntervalRetention):
-            retain[index] = item.retained_width
+            raise ValueError(f"{label} base width drift for {index}")
+        if target <= base:
+            retain[index] = target
         else:
-            add[index] = item.delta
+            add[index] = target - base
     change = allocate(widths, profile.terminal_width, retain=retain, add=add)
-    if abs(change.denominator_change - expected_delta) > GEOMETRY_EPSILON:
+    if abs(change.denominator_change - policy.expected_delta) > GEOMETRY_EPSILON:
         raise ValueError(f"{label} denominator delta is inconsistent")
     if change.terminal_reserve != profile.terminal_width or any(
         width != change.interval_widths[i] for i, width in enumerate(widths) if i not in indices

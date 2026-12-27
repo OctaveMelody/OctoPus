@@ -48,9 +48,8 @@ def four_beat_leading_tied_pickup_reserves(
 ) -> dict[int, float]:
     """Transfer the sparse tied pickup from the terminal reserve."""
     bars = tuple(row_barline_indices(row))
-    if first_meter(time_sig) != (4, 4) or bars != (7, 18, 24):
-        return {}
-    if row[-1].event.kind != MusicTokenKind.BARLINE:
+    if (first_meter(time_sig) != (4, 4) or bars != (7, 18, 24)
+            or bars[-1] + 1 != len(row)):
         return {}
     prefix = row[:bars[0]]
     # Exact sixteenth units keep fractional tuplets distinct.

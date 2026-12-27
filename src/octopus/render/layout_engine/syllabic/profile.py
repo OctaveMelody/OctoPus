@@ -10,6 +10,7 @@ from ...core.layout_widths import BZ_OVERLAY_CLEARANCE, INTRINSIC_SHORT_STEP
 from ...core.lyric_text import CJK_TRAILING_PUNCTUATION, wide_count
 from ..dotted import dotted_reserves as dotted
 from ..dotted.dotted_classifiers import hidden_sentinel_dotted_terminal_reserve_indices
+from ..dotted.dotted_policy_types import SECOND_ENDING, TEMPORARY
 from ..dotted.dotted_temporary_meter import dotted_temporary_meter_reserve
 from ..dotted.dotted_terminal_transfers import lyricless_dotted_terminal_transfer
 from ..hidden import hidden_pickup_reserves as pickup
@@ -37,21 +38,13 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
 
     ending = dotted.dotted_second_ending_release(row, lyrics, time_sig=meter)
     if ending is not None:
-        profile = reserves.apply_measured_reserves(
-            row, profile, ending.retentions, label="dotted second-ending",
-            expected_delta=ending.denominator_change,
-        )
+        profile = reserves.apply_measured_reserves(row, profile, ending, SECOND_ENDING)
     before_pickup = profile.interval_widths
     profile = pickup.apply_hidden_pickup_reserves(row, lyrics, time_sig=meter, profile=profile)
     after_pickup = profile.interval_widths
     temporary = dotted_temporary_meter_reserve(row, lyrics, time_sig=meter)
     if temporary is not None:
-        profile = reserves.apply_measured_reserves(
-            row, profile, temporary.retentions, temporary.additions,
-            label="temporary-meter dotted", expected_delta=temporary.denominator_change,
-            # The same meter and cadence can have different lyric or accidental widths.
-            skip_incompatible_widths=True,
-        )
+        profile = reserves.apply_measured_reserves(row, profile, temporary, TEMPORARY)
     profile = pickup.apply_decorated_prebar_reserves(row, time_sig=meter, profile=profile)
 
     # Shared voices already own their onset columns. Never widen them locally.

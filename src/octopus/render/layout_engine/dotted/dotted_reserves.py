@@ -9,12 +9,11 @@ from itertools import pairwise
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction
-from ..keys import source_event_key
+from ..keys import SourceEventKey, source_event_key
 from ..rows.row_signatures import has_single_verse, row_lyric_profiles
 from ..shared_measure.slicing import measure_spans, row_barline_indices, timed_intervals
 from ..signatures import measure_durations, terminal_signature
 from ..streams import first_meter
-from .dotted_policy_types import DottedSecondEndingRelease, SourceIntervalRetention
 
 
 def single_source_line(row: Sequence[LayoutEvent]) -> bool:
@@ -114,7 +113,7 @@ def dotted_second_ending_release(
     lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
     *,
     time_sig: str,
-) -> DottedSecondEndingRelease | None:
+) -> tuple[SourceEventKey, ...] | None:
     """Keep separate widths for the decorated note and the bracketed sentinel."""
     bars = row_barline_indices(row)
     if (
@@ -123,7 +122,7 @@ def dotted_second_ending_release(
         or not single_source_line(row)
         or bars != [3, 7, 10, 14, 18, 21, 24, 28, 32, 35, 38, 42, 46]
         or measure_durations(row) != (2,) * 13
-        or row[-1].event.kind != MusicTokenKind.BARLINE
+        or bars[-1] + 1 != len(row)
         or row[-1].event.code != "|]/"
         or not _ending_cadence(row)
     ):
@@ -155,10 +154,7 @@ def dotted_second_ending_release(
     if sentinel is None or len(candidates) != 1:
         return None
     # Only the sentinel releases width. The decorated host pins its existing gap.
-    return DottedSecondEndingRelease((
-        SourceIntervalRetention(source_event_key(candidates[0]), 25.2, 25.2),
-        SourceIntervalRetention(source_event_key(row[sentinel]), 36.0, 27.0),
-    ))
+    return source_event_key(candidates[0]), source_event_key(row[sentinel])
 
 
 def dual_verse_middle_bar_reserve_index(
@@ -166,7 +162,7 @@ def dual_verse_middle_bar_reserve_index(
     lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
 ) -> int | None:
     bars = row_barline_indices(row)
-    if (bars != [10, 20, 30] or row[-1].event.kind != MusicTokenKind.BARLINE
+    if (bars != [10, 20, 30] or bars[-1] + 1 != len(row)
             or row[-1].event.code != "|"
             or not single_source_line(row) or measure_durations(row) != (4, 4, 4)):
         return None
@@ -187,13 +183,14 @@ def sung_beat_reserves(
     if not owners:
         return None
     sung = all(any(lyrics[i]) for i in owners)
-    if row[-1].event.code == "|]/":
+    closing = row[-1].event.code
+    if closing == "|]/":
         if len(owners) == 2 and sung and row[0].event.code == "|n['2'":
             closer = row[-3]
             if has_tie_role(closer, "end") and closer.event.duration_dots and not any(lyrics[-3]):
                 return owners, 0.0
         return None
-    if row[-1].event.code != "|":
+    if closing != "|":
         return None
     if sung and has_tie_role(row[-2], "end"):
         return owners, 9.0
