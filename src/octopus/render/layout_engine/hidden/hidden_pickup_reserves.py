@@ -7,14 +7,10 @@ from collections.abc import Mapping, Sequence
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
 from ..dotted.dotted_policy_types import PICKUPS
-from ..dotted.dotted_reserves import single_source_line
+from ..dotted.dotted_reserves import four_beat_pickup_reserves, single_source_line
 from ..keys import SourceEventKey, source_event_key
 from ..profiles import LegacyIntrinsicProfile
 from ..reserves.interval_reserves import allocate, apply_measured_reserves
-from ..reserves.reserve_classifiers import (
-    four_beat_leading_dotted_tie_reserve_index,
-    four_beat_leading_tied_pickup_reserves,
-)
 from ..rows.row_signatures import has_single_verse, row_lyric_profiles
 from ..shared_measure.slicing import row_barline_indices
 from ..streams import first_meter
@@ -78,16 +74,11 @@ def apply_hidden_pickup_reserves(
             return allocate(
                 profile.interval_widths, profile.terminal_width, retain=retain,
             ).apply_to(profile)
-    elif meter == (4, 4):
-        additions = four_beat_leading_tied_pickup_reserves(row, time_sig=time_sig)
-        release = sum(additions.values())
-        tie = four_beat_leading_dotted_tie_reserve_index(row, time_sig=time_sig)
-        if tie is not None:
-            additions[tie] = 9.0
-        if additions:
-            return allocate(
-                profile.interval_widths, profile.terminal_width, add=additions, release=release,
-            ).apply_to(profile)
+    elif meter == (4, 4) and (pickup := four_beat_pickup_reserves(row, time_sig=time_sig)):
+        additions, release = pickup
+        return allocate(
+            profile.interval_widths, profile.terminal_width, add=additions, release=release,
+        ).apply_to(profile)
     return profile
 
 

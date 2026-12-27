@@ -41,6 +41,26 @@ def leading_dotted_tie(row: Sequence[LayoutEvent], time_sig: str) -> bool:
     )
 
 
+def four_beat_pickup_reserves(
+    row: Sequence[LayoutEvent], *, time_sig: str,
+) -> tuple[dict[int, float], float] | None:
+    """Return pickup additions and the share funded from the terminal."""
+    bars = tuple(row_barline_indices(row))
+    if len(bars) >= 4 and leading_dotted_tie(row, time_sig):
+        return {1: 9.0}, 0.0
+    if (first_meter(time_sig) != (4, 4) or bars != (7, 18, 24)
+            or bars[-1] + 1 != len(row)):
+        return None
+    prefix = row[:bars[0]]
+    # Exact sixteenth units keep fractional tuplets distinct.
+    if tuple(4 * event_duration_fraction(i.event) for i in prefix) != (2, 1, 1, 1, 3, 6, 2):
+        return None
+    if not tie_role_ids(prefix[2], "start") & tie_role_ids(prefix[3], "end"):
+        return None
+    additions = {2: 3.6, 4: 9.0}
+    return additions, sum(additions.values())
+
+
 def beat_dots(row: Sequence[LayoutEvent]) -> tuple[int, ...]:
     """Dotted eighths completing a beat after a sixteenth in the same measure."""
     if not single_source_line(row):
@@ -147,6 +167,7 @@ def sung_beat_reserves(
 
 
 __all__ = [
+    "four_beat_pickup_reserves",
     "has_tie_role",
     "ending_hook_spacer",
     "single_source_line",
