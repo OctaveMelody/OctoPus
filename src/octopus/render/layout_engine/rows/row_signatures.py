@@ -41,6 +41,14 @@ def row_lyric_profiles(
     return tuple(texts.get((i.event.span.start.line, i.event.index), ()) for i in row)
 
 
+def lyricless_hook(
+    row: Sequence[LayoutEvent], texts: Mapping[tuple[int, int], Sequence[str]],
+) -> bool:
+    return bool(row) and "zkh" in row[0].event.decorations and not any(
+        map(any, row_lyric_profiles(row, texts))
+    )
+
+
 def has_single_verse(profiles: Sequence[Sequence[str]]) -> bool:
     return any(any(p) for p in profiles) and all(len(p) <= 1 for p in profiles)
 

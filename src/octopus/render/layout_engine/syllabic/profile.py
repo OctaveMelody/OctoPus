@@ -53,22 +53,18 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
             retain={release_index: INTRINSIC_SHORT_STEP}, add={target: 3.6, onset: 9.0},
         ).apply_to(profile)
 
-    after_reserves = profile.interval_widths
-
     if local_spacing(request) and any(i.event.duration_dots for i in row):
-        if reserve := dotted.sung_beat_reserves(row, lyrics):
-            owners, release = reserve
-            unpaid = {}
-            for i in owners:
-                paid = after_reserves[i] - before_pickup[i]
-                if 0 <= paid < 9.0 - GEOMETRY_EPSILON:
-                    unpaid[i] = 9.0 - paid
-            release = min(release, sum(unpaid.values()))
-            if unpaid and release <= profile.terminal_width:
-                profile = reserves.allocate(
-                    profile.interval_widths, profile.terminal_width,
-                    add=unpaid, release=release,
-                ).apply_to(profile)
+        owners, release = dotted.sung_beat_reserves(row, lyrics) or ((), 0.0)
+        unpaid = {}
+        for i in owners:
+            paid = profile.interval_widths[i] - before_pickup[i]
+            if 0 <= paid < 9.0 - GEOMETRY_EPSILON:
+                unpaid[i] = 9.0 - paid
+        release = min(release, sum(unpaid.values()))
+        if unpaid and release <= profile.terminal_width:
+            profile = reserves.allocate(
+                profile.interval_widths, profile.terminal_width, add=unpaid, release=release,
+            ).apply_to(profile)
     return SyllabicProfileState(
         profile=profile,
         intrinsic_width=profile.denominator + request.intrinsic_width_adjustment,

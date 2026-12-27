@@ -10,7 +10,7 @@ from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction
 from ..keys import resolve_source_event_key_indices, source_event_key
-from ..rows.row_signatures import has_single_verse, row_lyric_profiles
+from ..rows.row_signatures import has_single_verse, lyricless_hook, row_lyric_profiles
 from ..shared_measure.slicing import measure_spans, row_barline_indices, timed_intervals
 from ..streams import first_meter
 
@@ -99,21 +99,16 @@ def sung_beat_reserves(
     row: Sequence[LayoutEvent], lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
 ) -> tuple[tuple[int, ...], float] | None:
     """Return beat-ending owners and the part funded by the terminal reserve."""
-    lyrics = row_lyric_profiles(row, lyric_text_by_event)
-    if not row:
-        return None
-    opening = row[0].event
-    closing = row[-1].event.code
-    lyricless = closing == "|" and "zkh" in opening.decorations and not any(map(any, lyrics))
-    if not lyricless and not has_single_verse(lyrics):
+    if not row or (closing := row[-1].event.code) not in {"|", "|]/"}:
         return None
     owners = beat_dots(row)
-    if lyricless:
+    if closing == "|" and lyricless_hook(row, lyric_text_by_event):
         if len(owners) != 2 or not has_tie_role(row[owners[1]], "start"):
             return None
         keys = tuple(source_event_key(row[i]) for i in owners)
         return resolve_source_event_key_indices(row, keys), 18.0
-    if not owners or closing not in {"|", "|]/"} or not all(lyrics[i] for i in owners):
+    lyrics = row_lyric_profiles(row, lyric_text_by_event)
+    if not owners or not has_single_verse(lyrics) or not all(lyrics[i] for i in owners):
         return None
 
     def needs_gap(i: int) -> bool:
