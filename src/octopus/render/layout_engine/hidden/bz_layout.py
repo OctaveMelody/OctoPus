@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from fractions import Fraction
 from itertools import chain
 
@@ -15,6 +16,7 @@ from .hidden_streams import (
     bz_gap_owners,
     bz_spans,
     event_duration_fraction,
+    stream_onsets,
     target_slot_at_or_after_onset,
 )
 
@@ -174,11 +176,7 @@ def _duration_positions(
         if event.kind == MusicTokenKind.BARLINE and target_onset == target_duration and tail:
             result.append((tail.x, tail))
             continue
-        segment = next(
-            (index for index in range(len(anchors) - 1)
-             if anchors[index + 1][0] > target_onset),
-            len(anchors) - 2,
-        )
+        segment = bisect_right(anchors, target_onset, hi=len(anchors) - 1, key=lambda a: a[0]) - 1
         start, end = anchors[segment:segment + 2]
         width = end[0] - start[0]
         ratio = float((target_onset - start[0]) / width) if width > 0 else 0.0
@@ -197,17 +195,12 @@ def _assign_stream_slots(
 ) -> None:
     # Preserve the established one-quarter stream flush groups independently
     # from geometric interpolation and the renderer's explicit beam overrides.
-    onset = Fraction(0)
-    slots: list[tuple[Fraction, int]] = []
-    for item in target:
-        if item.event.kind != MusicTokenKind.BARLINE and item.block != "bz-placeholder":
-            slots.append((onset, item.slot))
-        if legacy or item.block != "bz-placeholder":
-            onset += event_duration_fraction(item.event)
+    timed = target if legacy else [i for i in target if i.block != "bz-placeholder"]
+    slots = [(o, i.slot) for o, i in stream_onsets(timed)
+             if i.event.kind != MusicTokenKind.BARLINE and i.block != "bz-placeholder"]
     group_slot: int | None = None
     bucket: int | None = None
-    onset = Fraction(0)
-    for item in hidden:
+    for onset, item in stream_onsets(hidden):
         if item.event.kind == MusicTokenKind.BARLINE:
             item.stream_slot = target[-1].slot
             group_slot, bucket = None, None
@@ -217,4 +210,3 @@ def _assign_stream_slots(
                 group_slot = target_slot_at_or_after_onset(slots, onset, default=item.slot)
                 bucket = current_bucket
             item.stream_slot = group_slot
-        onset += event_duration_fraction(item.event)

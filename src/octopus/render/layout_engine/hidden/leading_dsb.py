@@ -59,6 +59,16 @@ def leading_dsb_targets(
     )
 
 
+def upper_row(
+    events: Sequence[MusicEvent], host: LayoutEvent, page_index: int, voice: int,
+) -> list[LayoutEvent]:
+    return [
+        LayoutEvent(e, 0.0, host.y - DSB_INCOMING_CLEARANCE, page_index, voice,
+                    host.line, host.slot, block="dsb-hidden")
+        for e in events
+    ]
+
+
 def layout_leading_dsb_events(
     construct: SemanticConstruct,
     hidden_events: Sequence[MusicEvent],
@@ -70,11 +80,7 @@ def layout_leading_dsb_events(
     targets = leading_dsb_targets(construct, laid_out)
     if not targets:
         return []
-    items = [
-        LayoutEvent(event=event, x=0.0, y=targets[0].y - DSB_INCOMING_CLEARANCE,
-                    page_index=page_index, voice=voice, line=0, slot=0, block="dsb-hidden")
-        for event in hidden_events
-    ]
+    items = upper_row(hidden_events, targets[0], page_index, voice)
     position_leading_dsb(items, targets, initial=True)
     return items
 
@@ -108,18 +114,11 @@ def lower_leading_dsb_targets(
     closes_on_barline = bool(hidden_events) and hidden_events[-1].kind == MusicTokenKind.BARLINE
     targets = leading_dsb_targets(construct, laid_out)
     for onset, item in source_onsets(targets):
-        # An unfinished upper stream does not take ownership of the host's
-        # terminal separator, including when its written duration exceeds
-        # that shorter host row. Keep the established main-row separator.
-        if (
-            item is targets[-1]
-            and item.event.kind == MusicTokenKind.BARLINE
-            and not closes_on_barline
-        ):
+        # An open upper stream never owns the terminal host separator.
+        bar = item.event.kind == MusicTokenKind.BARLINE
+        if bar and item is targets[-1] and not closes_on_barline:
             continue
-        if onset < duration or (
-            closes_on_barline and onset == duration and item.event.kind == MusicTokenKind.BARLINE
-        ):
-            if id(item) not in shifted_items:
-                item.y += DSB_INCOMING_CLEARANCE
-                shifted_items.add(id(item))
+        covered = onset < duration or (closes_on_barline and bar and onset == duration)
+        if covered and id(item) not in shifted_items:
+            item.y += DSB_INCOMING_CLEARANCE
+            shifted_items.add(id(item))

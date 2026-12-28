@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from fractions import Fraction
+from itertools import groupby
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
@@ -87,38 +88,32 @@ class _Targets:
     def exact(self, items: _Row) -> None:
         for item in items:
             slot = item.onset_slot
-            if slot is not None:
-                target = (
-                    self.first.get(slot, self.tail)
-                    if item.event.kind == _BAR
-                    else self.notes.get(slot)
-                )
-                if target is not None:
-                    item.x = target.x
+            if slot is None:
+                continue
+            target = (self.first.get(slot, self.tail) if item.event.kind == _BAR
+                      else self.notes.get(slot))
+            if target is not None:
+                item.x = target.x
 
     def project_grid(self, items: _Row) -> None:
         if any(i.onset_aligned for i in items):
             self.exact(items)
             return
         bars = iter(self.bars)
-        index = 0
-        while index < len(items):
-            item = items[index]
-            slot = item.stream_slot
-            index += 1
-            if item.event.kind == _BAR:
-                fallback = next(bars, None)
-                target = self.first.get(slot, fallback) if slot is not None else fallback
-                if target is not None:
-                    item.x = target.x
-                continue
-            start = index - 1
-            while index < len(items) and items[index].stream_slot == slot:
-                index += 1
-            if slot is not None and slot in self.notes:
-                delta = self.notes[slot].x - item.x
-                for part in items[start:index]:
-                    part.x += delta
+        for slot, group in groupby(items, key=lambda i: i.stream_slot):
+            for item in group:
+                if item.event.kind == _BAR:
+                    fallback = next(bars, None)
+                    target = self.first.get(slot, fallback) if slot is not None else fallback
+                    if target is not None:
+                        item.x = target.x
+                else:
+                    if slot is not None and slot in self.notes:
+                        delta = self.notes[slot].x - item.x
+                        item.x += delta
+                        for part in group:
+                            part.x += delta
+                    break
 
 
 def _project_matching_rhythm(plan: SharedProjectionPlan, hidden: _Row, row: _Row) -> bool:
@@ -169,17 +164,11 @@ def _project_measure(
     if not translate and len(measure) == 1:
         measure[0].x = cursor
         return cursor
-    widths: dict[int, float] = {}
     if not translate:
         profile = build_legacy_intrinsic_profile(
             measure, metrics=plan.request.metrics, left=plan.request.left, lyric_text_by_event={}
         )
-        widths = {
-            id(i): profile.interval_widths[j]
-            if j < len(profile.interval_widths)
-            else profile.terminal_width
-            for j, i in enumerate(measure)
-        }
+        widths = iter(profile.interval_widths)
 
     for n, stream in enumerate(groups):
         group = stream.items
@@ -201,7 +190,7 @@ def _project_measure(
         if not translate:
             for i in group:
                 i.x = cursor
-                cursor += widths[id(i)] * plan.scale
+                cursor += next(widths, profile.terminal_width) * plan.scale
     for item in measure:
         if item.event.kind == _BAR:
             key = item.stream_slot

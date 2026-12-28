@@ -318,6 +318,14 @@ def _takes_onset(item: LayoutEvent) -> bool:
     )
 
 
+def stream_onsets(items: list[LayoutEvent]) -> Iterator[tuple[Fraction, LayoutEvent]]:
+    """Stream slots follow event time, including placeholder timing selected by the caller."""
+    onset = Fraction()
+    for item in items:
+        yield onset, item
+        onset += event_duration_fraction(item.event)
+
+
 def target_slot_at_or_after_onset(
     target_slots_by_onset: list[tuple[Fraction, int]],
     onset: Fraction,
@@ -344,12 +352,7 @@ def align_dsb_measure(
             last.voice, bar.line, bar.slot, block="dsb-hidden-tail", stream_slot=bar.slot,
         ))
 
-    slots: list[tuple[Fraction, int]] = []
-    onset = Fraction()
-    for item in target:
-        if _takes_onset(item):
-            slots.append((onset, item.slot))
-        onset += event_duration_fraction(item.event)
+    slots = [(o, i.slot) for o, i in stream_onsets(target) if _takes_onset(i)]
     groups = hidden_dsb_stream_groups(hidden, group_unit=beat_unit)
     for group in groups:
         slot = target_slot_at_or_after_onset(slots, group.onset, default=group.items[0].slot)

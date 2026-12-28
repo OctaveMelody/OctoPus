@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fractions import Fraction
-from itertools import pairwise
+from itertools import accumulate
 
 from octopus.normalization.types import MusicEvent, SemanticConstruct, SystemModel
 from octopus.parser.ast import MusicTokenKind
@@ -12,7 +12,6 @@ from octopus.render.core.layout_widths import NOTE_WIDTH, event_duration_weight
 from octopus.render.core.roles import hidden_slur_opener
 from octopus.render.layout_engine.constructs import first_barline_after as _first_barline_after
 from octopus.render.layout_engine.intrinsic.builder import build_legacy_intrinsic_profile
-from octopus.render.layout_engine.rows.row_projection import duration_positions
 from octopus.render.layout_engine.spacing.system_spacing import DSB_INCOMING_CLEARANCE
 from octopus.render.layout_engine.streams import dsb_stream_beat_unit, split_events_into_measures
 
@@ -24,6 +23,7 @@ from .leading_dsb import (
     leading_dsb_targets,
     lower_leading_dsb_targets,
     position_leading_dsb,
+    upper_row,
 )
 
 
@@ -94,16 +94,12 @@ def hidden_dsb_events_for_layout(
         if right is None or right <= anchor.x:
             continue
         notes = [e for e in hidden_block_events if e.kind != MusicTokenKind.BARLINE]
-        items = _upper_row(notes, anchor, page_index, voice)
-        weights = [event_duration_weight(anchor), *(event_duration_weight(i) for i in items)]
+        items = upper_row(notes, anchor, page_index, voice)
+        weights = [event_duration_weight(i) for i in [anchor, *items]]
         total = sum(weights)
         if total <= 0:
             continue
-        x = anchor.x
-        unit = (right - anchor.x) / total
-        for item, weight in zip(items, weights[:-1], strict=True):
-            x += weight * unit
-            item.x = x
+        _position_upper(items, anchor.x, right - anchor.x, weights[:-1], total)
         hidden_events.extend(items)
     return hidden_events
 
@@ -173,12 +169,12 @@ def _measure_aligned_hidden_dsb_events(
         if width <= 0:
             return []
         host = target[0]
-        items = _upper_row(measure, host, page_index, voice)
-        for prev, item in pairwise(items):
-            item.x = prev.x + event_duration_weight(prev)
-        if items[-1].x <= items[0].x:
+        items = upper_row(measure, host, page_index, voice)
+        weights = [event_duration_weight(i) for i in items[:-1]]
+        total = sum(weights)
+        if total <= 0:
             return []
-        _justify_hidden_measure(items, host.x, width, metrics=metrics)
+        _justify_hidden_measure(items, host.x, width, weights, total, metrics)
         align_dsb_measure(items, target, beat_unit)
         result.extend(items)
     return result
@@ -200,52 +196,40 @@ def reproject_temporary_events(
         if not hidden:
             continue
         visible = [item for item in laid_out if item.voice == voice_index]
-        for construct in voice.constructs:
-            if not is_leading_dsb_construct(
-                construct, (i.event for i in visible), voice.constructs
-            ):
-                continue
-            if targets := leading_dsb_targets(construct, visible):
-                indices = set(construct.event_indices)
-                leading = sorted(
-                    (i for i in hidden if i.event.index in indices
-                     and i.event.span.start.line == construct.source_span.start.line),
-                    key=lambda i: i.event.span.start.offset,
-                )
-                position_leading_dsb(leading, targets, initial=False)
-
         tails = {
             (i.line, i.slot): i.x for i in visible
             if i.event.kind == MusicTokenKind.BARLINE and i.event.index < 0
             and i.block is None and i.projection_kind == "ordinary"
         }
         existing = {i.event.index: i for i in hidden if i.block == "dsb-hidden"}
-        barlines = {
-            i.event.index for i in existing.values()
-            if i.event.kind == MusicTokenKind.BARLINE and i.stream_slot is not None
-            and tails.get((i.line, i.stream_slot), i.x) != i.x
-        }
         for construct in voice.constructs:
-            if (
-                construct.kind != "block" or construct.value not in {None, "dsb"}
-                or barlines.isdisjoint(construct.event_indices)
-            ):
+            if construct.kind != "block" or construct.value not in {None, "dsb"}:
                 continue
             items = [existing[index] for index in construct.event_indices if index in existing]
-            lines = {item.line for item in items if item.event.index in barlines}
+            if is_leading_dsb_construct(construct, (i.event for i in visible), voice.constructs):
+                if targets := leading_dsb_targets(construct, visible):
+                    leading = [i for i in items
+                               if i.event.span.start.line == construct.source_span.start.line]
+                    leading.sort(key=lambda i: i.event.span.start.offset)
+                    position_leading_dsb(leading, targets, initial=False)
+            lines = {
+                i.line for i in items if i.event.kind == MusicTokenKind.BARLINE
+                and i.stream_slot is not None and tails.get((i.line, i.stream_slot), i.x) != i.x
+            }
+            if not lines:
+                continue
             projected = _measure_aligned_hidden_dsb_events(
                 construct, [item.event for item in items], visible,
-                page_index=items[0].page_index, voice=voice_index,
+                page_index=page_index, voice=voice_index,
                 beat_unit=dsb_stream_beat_unit(metrics.time_sig), metrics=metrics,
             )
             for item in projected:
                 if item.line in lines and (original := existing.get(item.event.index)) is not None:
                     original.x = item.x
 
-        source = {event.index: event for event in voice.events}
         existing = {i.event.index: i for i in hidden if i.block == "bz-hidden"}
         for block in outer_bz_constructs(voice.constructs):
-            events = [source[index] for index in block.event_indices if index in existing]
+            events = [existing[i].event for i in block.event_indices if i in existing]
             projected = layout_bz_events(
                 block, events, visible,
                 page_index=page_index, voice=voice_index, metrics=metrics,
@@ -258,45 +242,33 @@ def reproject_temporary_events(
                 item.stream_slot = replacement.stream_slot
 
 
-def _justify_hidden_measure(
-    items: list[LayoutEvent],
-    left: float,
-    target_width: float,
-    *,
-    metrics: PageMetrics,
+def _position_upper(
+    items: list[LayoutEvent], left: float, width: float, steps: list[float], total: float,
 ) -> None:
-    """Project a hidden measure, excluding a suppressed leading sentinel."""
+    unit = width / total
+    for item, step in zip(items, steps, strict=True):
+        left += step * unit
+        item.x = left
 
-    natural_width = items[-1].x - items[0].x
+
+def _justify_hidden_measure(
+    items: list[LayoutEvent], left: float, width: float, weights: list[float],
+    total: float, metrics: PageMetrics,
+) -> None:
     if len(items) >= 4 and hidden_slur_opener(items[0].event, items[1].event):
         profile = build_legacy_intrinsic_profile(
             items, metrics=metrics, left=left, lyric_text_by_event={}
         )
-        visible_intervals = profile.interval_widths[1:]
-        denominator = profile.denominator_for(visible_intervals)
-        if len(visible_intervals) == len(items) - 3 and denominator > 0:
-            scale = (target_width + 14.0) / denominator
-            items[0].x = left
-            items[1].x = left
-            cursor = left
-            for item, width in zip(items[2:-1], visible_intervals, strict=True):
-                cursor += width * scale
-                item.x = cursor
-            items[-1].x = left + target_width
+        intervals = profile.interval_widths[1:]
+        denominator = profile.denominator_for(intervals)
+        if len(intervals) == len(items) - 3 and denominator > 0:
+            _position_upper(items[:-1], left, width + 14.0, [0.0, 0.0, *intervals], denominator)
+            items[-1].x = left + width
             return
-    positions = duration_positions(items, left, target_width / natural_width)
-    for item, x in zip(items, positions, strict=True):
-        item.x = x
-
-
-def _upper_row(
-    events: list[MusicEvent], host: LayoutEvent, page_index: int, voice: int,
-) -> list[LayoutEvent]:
-    return [
-        LayoutEvent(e, 0.0, host.y - 28.0, page_index, voice, host.line, host.slot,
-                    block="dsb-hidden")
-        for e in events
-    ]
+    unit = width / total
+    offsets = accumulate((weight * unit for weight in weights), initial=0.0)
+    for item, offset in zip(items, offsets, strict=True):
+        item.x = left + offset
 
 
 def _after_block(item: LayoutEvent, construct: SemanticConstruct) -> bool:
