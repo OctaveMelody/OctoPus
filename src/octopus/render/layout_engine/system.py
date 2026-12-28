@@ -12,7 +12,7 @@ from octopus.render.core.layout_types import (
     LayoutEvent,
     LayoutPage,
 )
-from octopus.render.core.source_timing import source_onsets
+from octopus.render.core.source_timing import project_source_onset, source_onsets
 from octopus.render.layout_engine.group_projection import project_voice_groups
 from octopus.render.layout_engine.hidden.hidden_stream_layout import reproject_temporary_events
 from octopus.render.layout_engine.hidden.hidden_streams import event_duration_fraction
@@ -137,15 +137,16 @@ def _align_measures(
     parts = [split_events_into_measures(row) for row in rows]
     if len(set(map(len, parts))) != 1:
         return
-    blocked = any(i.block for row in rows for i in row)
+    blocks = {i.block for row in rows for i in row if i.block}
     # Only generated padding can complete unequal measures for alignment.
-    fixed = blocked or any(
+    fixed = bool(blocks - {"dsb-tail"}) or any(
         not shared_measure_durations_match(mm)
         and (len(rows) != 2 or not any(
             len(m) > 1 and is_synthetic_hidden_rest_placeholder(m[-2].event) for m in mm
         ))
         for mm in zip(*parts, strict=True)
     )
+    pending = []
     for measure in zip(*parts, strict=True):
         simple = not compound
         for row in measure:
@@ -161,7 +162,7 @@ def _align_measures(
             for j, item in enumerate(m[:-2]) if item.event.kind == spacer
         ]
         if gaps:
-            if blocked or any(m[0].event.kind == spacer for m in measure) or any(
+            if blocks or any(m[0].event.kind == spacer for m in measure) or any(
                 a.event.kind == spacer or b.event.kind == spacer or event_duration_fraction(i.event)
                 for a, i, b in gaps
             ):
@@ -183,14 +184,14 @@ def _align_measures(
                 line[-2] = end, pad
             for beat, item in line:
                 by_time.setdefault(beat, []).append(item)
-        # A temporary row can follow existing columns only if every onset is covered.
+        # Match complete temporary rows to the final visible onset grid.
         overlays = [
             source_onsets([i for i in hidden if i.block == "dsb-hidden"
                            and (i.voice, i.line, i.slot) == (m[0].voice, m[0].line, m[0].slot)])
             for m in measure if m[-1].block == "dsb-tail"
         ]
         if any(not line or line[-1][1].event.kind != barline or line[-1][0] != end
-               or any(o not in by_time or i.event.kind in (barline, spacer) for o, i in line[:-1])
+               or any(o >= end or i.event.kind in (barline, spacer) for o, i in line[:-1])
                for line in overlays):
             continue
         # Even if common beats coincide, a padded voice can cross another onset.
@@ -199,14 +200,11 @@ def _align_measures(
         padded = any(is_synthetic_hidden_rest_placeholder(m[-2].event) for m in measure)
         ordered = [xs[0] for xs in visible if xs]
         equal = all(not xs or max(xs) - min(xs) <= GEOMETRY_EPSILON for xs in visible)
-        if equal and (not padded or all(x + GEOMETRY_EPSILON < y for x, y in pairwise(ordered))):
-            for line in overlays:
-                for o, item in line[:-1]:
-                    item.x = next((i.x for i in by_time[o] if i.event.kind != spacer), item.x)
-            continue
         for line in overlays:
-            for o, item in line[:-1]:
-                by_time[o].append(item)
+            grid = [(o, i) for o in beats for i in by_time[o] if i.event.kind != spacer]
+            pending.append((line, grid))
+        if equal and (not padded or all(x + GEOMETRY_EPSILON < y for x, y in pairwise(ordered))):
+            continue
         columns = {beat: i for i, beat in enumerate(beats)}
         # Share each existing gap across the onset intervals it covers.
         steps = [0.0] * (len(beats) - 1)
@@ -260,3 +258,6 @@ def _align_measures(
                 item.x = left + unit * pos
         for previous, gap, following in gaps:
             gap.x = (previous.x + following.x) / 2
+    for line, grid in pending:
+        for o, item in line:
+            item.x = project_source_onset(o, item.event.kind, grid)[0]

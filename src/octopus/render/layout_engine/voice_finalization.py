@@ -93,6 +93,14 @@ def _finalize_layout_voice(
         selection.numbered_lyric_source_lines(lyrics_by_music_line),
         text if legacy_source_lines else {}, bz_spill_placeholder_spans,
     )
+    layout.events.extend(tail_barlines)
+    reconcile_hidden_rest_slots(
+        layout.events,
+        laid_out,
+        tail_barlines,
+        system=system,
+        time_sig=metrics.time_sig,
+    )
     hidden_events = hidden_dsb_events_for_layout(
         voice.events,
         voice.constructs,
@@ -106,11 +114,3 @@ def _finalize_layout_voice(
     lower_aligned_visible_dsb_targets(voice.events, voice.constructs, laid_out, tail_barlines)
     layout.hidden_events.extend(hidden_events)
     _collect_constructs(layout, voice.constructs, voice.events, laid_out, hidden_events)
-    layout.events.extend(tail_barlines)
-    reconcile_hidden_rest_slots(
-        layout.events,
-        laid_out,
-        tail_barlines,
-        system=system,
-        time_sig=metrics.time_sig,
-    )
