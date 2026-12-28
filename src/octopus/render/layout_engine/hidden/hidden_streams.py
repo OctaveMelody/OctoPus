@@ -338,6 +338,29 @@ def target_slot_at_or_after_onset(
                 target_slots_by_onset[-1][1])
 
 
+def rhythm(items: list[LayoutEvent]) -> list[Fraction | None]:
+    """Keep a separator distinct from a zero-time note."""
+    return [None if i.event.kind == MusicTokenKind.BARLINE else event_duration_fraction(i.event)
+            for i in items]
+
+
+def bind_onsets(items: list[LayoutEvent], hosts: list[LayoutEvent]) -> None:
+    for item, host in zip(items, hosts, strict=False):
+        item.onset_slot = host.slot
+        item.onset_aligned = True
+        item.x = host.x
+
+
+def shift_groups(groups: list[HiddenDsbStreamGroup], notes: dict[int, LayoutEvent]) -> None:
+    """Translate each unbeamed group without altering its internal spacing."""
+    for group in groups:
+        first = group.items[0]
+        if first.stream_slot is not None and first.stream_slot in notes:
+            delta = notes[first.stream_slot].x - first.x
+            for item in group.items:
+                item.x += delta
+
+
 def align_dsb_measure(
     hidden: list[LayoutEvent], target: list[LayoutEvent], beat_unit: Fraction,
 ) -> None:
@@ -367,27 +390,13 @@ def align_dsb_measure(
     # Only explicit continuation cohorts with equal written rhythms use exact slots.
     notes = [item for item in hidden if _takes_onset(item)]
     hosts = [item for item in target if _takes_onset(item)]
-    if (
-        len(notes) == len(hosts)
-        and any("~" in item.event.raw for item in notes + hosts)
-        and all(event_duration_fraction(a.event) == event_duration_fraction(b.event)
-                for a, b in zip(notes, hosts, strict=True))
-    ):
-        for item, host in zip(notes + hidden_bars, hosts + bars, strict=False):
-            item.onset_slot = host.slot
-            item.onset_aligned = True
-            item.x = host.x
+    if any("~" in i.event.raw for i in notes + hosts) and rhythm(notes) == rhythm(hosts):
+        bind_onsets(notes + hidden_bars, hosts + bars)
 
     # Beams retain their intra-group geometry. Unbeamed groups move as a unit.
     if any(i.event.duration_slashes for i in hidden if i.event.kind != MusicTokenKind.BARLINE):
         return
-    by_slot = {i.slot: i for i in target if i.event.kind != MusicTokenKind.BARLINE}
-    for group in groups:
-        first = group.items[0]
-        if first.stream_slot is not None and first.stream_slot in by_slot:
-            delta = by_slot[first.stream_slot].x - first.x
-            for item in group.items:
-                item.x += delta
+    shift_groups(groups, {i.slot: i for i in target if i.event.kind != MusicTokenKind.BARLINE})
     if bar is not None:
         for item in hidden_bars:
             item.x = bar.x

@@ -4,13 +4,12 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
-from fractions import Fraction
 from itertools import groupby
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ...core.layout_widths import INTRINSIC_BAR_GAP
-from ..hidden.hidden_streams import event_duration_fraction, hidden_dsb_stream_groups
+from ..hidden.hidden_streams import bind_onsets, hidden_dsb_stream_groups, rhythm, shift_groups
 from ..intrinsic.builder import build_legacy_intrinsic_profile
 from ..streams import dsb_stream_beat_unit, first_meter
 from .dsb_union_common import _measure_groups
@@ -132,17 +131,10 @@ def _project_matching_rhythm(plan: SharedProjectionPlan, hidden: _Row, row: _Row
     if slot is None or start is None:
         return False
 
-    # A bar is distinct from any duration, including a zero-time note.
-    def rhythm(items: _Row) -> list[Fraction | None]:
-        return [None if i.event.kind == _BAR else event_duration_fraction(i.event) for i in items]
-
     visible = row[start:]
     if rhythm(hidden) != rhythm(visible):
         return False
-    for item, host in zip(hidden, visible, strict=True):
-        item.onset_slot = host.slot
-        item.onset_aligned = True
-        item.x = host.x
+    bind_onsets(hidden, visible)
     return True
 
 
@@ -161,47 +153,41 @@ def _project_measure(
     groups = hidden_dsb_stream_groups(measure, group_unit=unit)
     beamed = any(i.event.duration_slashes for g in groups for i in g.items)
     translate = not beamed and all(i.stream_slot is not None for g in groups for i in g.items)
-    if not translate and len(measure) == 1:
+    if translate:
+        shift_groups(groups, targets.notes)
+    elif len(measure) == 1:
         measure[0].x = cursor
         return cursor
-    if not translate:
+    else:
         profile = build_legacy_intrinsic_profile(
             measure, metrics=plan.request.metrics, left=plan.request.left, lyric_text_by_event={}
         )
         widths = iter(profile.interval_widths)
-
-    for n, stream in enumerate(groups):
-        group = stream.items
-        first = group[0]
-        slot = first.stream_slot
-        anchor = not beamed or n == 0 or any(i.event.duration_slashes for i in group)
-        if slot is not None and anchor:
-            target = targets.notes.get(slot)
-            if target is not None:
-                if translate:
-                    delta = target.x - first.x
-                    for i in group:
-                        i.x += delta
-                else:
-                    cursor = target.x
-            elif plan.dsb_union_grid and n == 0 and previous is not None and not translate:
-                gap = _LEAD + (_ACCIDENTAL if first.event.accidental is not None else 0.0)
-                cursor = previous + gap * plan.scale
-        if not translate:
-            for i in group:
-                i.x = cursor
-                cursor += next(widths, profile.terminal_width) * plan.scale
-    for item in measure:
-        if item.event.kind == _BAR:
-            key = item.stream_slot
-            bar = targets.last.get(key, targets.tail) if key is not None else targets.tail
-            if bar is not None:
-                cursor = item.x = bar.x
-            elif not translate:
+        for n, stream in enumerate(groups):
+            first = stream.items[0]
+            slot = first.stream_slot
+            if slot is not None and (
+                not beamed or n == 0 or any(i.event.duration_slashes for i in stream.items)
+            ):
+                if slot in targets.notes:
+                    cursor = targets.notes[slot].x
+                elif plan.dsb_union_grid and n == 0 and previous is not None:
+                    gap = _LEAD + (_ACCIDENTAL if first.event.accidental is not None else 0.0)
+                    cursor = previous + gap * plan.scale
+            for item in stream.items:
                 item.x = cursor
-            else:
-                cursor = item.x
-    return cursor
+                cursor += next(widths, profile.terminal_width) * plan.scale
+
+    tail = measure[-1]
+    if tail.event.kind != _BAR:
+        return cursor
+    key = tail.stream_slot
+    bar = targets.last.get(key, targets.tail) if key is not None else targets.tail
+    if bar is not None:
+        tail.x = bar.x
+    elif not translate:
+        tail.x = cursor
+    return tail.x
 
 
 __all__ = ["reproject_hidden_dsb_events"]

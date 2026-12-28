@@ -18,10 +18,9 @@ from octopus.render.layout_engine.streams import dsb_stream_beat_unit, split_eve
 from .bz_layout import layout_bz_events
 from .hidden_streams import align_dsb_measure, block_events, outer_bz_constructs
 from .leading_dsb import (
+    covered_leading_targets,
     is_leading_dsb_construct,
-    layout_leading_dsb_events,
     leading_dsb_targets,
-    lower_leading_dsb_targets,
     position_leading_dsb,
     upper_row,
 )
@@ -62,9 +61,10 @@ def hidden_dsb_events_for_layout(
             continue
 
         if is_leading_dsb_construct(construct, (item.event for item in laid_out), constructs):
-            hidden_events.extend(layout_leading_dsb_events(
-                construct, hidden_block_events, laid_out, page_index=page_index, voice=voice,
-            ))
+            if targets := leading_dsb_targets(construct, laid_out):
+                items = upper_row(hidden_block_events, targets[0], page_index, voice)
+                position_leading_dsb(items, targets, initial=True)
+                hidden_events.extend(items)
             continue
 
         aligned = _measure_aligned_hidden_dsb_events(
@@ -127,7 +127,8 @@ def lower_aligned_visible_dsb_targets(
         if not any(e.kind != MusicTokenKind.BARLINE for e in hidden_block_events):
             continue
         if is_leading_dsb_construct(construct, (item.event for item in laid_out), constructs):
-            lower_leading_dsb_targets(construct, hidden_block_events, laid_out, shifted_items)
+            for item in covered_leading_targets(construct, hidden_block_events, laid_out):
+                lower(item)
             continue
         hidden_measures = split_events_into_measures(hidden_block_events)
         target_measures = _following_visible_measures_after_construct(construct, laid_out)
@@ -174,7 +175,22 @@ def _measure_aligned_hidden_dsb_events(
         total = sum(weights)
         if total <= 0:
             return []
-        _justify_hidden_measure(items, host.x, width, weights, total, metrics)
+        intervals = None
+        if len(items) >= 4 and hidden_slur_opener(items[0].event, items[1].event):
+            profile = build_legacy_intrinsic_profile(
+                items, metrics=metrics, left=host.x, lyric_text_by_event={}
+            )
+            intervals = profile.interval_widths[1:]
+            denominator = profile.denominator_for(intervals)
+        if intervals is not None and len(intervals) == len(items) - 3 and denominator > 0:
+            steps = [0.0, 0.0, *intervals]
+            _position_upper(items[:-1], host.x, width + 14.0, steps, denominator)
+            items[-1].x = host.x + width
+        else:
+            unit = width / total
+            offsets = accumulate((weight * unit for weight in weights), initial=0.0)
+            for item, offset in zip(items, offsets, strict=True):
+                item.x = host.x + offset
         align_dsb_measure(items, target, beat_unit)
         result.extend(items)
     return result
@@ -249,26 +265,6 @@ def _position_upper(
     for item, step in zip(items, steps, strict=True):
         left += step * unit
         item.x = left
-
-
-def _justify_hidden_measure(
-    items: list[LayoutEvent], left: float, width: float, weights: list[float],
-    total: float, metrics: PageMetrics,
-) -> None:
-    if len(items) >= 4 and hidden_slur_opener(items[0].event, items[1].event):
-        profile = build_legacy_intrinsic_profile(
-            items, metrics=metrics, left=left, lyric_text_by_event={}
-        )
-        intervals = profile.interval_widths[1:]
-        denominator = profile.denominator_for(intervals)
-        if len(intervals) == len(items) - 3 and denominator > 0:
-            _position_upper(items[:-1], left, width + 14.0, [0.0, 0.0, *intervals], denominator)
-            items[-1].x = left + width
-            return
-    unit = width / total
-    offsets = accumulate((weight * unit for weight in weights), initial=0.0)
-    for item, offset in zip(items, offsets, strict=True):
-        item.x = left + offset
 
 
 def _after_block(item: LayoutEvent, construct: SemanticConstruct) -> bool:

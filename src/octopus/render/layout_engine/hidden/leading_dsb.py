@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from fractions import Fraction
 
 from octopus.normalization.types import MusicEvent, SemanticConstruct
@@ -69,22 +69,6 @@ def upper_row(
     ]
 
 
-def layout_leading_dsb_events(
-    construct: SemanticConstruct,
-    hidden_events: Sequence[MusicEvent],
-    laid_out: Sequence[LayoutEvent],
-    *,
-    page_index: int,
-    voice: int,
-) -> list[LayoutEvent]:
-    targets = leading_dsb_targets(construct, laid_out)
-    if not targets:
-        return []
-    items = upper_row(hidden_events, targets[0], page_index, voice)
-    position_leading_dsb(items, targets, initial=True)
-    return items
-
-
 def position_leading_dsb(
     items: Sequence[LayoutEvent], targets: Sequence[LayoutEvent], *, initial: bool
 ) -> None:
@@ -103,13 +87,12 @@ def position_leading_dsb(
             item.projection_scale = target.projection_scale
 
 
-def lower_leading_dsb_targets(
+def covered_leading_targets(
     construct: SemanticConstruct,
     hidden_events: Sequence[MusicEvent],
     laid_out: Sequence[LayoutEvent],
-    shifted_items: set[int],
-) -> None:
-    """Lower the covered source interval; an unfinished measure adds no time."""
+) -> Iterator[LayoutEvent]:
+    """Yield hosts in the covered interval; an unfinished measure adds no time."""
     duration = sum((duration_fraction(event) for event in hidden_events), Fraction())
     closes_on_barline = bool(hidden_events) and hidden_events[-1].kind == MusicTokenKind.BARLINE
     targets = leading_dsb_targets(construct, laid_out)
@@ -119,6 +102,5 @@ def lower_leading_dsb_targets(
         if bar and item is targets[-1] and not closes_on_barline:
             continue
         covered = onset < duration or (closes_on_barline and bar and onset == duration)
-        if covered and id(item) not in shifted_items:
-            item.y += DSB_INCOMING_CLEARANCE
-            shifted_items.add(id(item))
+        if covered:
+            yield item
