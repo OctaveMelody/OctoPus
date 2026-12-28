@@ -10,13 +10,15 @@ from typing import TypeAlias
 from octopus.normalization.types import MusicEvent
 from octopus.parser.ast import MusicTokenKind
 
+from ...core.layout_widths import BEAT_GRID_BARLINE_GAP
+
 PLAIN_NOTE_STEP = 37.5
 
 
 UNDERLINED_NOTE_STEP = 25.0
 
 
-BARLINE_GAP = 35.0
+BARLINE_GAP = BEAT_GRID_BARLINE_GAP  # canonical value in core.layout_widths
 
 
 # A meter-change annotation (``|"p:2/4"``) reserves one within-beat step of
@@ -47,19 +49,6 @@ Line = list[Measure]
 BeatShape = tuple[tuple[int, ...], ...]
 
 
-# Events that advance the beat grid (reference 'note' + 'sustain'). A hidden
-# rest '8' is a reference 'note' (sound 'rest'), so it is timed like a note.
-TIMED_KINDS = frozenset(
-    {
-        MusicTokenKind.NOTE,
-        MusicTokenKind.REST,
-        MusicTokenKind.RHYTHM_NOTE,
-        MusicTokenKind.HIDDEN_REST,
-        MusicTokenKind.EXTENSION,
-    }
-)
-
-
 # Events that consume a lyric syllable (reference 'note' only; sustain does not).
 SYLLABLE_KINDS = frozenset(
     {
@@ -69,6 +58,8 @@ SYLLABLE_KINDS = frozenset(
         MusicTokenKind.HIDDEN_REST,
     }
 )
+# Sustains advance time without consuming a syllable.
+TIMED_KINDS = SYLLABLE_KINDS | {MusicTokenKind.EXTENSION}
 
 
 @dataclass(frozen=True)

@@ -11,22 +11,10 @@ from .constructs import _line_element
 
 
 def hairpin_line_elements(layout: LayoutPage) -> list[SvgElement]:
-    """Build hairpin wedges in source row order.
+    """Pair both attached and detached openers with the next non-barline bang.
 
-    A ``<`` or ``>`` in an event's raw opens a hairpin that ends at the next
-    event whose code carries a ``!`` mark (``-!``, ``0!``, ``8!``; barlines
-    excluded) in the same row — corpus census 2026-08-28: all 152 openers are
-    bang-terminated, none bracket-paired.  The wedge runs continuously from
-    opener.x − 7 to terminator.x + 7 (oracle probes H1–H8 plus the Hulunbuir
-    and China-In-The-Lights references), with the vertex on the opener side
-    for ``<`` and on the terminator side for ``>``.
-
-    A standalone ``<``/``>`` modifier token that attaches after an event (the
-    paren-close forms ``(3' 2')<`` and ``(6, - | 6,)>``) opens a hairpin from
-    its host note with the same geometry — corpus census: exactly six such
-    openers, on Edelweiss p2 ×4, Looking-Back p4 and Wait-For-My-Dear.
+    Keep bracket pairing for openers with no explicit terminator.
     """
-
     elements: list[SvgElement] = []
     by_row: dict[tuple[int, int], list[LayoutEvent]] = {}
     detached_by_row: dict[tuple[int, int], list[LayoutHairpinMark]] = {}
@@ -41,36 +29,28 @@ def hairpin_line_elements(layout: LayoutPage) -> list[SvgElement]:
             detached_by_row.get(row_key, ()),
             key=lambda mark: (mark.host.slot, mark.host.x, mark.host.event.index),
         )
-        detached_index = 0
+        pending = iter(detached)
+        current = next(pending, None)
         legacy_stack: list[LayoutEvent] = []
         previous: LayoutEvent | None = None
-        for row_index, item in enumerate(row):
-            while (
-                detached_index < len(detached)
-                and detached[detached_index].host.event.index == item.event.index
-            ):
-                mark = detached[detached_index]
-                terminator = _next_hairpin_terminator(row, row_index)
-                elements.extend(detached_hairpin_lines(mark, terminator=terminator))
-                detached_index += 1
+        # Exclude the host itself even if it carries both markers.
+        ends: list[LayoutEvent | None] = []
+        end = None
+        for host in reversed(row):
+            ends.append(end)
+            if host.event.kind != MusicTokenKind.BARLINE and "!" in (host.event.code or ""):
+                end = host
+        for item, terminator in zip(row, reversed(ends), strict=True):
+            while current and current.host.event.index == item.event.index:
+                elements.extend(detached_hairpin_lines(current, terminator=terminator))
+                current = next(pending, None)
             raw = item.event.raw
             if "<" not in raw and ">" not in raw:
                 continue
-            terminator = _next_hairpin_terminator(row, row_index)
             if terminator is not None:
-                opener = "<" if "<" in raw else ">"
-                elements.extend(
-                    hairpin_wedge_lines(
-                        item,
-                        item.x - 7,
-                        item.y - _hairpin_vertex_offset(item),
-                        terminator.x + 7,
-                        open_right=opener == "<",
-                    )
-                )
+                elements.extend(_hairpin(item, terminator, "<" in raw))
             else:
-                for _ in range(raw.count("<")):
-                    legacy_stack.append(item)
+                legacy_stack.extend([item] * raw.count("<"))
                 for _ in range(raw.count(">")):
                     if legacy_stack:
                         elements.extend(matched_hairpin_lines(legacy_stack.pop(), item))
@@ -79,20 +59,16 @@ def hairpin_line_elements(layout: LayoutPage) -> list[SvgElement]:
             previous = item
         for start in legacy_stack:
             elements.extend(unmatched_hairpin_lines(start, start))
-        while detached_index < len(detached):
-            elements.extend(detached_hairpin_lines(detached[detached_index]))
-            detached_index += 1
+        while current:
+            elements.extend(detached_hairpin_lines(current))
+            current = next(pending, None)
     return elements
 
 
-def _next_hairpin_terminator(
-    row: list[LayoutEvent],
-    start_index: int,
-) -> LayoutEvent | None:
-    for item in row[start_index + 1 :]:
-        if "!" in (item.event.code or "") and item.event.kind != MusicTokenKind.BARLINE:
-            return item
-    return None
+def _hairpin(host: LayoutEvent, end: LayoutEvent, open_right: bool) -> list[SvgElement]:
+    return hairpin_wedge_lines(
+        host, host.x - 7, host.y - _hairpin_vertex_offset(host), end.x + 7, open_right=open_right
+    )
 
 
 def matched_hairpin_lines(start: LayoutEvent, end: LayoutEvent) -> list[SvgElement]:
@@ -123,9 +99,7 @@ def _hairpin_vertex_offset(item: LayoutEvent) -> float:
     """
 
     event = item.event
-    offset = 30.0 + max(
-        (_ORNAMENT_CLEARANCE.get(mark, 0) for mark in event.decorations), default=0
-    )
+    offset = 30.0 + max((_ORNAMENT_CLEARANCE.get(mark, 0) for mark in event.decorations), default=0)
     if any(mark in event.decorations for mark in ("sby+", "xby+", "cy+")):
         offset += 5
     if getattr(event, "octave", 0) and event.octave > 0:
@@ -154,12 +128,7 @@ def detached_hairpin_lines(
 ) -> list[SvgElement]:
     """Render a source modifier whose neighboring semantic boundary is explicit."""
 
-    host = mark.host
-    x1 = host.x - 7
-    boundary = terminator or mark.boundary
-    x2 = boundary.x + 7
-    y = host.y - _hairpin_vertex_offset(host)
-    return hairpin_wedge_lines(host, x1, y, x2, open_right=mark.direction == "<")
+    return _hairpin(mark.host, terminator or mark.boundary, mark.direction == "<")
 
 
 def hairpin_wedge_lines(
@@ -170,31 +139,17 @@ def hairpin_wedge_lines(
     *,
     open_right: bool,
 ) -> list[SvgElement]:
-    if open_right:
-        upper = (x1, y, x2, y + 5)
-        lower = (x1, y, x2, y - 5)
-    else:
-        upper = (x1, y + 5, x2, y)
-        lower = (x1, y - 5, x2, y)
     return [
         _line_element(
-            x1=upper[0],
-            y1=upper[1],
-            x2=upper[2],
-            y2=upper[3],
+            x1=x1,
+            y1=y if open_right else y + delta,
+            x2=x2,
+            y2=y + delta if open_right else y,
             source_event_index=source.event.index,
             construct_ids=source.event.construct_ids,
             data_construct="hairpin",
-        ),
-        _line_element(
-            x1=lower[0],
-            y1=lower[1],
-            x2=lower[2],
-            y2=lower[3],
-            source_event_index=source.event.index,
-            construct_ids=source.event.construct_ids,
-            data_construct="hairpin",
-        ),
+        )
+        for delta in (5, -5)
     ]
 
 

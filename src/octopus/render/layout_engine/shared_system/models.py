@@ -25,7 +25,6 @@ class SharedSystemRequest:
     lyric_gap_by_voice: LyricGapByVoice
     grace_raw_by_voice: GraceRawByVoice
     system_row_count: int | None
-    authoritative_group_index: int | None = None
     grid_lyric_text_by_voice: LyricTextByVoice | None = None
     hidden_events: Sequence[LayoutEvent] = ()
 
@@ -47,28 +46,14 @@ class SharedSystemAdmission:
 
 
 @dataclass(frozen=True, slots=True)
-class SharedSystemClassificationRequest:
-    admission: SharedSystemAdmission
-    metrics: PageMetrics
-    left: float
-    primary_system_verse_count: int
-    system_row_count: int | None
-
-
-@dataclass(frozen=True, slots=True)
 class SharedSystemClassification:
     visible_lyric_rows: tuple[bool, ...]
-    dual_verse_ascii_authority_indices: tuple[int, ...]
-    multi_voice_ascii_authority_indices: tuple[int, ...]
+    same_rhythm: bool
+    durations_match: bool
+    ascii_row: int | None
     shared_leading_accidental_reserve: float
     uses_directive_origin_grid: bool
-    uses_lyricless_four_voice_grid: bool
-    uses_alternating_cjk_four_voice_grid: bool
     uses_unequal_slot_duration_grid: bool
-    uses_single_authority_four_voice_grid: bool
-    uses_two_voice_dual_verse_ascii_grid: bool
-    uses_multi_voice_ascii_mixed_rhythm_grid: bool
-    uses_multi_voice_heterogeneous_authority_grid: bool
     uses_primary_compound_beat_grid: bool
     uses_primary_dual_verse_compound_grid: bool
 
@@ -78,23 +63,12 @@ class SharedProjectionPolicy:
     """Immutable projection policy values assembled from semantic owners."""
 
     mixed_origin_four_voice_grid: bool = False
-    uses_primary_modified_ending_grid: bool = False
-    uses_primary_parallel_voice_denominator: bool = False
-    uses_dominant_primary_lyric_grid: bool = False
     uses_primary_lyric_parallel_grid: bool = False
-    uses_two_voice_tied_response_lyric_grid: bool = False
-    primary_call_response_starts_with_two_rests: bool = False
     uses_compound_aligned_two_voice_lyric_grid: bool = False
     uses_compact_four_voice_grid: bool = False
     uses_shared_first_onset_grace_anchor: bool = False
     first_onset_grace_anchor_width: float = 0.0
-    uses_multi_lyric_three_voice_grid: bool = False
-    uses_three_authority_dotted_grid: bool = False
-    uses_two_voice_five_measure_lyric_grid: bool = False
-    uses_primary_compound_beat_grid: bool = False
     uses_four_beat_refinement_grid: bool = False
-    uses_lyricless_coarse_secondary_grid: bool = False
-    uses_single_lyric_aligned_slot_grid: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,7 +122,6 @@ __all__ = [
     "LyricTextByVoice",
     "SharedSystemAdmission",
     "SharedSystemClassification",
-    "SharedSystemClassificationRequest",
     "SharedSystemRequest",
     "SharedProjectionPolicy",
     "SharedProjectionPlan",

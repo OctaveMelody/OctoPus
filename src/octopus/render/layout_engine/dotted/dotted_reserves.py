@@ -4,510 +4,257 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from fractions import Fraction
+from itertools import pairwise
 
 from ....parser.ast import MusicTokenKind
-from ...core.layout_types import LayoutEvent
+from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
+from ...core.roles import construct_ids_for_role, has_construct_role
 from ..hidden.hidden_streams import event_duration_fraction
-from ..keys import source_event_key
-from ..signatures import (
-    construct_role_signature,
-    event_signature,
-    measure_durations,
-    terminal_signature,
-)
+from ..keys import SourceEventKey, resolve_source_event_key_indices, source_event_key
+from ..profiles import LegacyIntrinsicProfile
+from ..reserves.interval_reserves import allocate
+from ..rows.row_signatures import has_single_verse, lyricless_hook, row_lyric_profiles
+from ..shared_measure.slicing import measure_spans, row_barline_indices, timed_intervals
 from ..streams import first_meter
-from .dotted_policy_types import (
-    DottedSecondEndingRelease,
-    SourceIntervalRetention,
-)
+
+_SOUNDED = {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
 
 
-def dotted_second_ending_release(
-    row: Sequence[LayoutEvent],
-    lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
-    *,
-    time_sig: str,
-) -> DottedSecondEndingRelease | None:
-    """Admit the simple-meter dotted second-ending interval release family."""
-
-    if (
-        first_meter(time_sig) != (2, 4)
-        or len(row) != 47
-        or len({item.event.span.start.line for item in row}) != 1
-        or tuple(
-            index for index, item in enumerate(row) if item.event.kind == MusicTokenKind.BARLINE
-        )
-        != (3, 7, 10, 14, 18, 21, 24, 28, 32, 35, 38, 42, 46)
-        or measure_durations(row) != (Fraction(2),) * 13
-        or row[-1].event.code != "|]/"
-        or terminal_signature(row)
-        != (
-            (MusicTokenKind.NOTE, Fraction(1), 0, 0, 0, 0),
-            (MusicTokenKind.NOTE, Fraction(3, 4), 1, 1, 0, 0),
-            (MusicTokenKind.NOTE, Fraction(1, 4), 0, 2, 0, 0),
-        )
-    ):
-        return None
-
-    row_keys = {
-        (item.event.span.start.line, item.event.index)
-        for item in row
-    }
-    row_lyric_text_by_event = {
-        key: texts for key, texts in lyric_text_by_event.items() if key in row_keys
-    }
-    lyric_profiles = tuple(
-        row_lyric_text_by_event.get((item.event.span.start.line, item.event.index), ())
-        for item in row
-    )
-    if not any(text for texts in lyric_profiles for text in texts) or any(
-        len(texts) > 1 for texts in lyric_profiles
-    ):
-        return None
-    if any(
-        any(lyric_profiles[index])
-        and item.event.kind not in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-        for index, item in enumerate(row)
-    ):
-        return None
-
-    bracket_roles = tuple(item.event.construct_roles for item in row[32:])
-    if (
-        not any(":bracket:" in role and role.endswith(":start") for role in bracket_roles[0])
-        or any(
-            not any(":bracket:" in role and role.endswith(":inside") for role in roles)
-            for roles in bracket_roles[1:-1]
-        )
-        or not any(":bracket:" in role and role.endswith(":end") for role in bracket_roles[-1])
-    ):
-        return None
-
-    first_candidates = tuple(
-        index
-        for index, item in enumerate(row[:-2])
-        if (
-            item.event.kind == MusicTokenKind.HIDDEN_REST
-            and event_duration_fraction(item.event) == 0
-            and row[index + 1].event.kind == MusicTokenKind.NOTE
-            and event_duration_fraction(row[index + 1].event) == 1
-            and row[index + 1].event.duration_dots == 0
-            and row[index + 1].event.duration_slashes == 0
-            and row[index + 1].event.decorations
-            and "zkh" not in row[index + 1].event.decorations
-            and row[index + 2].event.kind == MusicTokenKind.BARLINE
-        )
-    )
-    second_candidates = tuple(
-        index
-        for index, item in enumerate(row[1:-1], start=1)
-        if (
-            item.event.kind == MusicTokenKind.HIDDEN_REST
-            and event_duration_fraction(item.event) == 0
-            and any(
-                ":bracket:" in role and role.endswith(":inside")
-                for role in item.event.construct_roles
-            )
-            and "tie:end" in construct_role_signature(row[index - 1])
-            and row[index + 1].event.kind == MusicTokenKind.NOTE
-            and "zkh" in row[index + 1].event.decorations
-        )
-    )
-    if len(first_candidates) != 1 or len(second_candidates) != 1:
-        return None
-
-    first_owner = row[first_candidates[0] + 1]
-    second_owner = row[second_candidates[0]]
-    terminal_start = max(
-        index
-        for index, item in enumerate(row[:-1])
-        if item.event.kind == MusicTokenKind.BARLINE
-    ) + 1
-    terminal_hosts = row[terminal_start:-1]
-    if any(
-        (item.event.span.start.line, item.event.index) not in row_lyric_text_by_event
-        or any(
-            row_lyric_text_by_event[(item.event.span.start.line, item.event.index)]
-        )
-        for item in terminal_hosts
-    ):
-        return None
-    # The first owner is a rest-led decorated note: the base width model
-    # already retains the plain 25.2 bar step there, so this retention is a
-    # no-op pin guarding against drift back to the 27.0 reserve.
-    return DottedSecondEndingRelease(
-        retentions=(
-            SourceIntervalRetention(source_event_key(first_owner), 25.2, 25.2),
-            SourceIntervalRetention(source_event_key(second_owner), 36.0, 27.0),
-        ),
-        source_domain_change=-7.2,
-    )
+def single_source_line(row: Sequence[LayoutEvent]) -> bool:
+    return len({item.event.span.start.line for item in row}) == 1
 
 
-def lyric_owned_hidden_sentinel_reserve_index(
-    row: Sequence[LayoutEvent],
-    lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
+def tie_role_ids(item: LayoutEvent, position: str) -> frozenset[str]:
+    return frozenset(construct_ids_for_role(item.event, "tie", position))
+
+
+def has_tie_role(item: LayoutEvent, position: str) -> bool:
+    return has_construct_role(item.event, "tie", position)
+
+
+def _leading_dotted_tie_owner(
+    row: Sequence[LayoutEvent], time_sig: str, *, shared: bool,
 ) -> int | None:
-    if (
-        len(row) != 44
-        or row[-1].event.code != "|]/"
-        or len({item.event.span.start.line for item in row}) != 1
-        or measure_durations(row) != (Fraction(2),) * 14
-    ):
+    """Find the tied dotted note on the opening beat, independent of later meters."""
+    if first_meter(time_sig) != (4, 4):
         return None
-    lyric_profiles = tuple(
-        lyric_text_by_event.get((item.event.span.start.line, item.event.index), ())
-        for item in row
-    )
-    if not any(text for texts in lyric_profiles for text in texts) or any(
-        len(texts) > 1 for texts in lyric_profiles
-    ):
+    bars = row_barline_indices(row)
+    stop = next(iter(bars), len(row))
+    if not stop or (shared and len(bars) < 4):
         return None
-    note = MusicTokenKind.NOTE
-    if terminal_signature(row) != (
-        (note, Fraction(3, 2), 1, 0, 0, 1),
-        (note, Fraction(1, 2), 0, 1, 0, 0),
-    ):
+    opening = next(pairwise(timed_intervals(row, slice(0, stop))), None)
+    if opening is None:
         return None
-    sentinel_indices = tuple(
-        index
-        for index, item in enumerate(row[1:-1], start=1)
-        if item.event.kind == MusicTokenKind.HIDDEN_REST
-        and event_duration_fraction(item.event) == 0
-    )
-    if len(sentinel_indices) != 1:
+    (_, onset, _), (_, end, owner) = opening
+    if onset != Fraction(1, 4) or end != 1 or owner + 1 >= stop:
         return None
-    sentinel_index = sentinel_indices[0]
-    preceding_bar_count = sum(
-        item.event.kind == MusicTokenKind.BARLINE for item in row[:sentinel_index]
-    )
-    return sentinel_index - 1 if preceding_bar_count == 2 else None
+    continuation = row[owner + 1]
+    if shared and event_duration_fraction(continuation.event) != Fraction(1, 2):
+        return None
+    return owner if tie_role_ids(row[owner], "start") & tie_role_ids(continuation, "end") else None
 
 
-def second_ending_dotted_lyric_reserve_indices(
+def leading_dotted_tie(
+    row: Sequence[LayoutEvent], time_sig: str, *, shared: bool = False,
+) -> bool:
+    return _leading_dotted_tie_owner(row, time_sig, shared=shared) is not None
+
+
+def beat_dots(row: Sequence[LayoutEvent]) -> tuple[int, ...]:
+    """Dotted eighths completing a beat after a sixteenth in the same measure."""
+    if not single_source_line(row):
+        return ()
+    owners = []
+    for span in measure_spans([*row_barline_indices(row), len(row)]):
+        if span.start == span.stop:
+            continue
+        intervals = timed_intervals(row, span)
+        if span.stop < len(row) and (not intervals or intervals[-1][1] != 4):
+            return ()
+        for (start, _, _), (onset, end, i) in pairwise(intervals):
+            event = row[i].event
+            if (event.kind == MusicTokenKind.NOTE
+                    and event.duration_dots == event.duration_slashes == 1
+                    and onset - start == Fraction(1, 4) and end - onset == Fraction(3, 4)
+                    and end.denominator == 1):
+                owners.append(i)
+    return tuple(owners)
+
+
+def space_ending_hook(
+    row: Sequence[LayoutEvent], widths: list[float], lyrics: Sequence[Sequence[str]], meter: str,
+) -> None:
+    """A tied quarter and a hook share one zero-time spacer inside a closed ending."""
+    if (first_meter(meter) != (2, 4) or not single_source_line(row)
+            or any("'p:" in e.event.code for e in row) or not has_single_verse(lyrics)):
+        return
+    candidates = []
+    for i, spacer in enumerate(row):
+        e = spacer.event
+        if (e.code != "8" or e.kind != MusicTokenKind.HIDDEN_REST or event_duration_fraction(e)
+                or not 0 < i < len(row) - 1):
+            continue
+        tied, host = row[i - 1], row[i + 1].event
+        if (not has_tie_role(tied, "end") or host.kind != MusicTokenKind.NOTE
+                or "zkh" not in host.decorations
+                or event_duration_fraction(tied.event) != 1 or event_duration_fraction(host) != 1):
+            continue
+        roles = set(e.construct_roles)
+        roles.intersection_update(tied.event.construct_roles, host.construct_roles)
+        for role in roles:
+            if ":bracket:" in role and role.endswith(":inside"):
+                prefix = role.removesuffix("inside")
+                if (any(prefix + "start" in a.event.construct_roles for a in row[:i])
+                        and any(a.event.code == "|]/" and prefix + "end" in a.event.construct_roles
+                                for a in row[i + 1:])):
+                    candidates.append(source_event_key(spacer))
+    if len(candidates) == 1:
+        i, = resolve_source_event_key_indices(row, candidates)
+        if abs(widths[i] - 36.0) <= GEOMETRY_EPSILON:
+            widths[i] = 27.0
+
+
+def _closed_bars(row: Sequence[LayoutEvent]) -> list[int]:
+    bars = row_barline_indices(row)
+    return bars if bars and bars[-1] == len(row) - 1 and single_source_line(row) else []
+
+
+def hidden_sentinel_dotted_terminal_reserve_indices(
     row: Sequence[LayoutEvent],
     lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
-) -> tuple[int, ...]:
-    if (
-        len(row) != 38
-        or row[0].event.code != "|n['2'"
-        or row[-1].event.code != "|]/"
-        or len({item.event.span.start.line for item in row}) != 1
-        or tuple(
-            index for index, item in enumerate(row) if item.event.kind == MusicTokenKind.BARLINE
+) -> tuple[SourceEventKey, SourceEventKey, SourceEventKey] | None:
+    """Find lyric owners around a hidden-rest tie and final-measure dotted tie.
+
+    Selection uses only the local construct topology and lyric ownership. Pitch,
+    literal code, row length, event positions, and source identity do not select it.
+    """
+    bars = _closed_bars(row)
+    if len(bars) < 2:
+        return None
+    sentinels = [i for i, item in enumerate(row) if item.event.kind == MusicTokenKind.HIDDEN_REST]
+    if len(sentinels) != 1 or sentinels[0] + 2 >= len(row):
+        return None
+    lyrics = row_lyric_profiles(row, lyric_text_by_event)
+
+    def sung_tie(index: int, stop: int) -> bool:
+        starts = tie_role_ids(row[index], "start")
+        return bool(lyrics[index] and starts) and any(
+            starts & tie_role_ids(item, "end") for item in row[index + 1:stop]
         )
-        != (0, 10, 16, 26, 37)
-        or measure_durations(row)
-        != (Fraction(), Fraction(4), Fraction(4), Fraction(4), Fraction(4))
-    ):
-        return ()
-    lyric_profiles = tuple(
-        lyric_text_by_event.get((item.event.span.start.line, item.event.index), ())
-        for item in row
-    )
-    if not any(text for texts in lyric_profiles for text in texts) or any(
-        len(texts) > 1 for texts in lyric_profiles
-    ):
-        return ()
-    note = MusicTokenKind.NOTE
-    terminal_profile = (
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(3, 4), 1, 1, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 1, 0),
-        (note, Fraction(1, 2), 0, 1, 0, 1),
-        (note, Fraction(1, 4), 0, 2, 1, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 1),
-        (note, Fraction(1, 2), 0, 1, 1, 0),
-        (note, Fraction(3, 4), 1, 1, 0, 1),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-    )
-    if terminal_signature(row) != terminal_profile:
-        return ()
-    reserve_indices = tuple(
-        index
-        for index, item in enumerate(row[:-1])
-        if item.event.kind == note
-        and event_duration_fraction(item.event) == Fraction(3, 4)
-        and item.event.duration_dots == 1
-        and item.event.duration_slashes == 1
-        and any(lyric_profiles[index])
-    )
-    terminal_dotted_index = len(row) - 3
-    if reserve_indices != (18, 28) or any(lyric_profiles[terminal_dotted_index]):
-        return ()
-    return reserve_indices
 
-
-def lyric_deferred_hook_terminal_transfer_index(
-    row: Sequence[LayoutEvent],
-    lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
-) -> int | None:
-    if (
-        len(row) != 33
-        or row[-1].event.code != "|"
-        or len({item.event.span.start.line for item in row}) != 1
-        or tuple(
-            index for index, item in enumerate(row) if item.event.kind == MusicTokenKind.BARLINE
-        )
-        != (12, 22, 32)
-        or measure_durations(row) != (Fraction(4),) * 3
-        or "zkh" not in row[0].event.code
-    ):
+    first = sentinels[0] + 1
+    release, transfer = row[first:first + 2]
+    if release.event.kind not in _SOUNDED or transfer.event.kind not in _SOUNDED:
         return None
-    lyric_profiles = tuple(
-        lyric_text_by_event.get((item.event.span.start.line, item.event.index), ())
-        for item in row
-    )
-    if (
-        any(len(texts) > 1 for texts in lyric_profiles)
-        or any(text for texts in lyric_profiles[:10] for text in texts)
-        or not any(lyric_profiles[10])
-    ):
+    if not lyrics[first] or not sung_tie(first + 1, len(row)):
         return None
-    closer_index = 8
-    opener = row[closer_index - 1].event
-    closer = row[closer_index].event
-    following = row[closer_index + 1].event
-    lyric_onset = row[closer_index + 2].event
-    if not (
-        opener.kind == MusicTokenKind.NOTE
-        and event_duration_fraction(opener) == Fraction(1, 4)
-        and "(" in opener.code
-        and closer.kind == MusicTokenKind.NOTE
-        and event_duration_fraction(closer) == Fraction(1)
-        and ")" in closer.code
-        and "ykh" in closer.code
-        and opener.pitch == closer.pitch
-        and opener.octave == closer.octave
-        and following.kind == MusicTokenKind.REST
-        and event_duration_fraction(following) == Fraction(1, 2)
-        and lyric_onset.kind == MusicTokenKind.NOTE
-        and event_duration_fraction(lyric_onset) == Fraction(1, 4)
-    ):
+    dotted_ties = [
+        i for i in range(bars[-2] + 1, bars[-1])
+        if row[i].event.duration_dots > 0 and sung_tie(i, bars[-1])
+    ]
+    if len(dotted_ties) != 1:
         return None
-    note = MusicTokenKind.NOTE
-    if terminal_signature(row) != (
-        (note, Fraction(3, 4), 1, 1, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 2), 0, 1, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 1, 0),
-        (note, Fraction(1, 2), 0, 1, 0, 1),
-        (note, Fraction(1), 0, 0, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-    ):
+
+    return (
+        source_event_key(release), source_event_key(transfer), source_event_key(row[dotted_ties[0]])
+    )
+
+
+def sung_beat_reserves(
+    row: Sequence[LayoutEvent], lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
+) -> tuple[tuple[int, ...], float] | None:
+    """Return beat-ending owners and the part funded by the terminal reserve."""
+    bars = _closed_bars(row)
+    if not bars:
         return None
-    return closer_index
-
-
-def dual_verse_middle_bar_reserve_index(
-    row: Sequence[LayoutEvent],
-    lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
-) -> int | None:
-    bar_indices = tuple(
-        index for index, item in enumerate(row) if item.event.kind == MusicTokenKind.BARLINE
-    )
-    if (
-        len(row) != 31
-        or row[-1].event.code != "|"
-        or len({item.event.span.start.line for item in row}) != 1
-        or bar_indices != (10, 20, 30)
-        or measure_durations(row) != (Fraction(4),) * 3
-    ):
+    close = bars[-1]
+    closing = row[close].event.code
+    if closing not in {"|", "|]/", "|j", "|y"}:
         return None
-    lyric_profiles = tuple(
-        lyric_text_by_event.get((item.event.span.start.line, item.event.index), ())
-        for item in row
-    )
-    if (
-        max((len(texts) for texts in lyric_profiles), default=0) != 2
-        or any(len(texts) > 2 for texts in lyric_profiles)
-        or not any(text for texts in lyric_profiles for text in texts)
-    ):
+    owners = beat_dots(row)
+    if closing == "|" and lyricless_hook(row, lyric_text_by_event):
+        if len(owners) != 2 or not has_tie_role(row[owners[1]], "start"):
+            return None
+        keys = tuple(source_event_key(row[i]) for i in owners)
+        return resolve_source_event_key_indices(row, keys), 18.0
+    lyrics = row_lyric_profiles(row, lyric_text_by_event)
+    if not owners or not has_single_verse(lyrics) or not all(lyrics[i] for i in owners):
         return None
-    note = MusicTokenKind.NOTE
-    if terminal_signature(row) != (
-        (note, Fraction(3, 4), 1, 1, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 2), 0, 1, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 1, 0),
-        (note, Fraction(1, 2), 0, 1, 0, 1),
-        (note, Fraction(1), 0, 0, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-    ):
-        return None
-    return bar_indices[1] - 1
 
+    def needs_gap(i: int) -> bool:
+        following = row[i + 1].event
+        if following.kind == MusicTokenKind.BARLINE:
+            return False
+        if following.kind in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}:
+            return not any(lyrics[i])
+        return not (following.duration_dots and not following.duration_slashes
+                    and not has_tie_role(row[i], "start"))
 
-def single_verse_cross_bar_dotted_reserve_indices(
-    row: Sequence[LayoutEvent],
-    lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
-) -> tuple[int, ...]:
-    """Return the two dotted intervals owned by a cross-bar single-verse row."""
-
-    if (
-        len(row) != 31
-        or row[-1].event.code != "|"
-        or len({item.event.span.start.line for item in row}) != 1
-        or tuple(
-            index
-            for index, item in enumerate(row)
-            if item.event.kind == MusicTokenKind.BARLINE
-        )
-        != (10, 22, 30)
-        or measure_durations(row) != (Fraction(4),) * 3
-    ):
-        return ()
-
-    lyric_profiles = tuple(
-        lyric_text_by_event.get(
-            (item.event.span.start.line, item.event.index),
-            (),
-        )
-        for item in row
+    funded = (
+        closing == "|" and has_tie_role(row[close - 1], "end")
+        and all(any(lyrics[i]) for i in owners)
     )
-    if (
-        max((len(texts) for texts in lyric_profiles), default=0) != 1
-        or any(len(texts) > 1 for texts in lyric_profiles)
-        or not any(text for texts in lyric_profiles for text in texts)
-    ):
-        return ()
+    return tuple(i for i in owners if needs_gap(i)), 9.0 if funded else 0.0
 
-    note = MusicTokenKind.NOTE
-    rest = MusicTokenKind.REST
-    barline = MusicTokenKind.BARLINE
-    expected_signature = (
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(3, 4), 1, 1, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 1, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 1),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 1, 0),
-        (note, Fraction(1, 2), 0, 1, 0, 1),
-        (note, Fraction(1), 0, 0, 0, 0),
-        (rest, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (barline, Fraction(), 0, 0, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 1, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 1),
-        (note, Fraction(1), 0, 0, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 2), 0, 1, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 1, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 1),
-        (note, Fraction(1, 2), 0, 1, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 1, 0),
-        (barline, Fraction(), 0, 0, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 1),
-        (note, Fraction(1, 2), 0, 1, 1, 0),
-        (note, Fraction(1, 4), 0, 2, 1, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 1),
-        (note, Fraction(3, 4), 1, 1, 1, 0),
-        (note, Fraction(3, 2), 1, 0, 0, 1),
-        (note, Fraction(1, 2), 0, 1, 0, 0),
-        (barline, Fraction(), 0, 0, 0, 0),
-    )
-    if tuple(event_signature(item) for item in row) != expected_signature:
-        return ()
 
-    reserve_indices = tuple(
-        index
-        for index, item in enumerate(row[:-1])
-        if item.event.kind == note
-        and event_duration_fraction(item.event) == Fraction(3, 4)
-        and item.event.duration_dots == 1
-        and item.event.duration_slashes == 1
-    )
-    return reserve_indices if reserve_indices == (1, 27) else ()
+def apply_hidden_pickup_reserves(
+    row: Sequence[LayoutEvent], *, time_sig: str, profile: LegacyIntrinsicProfile,
+    shared: bool = False,
+) -> LegacyIntrinsicProfile:
+    """Apply all admitted hidden-pickup releases with width invariants."""
 
-def dotted_cross_row_entry_reserve_indices(
-    row: Sequence[LayoutEvent],
-    lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
-) -> tuple[int, ...]:
-    """Return lyric, boundary, and hook reserves for a dotted cross-row entry."""
+    if first_meter(time_sig) == (2, 4):
+        # Keep extra clearance for slides, accidentals and wide lyrics.
+        bars = _closed_bars(row)
+        retain = {}
+        for bar in bars[:-1]:
+            if bar < 2:
+                continue
+            rest, host = (item.event for item in row[bar - 2:bar])
+            if (rest.kind in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}
+                    and host.kind in _SOUNDED
+                    and host.decorations
+                    and not {"zkh", "shy", "xhy"}.intersection(host.decorations)
+                    and abs(profile.interval_widths[bar - 1] - 27.0) <= GEOMETRY_EPSILON):
+                retain[bar - 1] = 25.2
+        if retain:
+            return allocate(
+                profile.interval_widths, profile.terminal_width, retain=retain,
+            ).apply_to(profile)
+    elif (owner := _leading_dotted_tie_owner(
+        row, time_sig,
+        shared=shared or any(item.block for item in row) or not single_source_line(row),
+    )) is not None:
+        return allocate(
+            profile.interval_widths, profile.terminal_width, add={owner: 9.0},
+        ).apply_to(profile)
+    return profile
 
-    if (
-        len(row) != 30
-        or row[-1].event.code != "|"
-        or len({item.event.span.start.line for item in row}) != 1
-        or tuple(
-            index
-            for index, item in enumerate(row)
-            if item.event.kind == MusicTokenKind.BARLINE
-        )
-        != (10, 15, 29)
-        or measure_durations(row) != (Fraction(4),) * 3
-        or "rit" not in row[4].event.decorations
-        or "zkh" not in row[16].event.decorations
-    ):
-        return ()
 
-    lyric_profiles = tuple(
-        lyric_text_by_event.get(
-            (item.event.span.start.line, item.event.index),
-            (),
-        )
-        for item in row
-    )
-    if (
-        max((len(texts) for texts in lyric_profiles), default=0) != 1
-        or any(len(texts) > 1 for texts in lyric_profiles)
-        or not any(lyric_profiles[6])
-        or lyric_profiles[24] != ("",)
-    ):
-        return ()
+def space_restored_measure(row: Sequence[LayoutEvent], widths: list[float], time_sig: str) -> None:
+    """Give a restored 4/4 bar its meter gap and pay each beat-ending dot once."""
+    if (not leading_dotted_tie(row, time_sig) or not single_source_line(row)
+            or any(i.block for i in row)):
+        return
+    changes = [i for i, item in enumerate(row) if "'p:" in item.event.code]
+    if [row[i].event.code for i in changes] != ["|'p:2/4'", "|'p:4/4'"]:
+        return
+    bar = changes[-1]
+    end = next((i for i in row_barline_indices(row) if i > bar), None)
+    if end is None or sum(event_duration_fraction(i.event) for i in row[bar + 1:end]) != 4:
+        return
+    if abs(widths[bar] - 52.2) <= GEOMETRY_EPSILON:
+        widths[bar] = 43.2
+        for i in beat_dots(row[bar + 1:end + 1]):
+            if bar + 1 + i < end - 1 and widths[bar + 1 + i] < 36.0:
+                widths[bar + 1 + i] += 9.0
 
-    note = MusicTokenKind.NOTE
-    rest = MusicTokenKind.REST
-    extension = MusicTokenKind.EXTENSION
-    barline = MusicTokenKind.BARLINE
-    expected_signature = (
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 2), 0, 1, 0, 0),
-        (rest, Fraction(3, 4), 1, 1, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(3, 4), 1, 1, 0, 0),
-        (note, Fraction(1, 2), 0, 1, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 1, 0),
-        (barline, Fraction(), 0, 0, 0, 0),
-        (note, Fraction(1), 0, 0, 0, 1),
-        (extension, Fraction(1), 0, 0, 0, 0),
-        (extension, Fraction(1), 0, 0, 0, 0),
-        (rest, Fraction(1), 0, 0, 0, 0),
-        (barline, Fraction(), 0, 0, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 1, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 1),
-        (note, Fraction(1, 2), 0, 1, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(3, 4), 1, 1, 1, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 1),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 0, 0),
-        (note, Fraction(1, 4), 0, 2, 1, 0),
-        (barline, Fraction(), 0, 0, 0, 0),
-    )
-    if tuple(event_signature(item) for item in row) != expected_signature:
-        return ()
-    return (6, 15, 24)
 
 __all__ = [
-    "dotted_cross_row_entry_reserve_indices",
-    "dotted_second_ending_release",
-    "dual_verse_middle_bar_reserve_index",
-    "lyric_deferred_hook_terminal_transfer_index",
-    "lyric_owned_hidden_sentinel_reserve_index",
-    "second_ending_dotted_lyric_reserve_indices",
-    "single_verse_cross_bar_dotted_reserve_indices",
+    "apply_hidden_pickup_reserves",
+    "hidden_sentinel_dotted_terminal_reserve_indices",
+    "leading_dotted_tie", "space_restored_measure",
+    "has_tie_role", "tie_role_ids",
+    "space_ending_hook", "sung_beat_reserves",
+    "single_source_line",
 ]

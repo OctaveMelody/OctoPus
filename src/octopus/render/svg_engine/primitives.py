@@ -2,13 +2,38 @@
 
 from __future__ import annotations
 
-from ..core.elements import SvgElement
+from ..core.elements import SvgElement, _format_reference_number, attrs, use_attrs
+from ..core.layout_types import LayoutConstruct
 
 
-def attrs(*items: tuple[str, object | None]) -> tuple[tuple[str, str], ...]:
-    """Convert optional SVG attribute values to serialized string pairs."""
-
-    return tuple((key, str(value)) for key, value in items if value is not None)
+def curve_element(
+    construct: LayoutConstruct, x1: float, base_y: float, x2: float, label: str | None = None
+) -> SvgElement:
+    """Draw the shared closed curve at a caller-supplied baseline."""
+    control_offset = 0.3 * (x2 - x1) - 0.4
+    number = _format_reference_number
+    path = (
+        f"M {number(x1)},{number(base_y)} "
+        f"C {number(x1 + control_offset)},{number(base_y - 10)},"
+        f"{number(x2 - control_offset)},{number(base_y - 10)},"
+        f"{number(x2)},{number(base_y)} "
+        f"M {number(x2)},{number(base_y)} "
+        f"C  {number(x2 - control_offset)},{number(base_y - 9)},"
+        f"{number(x1 + control_offset)},{number(base_y - 9)},"
+        f"{number(x1)},{number(base_y)}"
+    )
+    return SvgElement(
+        tag="path",
+        layer="construct",
+        source_event_index=construct.start.event.index,
+        attrs=attrs(
+            ("d", path),
+            ("stroke-width", "0.5"),
+            ("stroke", "#1b1b1b"),
+            ("data-construct", label),
+        ),
+        construct_ids=construct.start.event.construct_ids,
+    )
 
 
 def text_element(
@@ -52,13 +77,7 @@ def use_element(
         tag="use",
         layer=layer,
         source_event_index=source_event_index,
-        attrs=(
-            ("x", str(x)),
-            ("y", str(y)),
-            ("xlink:href", f"#{glyph_id}"),
-            *extra_attrs,
-            ("xmlns:xlink", "http://www.w3.org/1999/xlink"),
-        ),
+        attrs=use_attrs(glyph_id, x, y, extra_attrs),
         construct_ids=construct_ids,
         synthetic=synthetic,
     )

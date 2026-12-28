@@ -2,231 +2,148 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from math import isfinite
 from types import MappingProxyType
 
 from ....parser.ast import MusicTokenKind
-from ..profiles import SystemAnchorProfile
+from ...core.layout_types import LayoutEvent
 from ..rows.row_signatures import (
+    row_lyric_profiles,
     shared_measure_durations_match,
     shared_row_rhythm_signature,
 )
+from ..signatures import measure_durations
+from ..streams import full_measure_beats
 from .models import SharedSystemAdmission, SharedSystemRequest
 
 
-def admit_shared_system(request: SharedSystemRequest) -> SharedSystemAdmission | None:
-    """Decide whether a system may use the shared (grid-owned) layout at all.
+def _freeze[K, V](
+    source: Mapping[int, Mapping[K, V]], voices: set[int] | None = None
+) -> Mapping[int, Mapping[K, V]]:
+    return MappingProxyType(
+        {
+            v: MappingProxyType(dict(values))
+            for v, values in source.items()
+            if voices is None or v in voices
+        }
+    )
 
-    Groups events into per-voice rows, then rejects systems that cannot be aligned
-    on one measure grid — most importantly voices that carry lyric text but no music
-    events of their own (their lyrics have no row to align against). Lyric-only
-    voices with *empty* metadata are tolerated. Returns the admission record (rows,
-    voice rows, grace/anchor flags) plus a None classification on rejection; the
-    caller falls back to per-voice legacy layout in that case."""
-    rows_by_voice: dict[int, dict[int, list]] = {}
+
+def first_onset_grace_width(
+    left: float, origins: tuple[float, ...], widths: tuple[float, ...]
+) -> float:
+    """Only one shifted source may supply the shared grace reserve."""
+    if not all(map(isfinite, (left, *origins, *widths))) or any(w < 0 for w in widths):
+        raise ValueError("invalid system origin or grace reserve")
+    shifted = [(x, w) for x, w in zip(origins, widths, strict=True) if x != left]
+    if len(shifted) != 1:
+        return 0.0
+    x, width = shifted[0]
+    return width if left + width == x else 0.0
+
+
+def admit_shared_system(
+    request: SharedSystemRequest, *, time_sig: str = ""
+) -> SharedSystemAdmission | None:
+    """Group by voice and line. Only missing voices with actual text veto sharing."""
+    rows_by_voice: dict[int, dict[int, list[LayoutEvent]]] = {}
     for item in request.events:
         rows_by_voice.setdefault(item.voice, {}).setdefault(item.line, []).append(item)
-    active_voices = set(rows_by_voice)
-    # Lyric-only voices (no music events) can carry empty lyric metadata; only
-    # absent voices that actually carry lyric text block the shared grid, since
-    # those lyrics cannot be aligned without a music row of their own.
-    absent_lyric_voices = {
-        voice
-        for voice in (set(request.lyric_text_by_voice) - active_voices)
-        if any(
-            text for texts in request.lyric_text_by_voice[voice].values() for text in texts
-        )
-    }
-    if absent_lyric_voices:
+    lyrics = request.lyric_text_by_voice
+    singing = {v for v, parts in lyrics.items() if any(map(any, parts.values()))}
+    if not singing <= rows_by_voice.keys():
         return None
-    candidate_rows = [
-        list(row) for voice_rows in rows_by_voice.values() for row in voice_rows.values()
-    ]
-    candidate_bar_counts = {
-        sum(item.event.kind == MusicTokenKind.BARLINE for item in row)
-        for row in candidate_rows
-    }
-    allows_absent_lyric_metadata = (
-        len(candidate_rows) == 3
-        and len(candidate_bar_counts) == 1
-        and min(candidate_bar_counts, default=0) >= 2
-        and not shared_measure_durations_match(candidate_rows)
-    ) or (
-        len(candidate_rows) == 4
-        and len(candidate_bar_counts) == 1
-        and min(candidate_bar_counts, default=0) >= 2
-        and shared_measure_durations_match(candidate_rows)
-        and len({len(row) for row in candidate_rows}) == 1
+    candidates = [row for lines in rows_by_voice.values() for row in lines.values()]
+    counts = {sum(i.event.kind == MusicTokenKind.BARLINE for i in row) for row in candidates}
+    common_bars = len(counts) == 1 and min(counts) >= 2
+    origins = tuple(row[0].x for row in candidates)
+    mixed = any(x != request.left for x in origins)
+    # One bar gives no evidence about pickups, so require a complete written measure.
+    full = full_measure_beats(time_sig) if counts == {1} else None
+    single_measure = (
+        full is not None
+        and full > 0
+        and len(rows_by_voice) == len(candidates) == 2
+        and not request.hidden_events
+        and all(item.block is None for item in request.events)
+        and all(measure_durations(row) == (full,) for row in candidates)
     )
-    allows_two_voice_unequal_slot_grid = (
+    # Preserve the distinction between an empty lyric map and an explicit blank verse.
+    unequal = (
         request.system_row_count == 2
-        and len(candidate_rows) == 2
-        and len({len(row) for row in candidate_rows}) > 1
-        and len(candidate_bar_counts) == 1
-        and min(candidate_bar_counts, default=0) >= 2
-        and len({row[0].x for row in candidate_rows}) == 1
-        and shared_measure_durations_match(candidate_rows)
-        and not any(
-            text
-            for text_map in request.lyric_text_by_voice.values()
-            for text in text_map.values()
+        and len(candidates) == 2
+        and len(candidates[0]) != len(candidates[1])
+        and len(set(origins)) == 1
+        and not any(texts for parts in lyrics.values() for texts in parts.values())
+        and (single_measure or (common_bars and shared_measure_durations_match(candidates)))
+    )
+    four = (
+        mixed
+        and len(rows_by_voice) == len(candidates) == 4
+        and common_bars
+        and any(
+            any(map(any, row_lyric_profiles(r, lyrics.get(r[0].voice, {})))) for r in candidates
         )
     )
-    if absent_lyric_voices and not allows_absent_lyric_metadata:
-        return None
-    lyric_text_by_voice = {
-        voice: text
-        for voice, text in request.lyric_text_by_voice.items()
-        if voice in active_voices
-    }
-    lyric_gap_by_voice = {
-        voice: gaps
-        for voice, gaps in request.lyric_gap_by_voice.items()
-        if voice in active_voices
-    }
-    uses_mixed_note_origins = any(
-        row[0].x != request.left
-        for voice_rows in rows_by_voice.values()
-        for row in voice_rows.values()
+    mixed_four = (
+        four
+        and origins[0] != request.left
+        and origins.count(request.left) == 3
+        and shared_measure_durations_match(candidates, ignore_dsb_placeholders=True)
     )
-    common_origin_rows_by_voice = {
-        voice: voice_rows
-        for voice, voice_rows in rows_by_voice.items()
-        if all(row[0].x == request.left for row in voice_rows.values())
-    }
-    common_origin_has_lyric_authority = any(
-        voice in common_origin_rows_by_voice
-        and any(text for texts in lyric_text.values() for text in texts)
-        for voice, lyric_text in lyric_text_by_voice.items()
-    )
-    all_candidate_rows = [
-        row for voice_rows in rows_by_voice.values() for row in voice_rows.values()
-    ]
-    bar_counts = {
-        sum(item.event.kind == MusicTokenKind.BARLINE for item in row)
-        for row in all_candidate_rows
-    }
-    visible_lyric_row_count = sum(
-        any(
-            text
-            for item in row
-            for text in lyric_text_by_voice.get(voice, {}).get(
-                (item.event.span.start.line, item.event.index), ()
-            )
-        )
-        for voice, voice_rows in rows_by_voice.items()
-        for row in voice_rows.values()
-    )
-    is_four_single_row_system = (
-        len(rows_by_voice) == 4
-        and len(all_candidate_rows) == 4
-        and all(len(voice_rows) == 1 for voice_rows in rows_by_voice.values())
-        and len(bar_counts) == 1
-        and min(bar_counts, default=0) >= 2
-    )
-    mixed_origin_four_voice_grid = (
-        uses_mixed_note_origins
-        and is_four_single_row_system
-        and sum(row[0].x != request.left for row in all_candidate_rows) == 1
-        and all_candidate_rows[0][0].x != request.left
-        and shared_measure_durations_match(all_candidate_rows, ignore_dsb_placeholders=True)
-        and visible_lyric_row_count >= 1
-    )
-    anchor_profile = SystemAnchorProfile(
-        left=request.left,
-        row_origins=tuple(row[0].x for row in all_candidate_rows),
-        first_onset_grace_widths=tuple(
-            7.0
-            * sum(
-                character in "1234567"
-                for character in request.grace_raw_by_voice.get(row[0].voice, {}).get(
-                    row[0].event.index, ""
-                )
-            )
-            for row in all_candidate_rows
+    grace_width = first_onset_grace_width(
+        request.left, origins,
+        tuple(
+            7.0 * sum(c in "1234567" for c in request.grace_raw_by_voice.get(
+                row[0].voice, {}
+            ).get(row[0].event.index, ""))
+            for row in candidates
         ),
     )
-    first_onset_grace_anchor_width = anchor_profile.shared_first_onset_grace_width
-    uses_shared_first_onset_grace_anchor = (
-        uses_mixed_note_origins
-        and first_onset_grace_anchor_width > 0.0
-        and is_four_single_row_system
-        and shared_measure_durations_match(all_candidate_rows)
-        and visible_lyric_row_count >= 1
+    grace_anchor = four and grace_width > 0 and shared_measure_durations_match(candidates)
+    if mixed and not (mixed_four or grace_anchor):
+        common = {
+            v: lines
+            for v, lines in rows_by_voice.items()
+            if all(r[0].x == request.left for r in lines.values())
+        }
+        if singing.intersection(common):
+            rows_by_voice = common
+    voice_rows = tuple(list(rows_by_voice[v].values()) for v in sorted(rows_by_voice))
+    sizes = sorted(map(len, voice_rows))
+    leading = sizes == [1, 2]
+    merged = sizes == [1, 1, 2]
+    rows = (
+        [r for group in voice_rows for r in group] if merged else [group[0] for group in voice_rows]
     )
     if (
-        uses_mixed_note_origins
-        and common_origin_has_lyric_authority
-        and not (mixed_origin_four_voice_grid or uses_shared_first_onset_grace_anchor)
+        sizes
+        and sizes[-1] > 1
+        and (not (leading or merged) or not shared_measure_durations_match(rows))
     ):
-        rows_by_voice = common_origin_rows_by_voice
-        lyric_text_by_voice = {
-            voice: text for voice, text in lyric_text_by_voice.items() if voice in rows_by_voice
-        }
-        lyric_gap_by_voice = {
-            voice: gaps for voice, gaps in lyric_gap_by_voice.items() if voice in rows_by_voice
-        }
-    if not set(lyric_text_by_voice) <= set(rows_by_voice):
         return None
-    voice_rows = [list(rows_by_voice[voice].values()) for voice in sorted(rows_by_voice)]
-    uses_merged_four_row_grid = False
-    uses_leading_two_voice_grid = False
-    if any(len(rows) != 1 for rows in voice_rows):
-        leading_rows = [rows[0] for rows in voice_rows if rows]
-        system_rows = [row for rows in voice_rows for row in rows]
-        uses_merged_four_row_grid = (
-            len(system_rows) == 4
-            and sorted(len(rows) for rows in voice_rows) == [1, 1, 2]
-            and shared_measure_durations_match(system_rows)
-        )
-        uses_leading_two_voice_grid = (
-            len(voice_rows) == 2
-            and sorted(len(rows) for rows in voice_rows) == [1, 2]
-            and len(leading_rows) == 2
-            and shared_measure_durations_match(leading_rows)
-        )
-        if not (uses_merged_four_row_grid or uses_leading_two_voice_grid):
-            return None
-        rows = system_rows if uses_merged_four_row_grid else leading_rows
-    else:
-        rows = [rows[0] for rows in voice_rows]
     if (
-        uses_mixed_note_origins
-        and not uses_shared_first_onset_grace_anchor
+        mixed
+        and not grace_anchor
         and len({shared_row_rhythm_signature(row) for row in rows}) == 1
         and not any("'p:" in item.event.code for row in rows for item in row)
     ):
         return None
-    frozen_lyric_text = MappingProxyType(
-        {
-            voice: MappingProxyType(dict(text_by_event))
-            for voice, text_by_event in lyric_text_by_voice.items()
-        }
-    )
-    frozen_lyric_gaps = MappingProxyType(
-        {
-            voice: MappingProxyType(dict(gap_by_event))
-            for voice, gap_by_event in lyric_gap_by_voice.items()
-        }
-    )
-    frozen_graces = MappingProxyType(
-        {
-            voice: MappingProxyType(dict(raw_by_event))
-            for voice, raw_by_event in request.grace_raw_by_voice.items()
-        }
-    )
+    active = set(rows_by_voice)
     return SharedSystemAdmission(
         rows=tuple(rows),
-        voice_rows=tuple(voice_rows),
-        lyric_text_by_voice=frozen_lyric_text,
-        lyric_gap_by_voice=frozen_lyric_gaps,
-        grace_raw_by_voice=frozen_graces,
-        allows_two_voice_unequal_slot_grid=allows_two_voice_unequal_slot_grid,
-        uses_mixed_note_origins=uses_mixed_note_origins,
-        mixed_origin_four_voice_grid=mixed_origin_four_voice_grid,
-        uses_shared_first_onset_grace_anchor=uses_shared_first_onset_grace_anchor,
-        first_onset_grace_anchor_width=first_onset_grace_anchor_width,
-        uses_merged_four_row_grid=uses_merged_four_row_grid,
-        uses_leading_two_voice_grid=uses_leading_two_voice_grid,
+        voice_rows=voice_rows,
+        lyric_text_by_voice=_freeze(lyrics, active),
+        lyric_gap_by_voice=_freeze(request.lyric_gap_by_voice, active),
+        grace_raw_by_voice=_freeze(request.grace_raw_by_voice),
+        allows_two_voice_unequal_slot_grid=unequal,
+        uses_mixed_note_origins=mixed,
+        mixed_origin_four_voice_grid=mixed_four,
+        uses_shared_first_onset_grace_anchor=grace_anchor,
+        first_onset_grace_anchor_width=grace_width,
+        uses_merged_four_row_grid=merged,
+        uses_leading_two_voice_grid=leading,
     )
 
 

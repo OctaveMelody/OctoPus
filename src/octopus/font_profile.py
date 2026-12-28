@@ -30,7 +30,7 @@ _RELEASE_FAMILIES = {
     "Noto Sans SC",
     "Noto Serif SC",
     "Liberation Sans",
-    "LXGW WenKai",
+    "LXGW WenKai Lite",
     "SimZhiSong",
     "LXGW Neo XiHei",
     "MiSans",
@@ -45,7 +45,7 @@ _FONT_ROLES: dict[str, tuple[str, str, tuple[str, ...]]] = {
         ("simfang.ttf", "fangsong.ttf"),
     ),
     "songti": ("SimSun", "SimZhiSong", ("simsun.ttc", "simsun.ttf")),
-    "kaiti": ("KaiTi", "LXGW WenKai", ("simkai.ttf", "kaiti.ttf")),
+    "kaiti": ("KaiTi", "LXGW WenKai Lite", ("simkai.ttf", "kaiti.ttf")),
 }
 
 _MAC_ROLES: dict[str, tuple[str, tuple[str, ...]]] = {
@@ -600,7 +600,7 @@ def register_pdf_fonts() -> None:
     font_map = get_global_font_map()
     faces = list(bundled_fonts())
     single_faces = {
-        "LXGW WenKai",
+        "LXGW WenKai Lite",
         "SimZhiSong",
         "LXGW Neo XiHei",
         "MiSans",

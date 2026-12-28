@@ -33,7 +33,9 @@ passing page on its natural lane.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from collections.abc import Sequence
+from functools import lru_cache
+from itertools import pairwise
 
 from ...model.model_normalize import ScoreModel
 from ..core.layout_types import LayoutPage
@@ -48,329 +50,140 @@ def first_tie_lift_amount(octave: int) -> float:
 
 
 def _unquoted(text: str) -> str:
-    """Blank out double-quoted annotation segments; parens there are opaque.
-
-    A line with an odd number of quotes leaves everything after the last one
-    blanked; such lines are malformed for this purpose and no corpus file has
-    them, so the degenerate reading is acceptable.
-    """
-
-    out: list[str] = []
-    in_quote = False
-    for char in text:
-        if char == '"':
-            in_quote = not in_quote
-            continue
-        out.append("\x00" if in_quote else char)
-    return "".join(out)
+    """Keep quoted whitespace and parentheses opaque, including an unclosed quote."""
+    return re.sub(r'"([^"]*)"?', lambda m: "\0" * len(m[1]), text)
 
 
-def _voice_label(line_text: str) -> str | None:
-    match = _VOICE_LABEL_RE.match(line_text)
+def _voice_label(text: str) -> str | None:
+    match = _VOICE_LABEL_RE.match(text)
     return match.group(1) if match else None
 
 
-def _dangling_span_has_closed_group(unquoted_line: str) -> bool:
-    """True when the stale span holds at least one complete closed group."""
-
-    stack: list[int] = []
-    for index, char in enumerate(unquoted_line):
-        if char == "(":
-            stack.append(index)
-        elif char == ")" and stack:
-            stack.pop()
-    if len(stack) != 1:
+def _stale_span(body: str) -> bool:
+    """One unmatched opener must enclose a completed group, without an orphan closer."""
+    tokens = body.split(maxsplit=1)
+    if not tokens or tokens[0] == "(" or tokens[0].startswith("|"):
         return False
     depth = 0
-    for char in unquoted_line[stack[0] + 1 :]:
+    nested = False
+    for char in body:
         if char == "(":
             depth += 1
         elif char == ")":
             depth -= 1
-            if depth == 0:
-                return True
-    return False
+            if depth < 0:
+                return False
+            # A closure outside the final open group cannot trigger a lift.
+            nested = depth > 0
+    return depth == 1 and nested
 
 
-def _first_token_blocks(line_text: str) -> bool:
-    """True for continuation fragments that start on a bar or bare paren."""
-
-    match = _VOICE_LABEL_RE.match(line_text)
-    body = line_text[match.end() :] if match else line_text
-    tokens = [token for token in _unquoted(body).split() if token]
-    if not tokens:
-        return True
-    first = tokens[0]
-    return first == "(" or first.startswith("|")
-
-
-def _unquoted_net(line_text: str) -> int:
-    """Unquoted paren balance of a source line (opens minus closes)."""
-
-    unquoted_line = _unquoted(line_text)
-    return unquoted_line.count("(") - unquoted_line.count(")")
+def stale_group_lines(source_lines: Sequence[str]) -> frozenset[int]:
+    """Only numbered voices in a multi-voice score can leave a stale group."""
+    labels: set[str] = set()
+    triggers: set[int] = set()
+    for number, text in enumerate(source_lines, 1):
+        match = _VOICE_LABEL_RE.match(text)
+        if match and match[1] != "Q":
+            labels.add(match[1])
+            if _stale_span(_unquoted(text[match.end():])):
+                triggers.add(number)
+    return frozenset(triggers) if len(labels) >= 2 else frozenset()
 
 
 def _labels_equivalent(a: str | None, b: str | None) -> bool:
-    """Voice-label identity across the plain/numbered default-voice forms.
-
-    A plain ``Q:`` line and a ``Q1`` line are the same default voice in the
-    reference (oracle probes T2/U7/U8: a plain-Q stale state attaches to a
-    Q1-first system and vice versa; a numbered label attaches only to the
-    same numbered label).
-    """
-    if a is None or b is None:
-        return False
-    if {a, b} <= {"Q", "Q1"}:
-        return True
-    return a == b
-
-
-def stale_group_lines(source_lines: list[str]) -> frozenset[int]:
-    """Return the 1-based line numbers that leave a stale nested group open.
-
-    The scan mirrors the reference's token stream: double-quoted annotation
-    segments are opaque, and only unquoted parentheses change depth.  The
-    multi-voice check runs over the whole score because the reference only
-    applies the lift in scores with numbered voices (oracle probes P1/P2 on
-    I-Like content confirm the labels, not the header, decide it).
-    """
-    labels: set[str] = set()
-    for line_text in source_lines:
-        label = _voice_label(line_text)
-        if label is not None and len(label) > 1:
-            labels.add(label)
-    if len(labels) < 2:
-        return frozenset()
-
-    triggers: set[int] = set()
-    for number, line_text in enumerate(source_lines, 1):
-        label = _voice_label(line_text)
-        if label is None or len(label) < 2:
-            continue
-        unquoted_line = _unquoted(line_text)
-        if unquoted_line.count("(") - unquoted_line.count(")") != 1:
-            continue
-        if not _dangling_span_has_closed_group(unquoted_line):
-            continue
-        if _first_token_blocks(line_text):
-            continue
-        triggers.add(number)
-    return frozenset(triggers)
-
-
-def _rendered_rows(
-    layout: LayoutPage, source_lines: list[str]
-) -> tuple[list[int], dict[int, float], dict[int, int]]:
-    """Rendered rows in y order with their first music source line (1-based)."""
-
-    row_y: dict[int, float] = {}
-    row_source_line: dict[int, int] = {}
-    for event in layout.events:
-        row_y.setdefault(event.line, event.y)
-        line_number = event.event.span.start.line
-        if not 1 <= line_number <= len(source_lines):
-            continue
-        text = source_lines[line_number - 1]
-        if text.lstrip().startswith(("Q", "#Q")):
-            row_source_line.setdefault(event.line, line_number)
-    rows = sorted(row_y, key=lambda line: row_y[line])
-    return rows, row_y, row_source_line
-
-
-def _source_segments(source_lines: list[str]) -> list[tuple[int, int]]:
-    """Maximal runs of non-separator source lines as inclusive 0-based spans.
-
-    Blank lines and bracket markers (``[fenye]``, ``[pageConfig]`` ...) are
-    separators; lyric lines between voice lines are not.
-    """
-    segments: list[tuple[int, int]] = []
-    start: int | None = None
-    for index, text in enumerate(source_lines):
-        stripped = text.strip()
-        if not stripped or stripped.startswith("["):
-            if start is not None:
-                segments.append((start, index - 1))
-                start = None
-        elif start is None:
-            start = index
-    if start is not None:
-        segments.append((start, len(source_lines) - 1))
-    return segments
+    """Q and Q1 denote the same default voice."""
+    return a is not None and (a == b or {a, b} <= {"Q", "Q1"})
 
 
 def _block_pending_label(
-    block_start: int, lines: list[str], rendered_lines: set[int]
+    block_start: int, lines: Sequence[str], rendered_lines: set[int]
 ) -> str | None:
-    """Voice label of the stale group escaping a block, or None.
-
-    The scan mirrors the reference's cross-line group state (oracle probes
-    T/U/V/W/X/Y/Z/AA): a music line whose unquoted paren balance is at
-    least +1 sets the pending voice; a later line of a *different* voice
-    that carries a complete closed group, or any line with a negative
-    balance, consumes it; same-voice lines and paren-free lines leave it
-    alone.  Only rendered lines participate (hidden streams neither set nor
-    clear the state).
-    """
-    pending: str | None = None
-    for offset, text in enumerate(lines):
-        index = block_start + offset + 1
-        if index not in rendered_lines:
+    """Only rendered lines can open or consume a pending voice (T/U/V/W/X/Y/Z/AA)."""
+    pending = None
+    for number, text in enumerate(lines, block_start + 1):
+        if number not in rendered_lines:
             continue
         label = _voice_label(text)
         if label is None:
             continue
-        unquoted_line = _unquoted(text)
-        net = unquoted_line.count("(") - unquoted_line.count(")")
-        if net >= 1:
+        body = _unquoted(text)
+        net = body.count("(") - body.count(")")
+        if net > 0:
             pending = label
-        elif (
-            net < 0
-            or (
-                "(" in unquoted_line
-                and ")" in unquoted_line
-                and pending is not None
-                and not _labels_equivalent(label, pending)
-            )
-        ):
+        elif net < 0 or ("(" in body and not _labels_equivalent(label, pending)):
             pending = None
     return pending
 
 
-@dataclass(frozen=True, slots=True)
-class _ScoreStaleState:
-    """Page-independent stale-group state for one score."""
+@lru_cache(maxsize=256)
+def _score_state(code: str) -> tuple[tuple[str, ...], frozenset[int], tuple[int, ...]]:
+    """Index source lines by block once per score. Blank lines and directives separate blocks."""
+    lines = tuple(code.split("\n"))
+    blocks: list[int] = []
+    block = 0
+    separated = True
+    for line in lines:
+        text = line.strip()
+        if not text or text.startswith("["):
+            separated = True
+        elif separated:
+            block += 1
+            separated = False
+        blocks.append(block)
+    return lines, stale_group_lines(lines), tuple(blocks)
 
-    source_lines: tuple[str, ...]
-    triggers: frozenset[int]
-    segments: tuple[tuple[int, int], ...]
 
+def _lift_rows(
+    model: ScoreModel, page_index: int, layout: LayoutPage, *, cross_only: bool
+) -> frozenset[int]:
+    """Use visible rows in drawing order, but scan each block's voices in source order."""
+    if page_index >= len(model.pages):
+        return frozenset()
+    lines, triggers, blocks = _score_state(model.code)
+    row_y: dict[int, float] = {}
+    source: dict[int, int] = {}
+    for item in layout.events:
+        row_y.setdefault(item.line, item.y)
+        number = item.event.span.start.line
+        if 1 <= number <= len(lines) and lines[number - 1].lstrip().startswith(("Q", "#Q")):
+            source.setdefault(item.line, number)
 
-# Rendering walks every page of a score, and both the trigger scan and the
-# segment walk cover the whole file; memoize them on the code text (entries
-# are a few KB each; the cache is bounded to the files of one run).
-_SCORE_STATE_CACHE: dict[str, _ScoreStaleState] = {}
+    rows = sorted(row_y, key=row_y.__getitem__)
+    lifted: set[int] = set()
+    if not cross_only:
+        lifted.update(row for above, row in pairwise(rows) if source.get(above) in triggers)
 
-
-def _score_stale_state(model: ScoreModel) -> _ScoreStaleState:
-    cached = _SCORE_STATE_CACHE.get(model.code)
-    if cached is None:
-        source_lines = model.code.split("\n")
-        cached = _ScoreStaleState(
-            source_lines=tuple(source_lines),
-            triggers=stale_group_lines(source_lines),
-            segments=tuple(_source_segments(source_lines)),
-        )
-        if len(_SCORE_STATE_CACHE) > 256:
-            _SCORE_STATE_CACHE.clear()
-        _SCORE_STATE_CACHE[model.code] = cached
-    return cached
+    by_block: dict[int, list[int]] = {}
+    for row in rows:
+        if row in source:
+            by_block.setdefault(blocks[source[row] - 1], []).append(row)
+    # Only the immediately following block may receive a lift, even if a block
+    # has no rendered rows. As before, attachment is local to the current page.
+    for block, next_rows in by_block.items():
+        previous = by_block.get(block - 1)
+        if not previous or len(next_rows) < 2:
+            continue
+        numbers = {source[row] for row in previous}
+        first = min(numbers) - 1
+        pending = _block_pending_label(first, lines[first:max(numbers)], numbers)
+        if _labels_equivalent(pending, _voice_label(lines[source[next_rows[0]] - 1])):
+            lifted.add(next_rows[1])
+    return frozenset(lifted)
 
 
 def cross_system_stale_lift_rows(
     model: ScoreModel, page_index: int, layout: LayoutPage
 ) -> frozenset[int]:
-    """Rows lifted by a stale group that propagated across a system break.
-
-    Oracle-decoded 2026-08-31 (probe series T/U/V/W/X/Y/Z/AA on TWGM/GPB
-    content, recorded in docs/SLICE_HISTORY.md, item 9): when the block above ends
-    with an open group whose voice survived to the end of the block (see
-    ``_block_pending_label``), the reference carries that state into the
-    next block.  If the next block's first rendered row carries the same
-    voice (plain ``Q:`` and ``Q1`` are the same default voice; numbered
-    labels must match exactly), the second rendered row of that block seats
-    its first path-form pair curve on the lifted lane.  The state is
-    consumed by that next block regardless of whether it attached, so it
-    never reaches a further block.
-
-    Attachment is resolved against this page's rendered rows only: the rule
-    assumes each source block's rendered rows fit within one page (true for
-    every corpus file).  If a block ever spanned a page break, the block's
-    true first row would sit on the previous page and the lift could attach
-    to the wrong row; revisit this assumption if such content appears.
-    """
-    if page_index >= len(model.pages):
-        return frozenset()
-    state = _score_stale_state(model)
-    rows, _row_y, row_source_line = _rendered_rows(layout, list(state.source_lines))
-    return _cross_system_lift_rows_for_page(
-        state,
-        rows,
-        row_source_line,
-    )
-
-
-def _cross_system_lift_rows_for_page(
-    state: _ScoreStaleState,
-    rows: list[int],
-    row_source_line: dict[int, int],
-) -> frozenset[int]:
-    source_lines = list(state.source_lines)
-    segments = state.segments
-
-    def segment_of(line_number: int) -> int | None:
-        index = line_number - 1
-        for position, (start, end) in enumerate(segments):
-            if start <= index <= end:
-                return position
-        return None
-
-    row_segment = {
-        row: segment_of(line)
-        for row, line in row_source_line.items()
-    }
-    rendered_lines = set(row_source_line.values())
-
-    lift_rows: set[int] = set()
-    for position in range(len(segments) - 1):
-        start, end = segments[position]
-        pending = _block_pending_label(
-            start, source_lines[start : end + 1], rendered_lines
-        )
-        if pending is None:
-            continue
-        next_rows = [row for row in rows if row_segment.get(row) == position + 1]
-        if len(next_rows) < 2:
-            continue
-        target_label = _voice_label(
-            source_lines[row_source_line[next_rows[0]] - 1]
-        )
-        if not _labels_equivalent(pending, target_label):
-            continue
-        lift_rows.add(next_rows[1])
-    return frozenset(lift_rows)
+    """Return only the lifts propagated from a preceding block."""
+    return _lift_rows(model, page_index, layout, cross_only=True)
 
 
 def plan_first_tie_lift_rows(
     model: ScoreModel, page_index: int, layout: LayoutPage
 ) -> frozenset[int]:
-    """Return the layout rows whose first tie takes the stale-group lift.
-
-    A row qualifies when the nearest visible row above it is sourced from a
-    line that leaves a stale nested group open.  Only rendered rows count:
-    hidden streams never seat a tie, so they neither trigger nor receive the
-    lift.  Rows lifted by cross-system propagation (see
-    ``cross_system_stale_lift_rows``) are included as well.
-
-    The whole-file trigger scan and segment walk are memoized per score in
-    ``_score_stale_state`` because rendering calls this once per page.
-    """
-    if page_index >= len(model.pages):
-        return frozenset()
-    state = _score_stale_state(model)
-    source_lines = list(state.source_lines)
-    triggers = state.triggers
-    rows, _row_y, row_source_line = _rendered_rows(layout, source_lines)
-    lift_rows: set[int] = set()
-    for position, row in enumerate(rows):
-        if position == 0:
-            continue
-        upper_line = row_source_line.get(rows[position - 1])
-        if upper_line is None or upper_line not in triggers:
-            continue
-        lift_rows.add(row)
-    lift_rows |= _cross_system_lift_rows_for_page(state, rows, row_source_line)
-    return frozenset(lift_rows)
+    """Lift adjacent rendered rows and second rows selected by cross-system propagation."""
+    return _lift_rows(model, page_index, layout, cross_only=False)
 
 
 __all__ = [

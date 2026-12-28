@@ -5,7 +5,9 @@ from __future__ import annotations
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..profiles import LegacyIntrinsicProfile
+from ..rows.row_signatures import row_lyric_profiles
 from ..streams import first_meter
+from .dsb_union_common import _measure_groups
 from .models import LyricTextByVoice
 
 TRAILING_DSB_ANCHOR_RESERVE = 14.4
@@ -32,105 +34,57 @@ def apply_trailing_dsb_sustain_reserve(
     meter = first_meter(time_sig)
     if meter not in {(2, 4), (3, 4)} or len(rows) != 4:
         return reconciled_widths
-    lyric_rows = tuple(
-        any(
-            text
-            for item in row
-            for text in lyric_text_by_voice.get(row[0].voice, {}).get(
-                (item.event.span.start.line, item.event.index), ()
-            )
-        )
-        for row in rows
-    )
-    candidates: list[tuple[int, int]] = []
-    for row_index, row in enumerate(rows):
-        anchors = [
-            index for index, item in enumerate(row) if "&dsb_a" in item.event.code
-        ]
-        if len(anchors) != 1:
-            continue
-        anchor = anchors[0]
-        measures = _measure_suffix(row[anchor + 1 :])
-        if len(measures) != 2 or not all(
-            _is_plain_dsb_sustain_measure(measure, beats=meter[0])
-            for measure in measures
-        ):
-            continue
-        candidates.append((row_index, anchor))
+    candidates = []
+    for voice, row in enumerate(rows):
+        anchors = [i for i, e in enumerate(row) if "&dsb_a" in e.event.code]
+        if len(anchors) == 1:
+            measures = _measure_groups(row[anchors[0] + 1 :])
+            if len(measures) == 2 and all(
+                _is_plain_dsb_sustain_measure(m, beats=meter[0]) for m in measures
+            ):
+                candidates.append((voice, anchors[0]))
     if len(candidates) != 1:
         return reconciled_widths
-    dsb_row_index, anchor = candidates[0]
-    if any(anchor >= len(widths) for widths in reconciled_widths):
+    voice, anchor = candidates[0]
+    minimum = min(map(len, reconciled_widths), default=0)
+    if anchor >= minimum:
         return reconciled_widths
     adjusted = [list(widths) for widths in reconciled_widths]
-    if meter != (3, 4):
-        if lyric_rows != (True, False, True, False):
+    if meter == (2, 4):
+        singing = tuple(
+            any(map(any, row_lyric_profiles(row, lyric_text_by_voice.get(row[0].voice, {}))))
+            for row in rows
+        )
+        if singing != (True, False, True, False):
             return reconciled_widths
-        if not _restore_interleaved_dsb_accidental_reserve(
-            rows[dsb_row_index],
-            adjusted,
-            profiles[dsb_row_index].interval_widths,
-            dsb_row_index=dsb_row_index,
-            anchor=anchor,
-        ):
+        row = rows[voice]
+        accidentals = [
+            i
+            for i in range(1, min(anchor, len(row) - 2))
+            if row[i].event.accidental is not None
+            and row[i].event.duration_slashes == 0
+            and row[i + 1].event.pitch == row[i].event.pitch
+            and row[i + 1].event.accidental is None
+            and row[i + 2].event.kind == MusicTokenKind.BARLINE
+        ]
+        if len(accidentals) != 1 or accidentals[0] + 1 >= minimum:
             return reconciled_widths
-    for row_widths in adjusted:
-        row_widths[anchor] += TRAILING_DSB_ANCHOR_RESERVE
+        i = accidentals[0]
+        intrinsic = profiles[voice].interval_widths
+        lead = intrinsic[i - 1] - adjusted[voice][i - 1]
+        excess = adjusted[voice][i] - intrinsic[i]
+        if lead <= 0 or excess <= 0:
+            return reconciled_widths
+        for widths in adjusted:
+            widths[i - 1] += lead
+            widths[i] -= excess
+            widths[i + 1] += lead + excess
+    for widths in adjusted:
+        widths[anchor] += TRAILING_DSB_ANCHOR_RESERVE
     return [tuple(widths) for widths in adjusted]
 
 
-def _restore_interleaved_dsb_accidental_reserve(
-    dsb_row: list[LayoutEvent],
-    adjusted_widths: list[list[float]],
-    intrinsic_widths: tuple[float, ...],
-    *,
-    dsb_row_index: int,
-    anchor: int,
-) -> bool:
-    candidates = [
-        index
-        for index, item in enumerate(dsb_row[:anchor])
-        if index > 0
-        and index + 2 < len(dsb_row)
-        and item.event.accidental is not None
-        and item.event.duration_slashes == 0
-        and dsb_row[index + 1].event.pitch == item.event.pitch
-        and dsb_row[index + 1].event.accidental is None
-        and dsb_row[index + 2].event.kind == MusicTokenKind.BARLINE
-    ]
-    if len(candidates) != 1:
-        return False
-    accidental_index = candidates[0]
-    if any(accidental_index + 1 >= len(widths) for widths in adjusted_widths):
-        return False
-    dsb_widths = adjusted_widths[dsb_row_index]
-    leading_delta = intrinsic_widths[accidental_index - 1] - dsb_widths[accidental_index - 1]
-    shared_excess = dsb_widths[accidental_index] - intrinsic_widths[accidental_index]
-    if leading_delta <= 0 or shared_excess <= 0:
-        return False
-    for widths in adjusted_widths:
-        widths[accidental_index - 1] += leading_delta
-        widths[accidental_index] -= shared_excess
-        widths[accidental_index + 1] += leading_delta + shared_excess
-    return True
-
-
-def _measure_suffix(items: list[LayoutEvent]) -> list[list[LayoutEvent]]:
-    measures: list[list[LayoutEvent]] = []
-    current: list[LayoutEvent] = []
-    for item in items:
-        current.append(item)
-        if item.event.kind == MusicTokenKind.BARLINE:
-            measures.append(current)
-            current = []
-    if current:
-        measures.append(current)
-    return measures
-
-
-def _is_plain_dsb_sustain_measure(
-    measure: list[LayoutEvent], *, beats: int
-) -> bool:
+def _is_plain_dsb_sustain_measure(measure: list[LayoutEvent], *, beats: int) -> bool:
     return (
         len(measure) == beats + 1
         and measure[0].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}

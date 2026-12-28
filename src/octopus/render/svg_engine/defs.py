@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import html
 import re
-from collections.abc import Callable, Mapping
-from re import Pattern
+from collections.abc import Mapping
 
 from ..core.elements import SvgElement
+from ..core.glyphs import load_glyph
+from ..core.layout_types import DEFAULT_NOTE_SIZE
+
+_GLYPH_REF_RE = re.compile(r'(?:xlink:)?href="#([^"]+)"')
+_GRACE_COMPOSITE_RE = re.compile(r"[qh]y\d+_\d+")
 
 _SELF_CLOSING_GLYPH_ELEMENT = re.compile(r'<([a-z]+)([^>]*?)\s*/>')
 
@@ -24,67 +29,40 @@ def _compact_defs_xml(xml: str) -> str:
 
 def render_defs(
     body_elements: list[SvgElement],
-    extra_defs: tuple[str, ...] = (),
+    extra_defs: Mapping[str, str] | None = None,
     *,
-    available_defs: Mapping[str, str],
-    extra_defs_by_id: Callable[[tuple[str, ...]], Mapping[str, str]],
-    glyph_refs: Callable[[str], tuple[str, ...]],
-    grace_composite_re: Pattern[str],
-    include_catalog_graces: bool = True,
+    note_size: int,
     compact_profile: bool = False,
 ) -> str:
-    """Emit referenced definitions in first-use order with support dependencies first."""
-    if compact_profile:
-        spaced_extra_defs_by_id = extra_defs_by_id
-
-        def compact_extra_defs_by_id(defs: tuple[str, ...]) -> Mapping[str, str]:
-            return {
-                glyph_id: _compact_defs_xml(xml)
-                for glyph_id, xml in spaced_extra_defs_by_id(defs).items()
-            }
-
-        available_defs = {
-            glyph_id: _compact_defs_xml(xml) for glyph_id, xml in available_defs.items()
-        }
-        extra_defs_by_id = compact_extra_defs_by_id
-    definitions = dict(available_defs)
-    if not include_catalog_graces:
-        definitions = {
-            glyph_id: xml
-            for glyph_id, xml in definitions.items()
-            if not grace_composite_re.fullmatch(glyph_id)
-        }
-    definitions.update(extra_defs_by_id(extra_defs))
-
+    """Resolve each used glyph once, including dependencies of generated graces."""
     emitted: set[str] = set()
-    ordered_defs: list[str] = []
-    queued_composites: list[str] = []
+    parts: list[str] = []
 
-    def append_supports(glyph_id: str) -> None:
-        xml = definitions.get(glyph_id)
-        if xml is None:
+    def emit(key: str) -> None:
+        if key in emitted:
             return
-        for ref in glyph_refs(xml):
-            if ref in emitted or ref not in definitions:
-                continue
-            append_supports(ref)
-            emitted.add(ref)
-            ordered_defs.append(definitions[ref])
+        emitted.add(key)
+        xml = extra_defs.get(key) if extra_defs else None
+        if xml is None:
+            if key in {"shuzi_b_", "xiaojiexian_none"}:
+                xml = f'<g id="{key}"></g>'
+            elif _GRACE_COMPOSITE_RE.fullmatch(key) or (xml := load_glyph(key)) is None:
+                return
+            xml = xml.rstrip()
+            if note_size != DEFAULT_NOTE_SIZE and re.fullmatch(
+                r"shuzi_[abc]_(?:bian_)?[0-9x]", key
+            ):
+                scale = f"{note_size / DEFAULT_NOTE_SIZE:.6g}"
+                content = xml.replace(f'id="{key}"', "", 1)
+                xml = f'<g id="{key}" transform="scale({scale})">{content}</g>'
+        for ref in _GLYPH_REF_RE.findall(xml):
+            emit(html.unescape(ref))
+        parts.append(_compact_defs_xml(xml) if compact_profile else xml)
 
     for element in body_elements:
-        glyph_id = element.glyph_id
-        if glyph_id is None or glyph_id in emitted or glyph_id not in definitions:
-            continue
-        if grace_composite_re.fullmatch(glyph_id):
-            append_supports(glyph_id)
-            emitted.add(glyph_id)
-            queued_composites.append(glyph_id)
-            continue
-        emitted.add(glyph_id)
-        ordered_defs.append(definitions[glyph_id])
-
-    ordered_defs.extend(definitions[glyph_id] for glyph_id in queued_composites)
-    return "<defs>\n" + "".join(ordered_defs) + "</defs>"
+        if (glyph := element.glyph_id) is not None:
+            emit(glyph)
+    return "<defs>\n" + "".join(parts) + "</defs>"
 
 
 __all__ = ["_compact_defs_xml", "render_defs"]

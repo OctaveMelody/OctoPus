@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from octopus._json import json_value
+from octopus.normalization.source import combine_spans
 from octopus.normalization.types import (
     MusicRowAddress,
     ScoreModel,
@@ -17,7 +18,7 @@ from octopus.normalization.types import (
     VoiceGroupModel,
 )
 from octopus.parser.ast import MusicLine, MusicToken, MusicTokenKind, PageBreakLine
-from octopus.parser.source import SourceSpan
+from octopus.parser.delimiters import SPAN_KINDS
 
 
 def derive_voice_groups(
@@ -53,7 +54,7 @@ def derive_voice_groups(
         VoiceGroupModel(
             index=index,
             rows=tuple(rows),
-            source_span=_combine_spans(
+            source_span=combine_spans(
                 music_lines[rows[0].row_index].span,
                 music_lines[rows[-1].row_index].span,
             )
@@ -69,12 +70,6 @@ def collect_unresolved_span_states(lines: tuple[Any, ...]) -> tuple[UnresolvedSp
 
     stacks: dict[int, list[tuple[MusicToken, int, str, int]]] = {}
     page_index = 1
-    closer_openers = {
-        MusicTokenKind.SPAN_END: {
-            MusicTokenKind.SPAN_START,
-            MusicTokenKind.TUPLET_START,
-        }
-    }
     for line in lines:
         if isinstance(line, PageBreakLine):
             page_index += 1
@@ -85,18 +80,12 @@ def collect_unresolved_span_states(lines: tuple[Any, ...]) -> tuple[UnresolvedSp
         stack = stacks.setdefault(source_voice, [])
         prior_span_count = 0
         for token in line.tokens:
-            if token.kind in {MusicTokenKind.SPAN_START, MusicTokenKind.TUPLET_START}:
+            if token.kind in SPAN_KINDS:
                 family = "tuplet" if token.kind == MusicTokenKind.TUPLET_START else "span"
                 stack.append((token, page_index, family, prior_span_count))
                 if family == "span":
                     prior_span_count += 1
-                continue
-            allowed = closer_openers.get(token.kind)
-            if allowed is None:
-                continue
-            while stack and stack[-1][0].kind not in allowed:
-                stack.pop()
-            if stack:
+            elif token.kind == MusicTokenKind.SPAN_END and stack:
                 stack.pop()
     return tuple(
         UnresolvedSpanState(
@@ -167,15 +156,6 @@ def strip_internal_construct_metadata(value: Any) -> Any:
     if isinstance(value, list):
         return [strip_internal_construct_metadata(item) for item in value]
     return value
-
-
-def _combine_spans(
-    start: SourceSpan | None,
-    end: SourceSpan | None,
-) -> SourceSpan | None:
-    if start is None or end is None:
-        return start or end
-    return SourceSpan(start.start, end.end)
 
 
 __all__ = [

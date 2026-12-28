@@ -64,7 +64,7 @@ export const messages = {
       + "and F11 maximize the window.",
     helpPageSettings: "Use Page settings to change page size, fonts, spacing and other layout options. "
       + "Export creates SVG, PDF, PNG or JPG files.",
-    fontCredits: "Linux score-font set: MiSans (Xiaomi); LXGW Neo XiHei and SimZhiSong (derived from IPA fonts); LXGW WenKai (LXGW and the Klee Project); Zhuque Fangsong (Zhejiang JadeFoci Technology); Noto Sans SC and Noto Serif SC (Adobe/Google); Liberation Sans (Red Hat).",
+    fontCredits: "Linux score-font set: MiSans (Xiaomi); LXGW Neo XiHei and SimZhiSong (derived from IPA fonts); LXGW WenKai Lite (LXGW and the Klee Project); Zhuque Fangsong (Zhejiang JadeFoci Technology); Noto Sans SC and Noto Serif SC (Adobe/Google); Liberation Sans (Red Hat).",
     startupScoreName: "Little Star",
     acknowledgments: "Acknowledgments",
     tomatoCredits: "Tomato JianPu: OctoPus adopts Tomato JianPu's JPS format and aims to match its rendered output.",
@@ -393,7 +393,7 @@ export const messages = {
       + "Ctrl/Cmd+Shift+S 另存为，Ctrl/Cmd+F 查找或替换，F11 最大化窗口。",
     helpPageSettings: "使用页面设置调整纸张、字体、间距和其他版面选项。"
       + "可导出 SVG、PDF、PNG 或 JPG 文件。",
-    fontCredits: "Linux 乐谱字体集：MiSans（小米）；LXGW Neo XiHei、SimZhiSong（衍生自 IPA 字体）；LXGW WenKai（霞鹜及 Klee 项目）；朱雀仿宋（Zhejiang JadeFoci Technology）；Noto Sans SC、Noto Serif SC（Adobe/Google）；Liberation Sans（Red Hat）。",
+    fontCredits: "Linux 乐谱字体集：MiSans（小米）；LXGW Neo XiHei、SimZhiSong（衍生自 IPA 字体）；LXGW WenKai Lite（霞鹜及 Klee 项目）；朱雀仿宋（Zhejiang JadeFoci Technology）；Noto Sans SC、Noto Serif SC（Adobe/Google）；Liberation Sans（Red Hat）。",
     startupScoreName: "小星星",
     acknowledgments: "致谢",
     tomatoCredits: "番茄简谱（Tomato JianPu）：章鱼简谱采用了番茄简谱的 JPS 格式，并匹配其渲染输出。",
@@ -697,7 +697,7 @@ export const fontFamilyNames: Record<Language, Record<string, string>> = {
       "KaiTi": "楷体", "FangSong": "仿宋", "PingFang SC": "苹方-简",
       "Heiti SC": "黑体-简", "Songti SC": "宋体-简", "Kaiti SC": "楷体-简",
       "STFangsong": "华文仿宋", "MiSans": "小米字体", "LXGW Neo XiHei": "霞鹜新晰黑",
-      "SimZhiSong": "新致宋", "LXGW WenKai": "霞鹜文楷", "Zhuque Fangsong": "朱雀仿宋",
+      "SimZhiSong": "新致宋", "LXGW WenKai Lite": "霞鹜文楷轻便版", "Zhuque Fangsong": "朱雀仿宋",
       "Zhuque Fangsong (technical preview)": "朱雀仿宋",
       "Noto Sans SC": "Noto 黑体（简体中文）", "Liberation Sans": "Liberation 无衬线体",
       "serif": "衬线字体", "sans-serif": "无衬线字体",

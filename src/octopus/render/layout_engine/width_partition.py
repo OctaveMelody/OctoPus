@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 from fractions import Fraction
+from itertools import accumulate, pairwise
 
 from octopus.normalization.types import MusicEvent
 
 from ...parser.ast import MusicTokenKind
 from ..core.layout_types import GEOMETRY_EPSILON
+from ..core.layout_widths import INTRINSIC_SHORT_STEP
 
 
 def partition_shared_measure_widths(
@@ -17,37 +20,22 @@ def partition_shared_measure_widths(
 ) -> list[float]:
     if not current or len(target) < len(current):
         return list(current)
-    prefix = [0.0]
-    for width in target:
-        prefix.append(prefix[-1] + width)
-    states: dict[tuple[int, int], tuple[float, tuple[float, ...]]] = {
-        (0, 0): (0.0, ())
-    }
-    for group_index, expected_width in enumerate(current, start=1):
-        for end in range(group_index, len(target) + 1):
-            best: tuple[float, tuple[float, ...]] | None = None
-            for start in range(group_index - 1, end):
-                previous = states.get((group_index - 1, start))
-                if previous is None:
-                    continue
+    prefix = list(accumulate(target, initial=0.0))
+    # Only the preceding partition is needed. Preserve the order of equal-cost candidates.
+    previous: dict[int, tuple[float, tuple[float, ...]]] = {0: (0.0, ())}
+    for expected in current:
+        best: dict[int, tuple[float, tuple[float, ...]]] = {}
+        for start, (cost, parts) in previous.items():
+            for end in range(start + 1, len(prefix)):
                 width = prefix[end] - prefix[start]
-                candidate = (
-                    previous[0] + (width - expected_width) ** 2,
-                    (*previous[1], width),
-                )
-                if (
-                    best is None
-                    or candidate[0] < best[0] - GEOMETRY_EPSILON
-                    or (
-                        abs(candidate[0] - best[0]) <= GEOMETRY_EPSILON
-                        and candidate[1] < best[1]
-                    )
+                candidate = cost + (width - expected) ** 2, (*parts, width)
+                old = best.get(end)
+                if old is None or candidate[0] < old[0] - GEOMETRY_EPSILON or (
+                    abs(candidate[0] - old[0]) <= GEOMETRY_EPSILON and candidate[1] < old[1]
                 ):
-                    best = candidate
-            if best is not None:
-                states[(group_index, end)] = best
-    result = states.get((len(current), len(target)))
-    return list(result[1]) if result is not None else list(current)
+                    best[end] = candidate
+        previous = best
+    return list(previous[len(target)][1])
 
 
 def is_terminal_non_ykh_reserve_event(event: MusicEvent) -> bool:
@@ -56,15 +44,11 @@ def is_terminal_non_ykh_reserve_event(event: MusicEvent) -> bool:
         return True
     if "ykh" in event.decorations:
         return False
-    return (
-        event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-        and (
-            ")" in event.code
-            or any(
-                role.endswith(":end")
-                and (":tie:" in role or ":slur:" in role)
-                for role in event.construct_roles
-            )
+    return event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE} and (
+        ")" in event.code
+        or any(
+            role.endswith(":end") and (":tie:" in role or ":slur:" in role)
+            for role in event.construct_roles
         )
     )
 
@@ -74,8 +58,6 @@ def partition_shared_measure_widths_by_partial_boundaries(
     current_widths: Sequence[float],
     target_boundaries: Sequence[Fraction],
     current_boundaries: Sequence[Fraction],
-    *,
-    prefer_leading_deficit: bool = False,
 ) -> list[float] | None:
     shared_boundaries = sorted(set(target_boundaries) & set(current_boundaries))
     if (
@@ -86,74 +68,35 @@ def partition_shared_measure_widths_by_partial_boundaries(
         return None
 
     result = list(current_widths)
-    for chunk_start, chunk_end in zip(shared_boundaries, shared_boundaries[1:], strict=False):
-        target_indices = [
-            index
-            for index in range(len(target_widths))
-            if chunk_start <= target_boundaries[index] < chunk_end
-        ]
-        current_indices = [
-            index
-            for index in range(len(current_widths))
-            if chunk_start <= current_boundaries[index] < chunk_end
-        ]
-        if not target_indices:
+    for start, end in pairwise(shared_boundaries):
+        # The final event can have an onset but no outgoing interval.
+        t0, t1 = (bisect_left(target_boundaries, x, hi=len(target_widths)) for x in (start, end))
+        c0, c1 = (bisect_left(current_boundaries, x, hi=len(current_widths)) for x in (start, end))
+        if t0 == t1:
             continue
-        if not current_indices:
+        if c0 == c1:
             return None
-        if len(target_indices) >= len(current_indices):
-            replacement = [0.0] * len(current_indices)
-            for target_index in target_indices:
-                current_offset = next(
-                    (
-                        offset
-                        for offset, current_index in enumerate(current_indices)
-                        if current_boundaries[current_index]
-                        <= target_boundaries[target_index]
-                        < current_boundaries[current_index + 1]
-                    ),
-                    None,
-                )
-                if current_offset is None:
+        replacement = [0.0] * (c1 - c0)
+        if t1 - t0 >= c1 - c0:
+            for i in range(t0, t1):
+                j = bisect_right(current_boundaries, target_boundaries[i]) - 1
+                if not c0 <= j < c1:
                     return None
-                replacement[current_offset] += target_widths[target_index]
-            if any(width <= 0 for width in replacement):
-                replacement = [current_widths[index] for index in current_indices]
-                remaining = sum(target_widths[index] for index in target_indices) - sum(replacement)
-                if remaining < -GEOMETRY_EPSILON:
-                    return None
-                allocation_order = (
-                    range(len(replacement))
-                    if prefer_leading_deficit
-                    else range(len(replacement) - 1, -1, -1)
-                )
-                for index in allocation_order:
-                    addition = min(18.0, remaining)
-                    replacement[index] += addition
-                    remaining -= addition
-                    if remaining <= GEOMETRY_EPSILON:
-                        break
-                if abs(remaining) > GEOMETRY_EPSILON:
-                    return None
-        else:
-            replacement = [current_widths[index] for index in current_indices]
-            remaining = sum(target_widths[index] for index in target_indices) - sum(replacement)
+                replacement[j - c0] += target_widths[i]
+        if any(value <= 0 for value in replacement):
+            replacement = list(current_widths[c0:c1])
+            remaining = sum(target_widths[t0:t1]) - sum(replacement)
             if remaining < -GEOMETRY_EPSILON:
                 return None
-            allocation_order = (
-                range(len(replacement))
-                if prefer_leading_deficit
-                else range(len(replacement) - 1, -1, -1)
-            )
-            for index in allocation_order:
-                addition = min(18.0, remaining)
-                replacement[index] += addition
+            for i in reversed(range(len(replacement))):
+                addition = min(INTRINSIC_SHORT_STEP, remaining)
+                replacement[i] += addition
                 remaining -= addition
                 if remaining <= GEOMETRY_EPSILON:
                     break
             if abs(remaining) > GEOMETRY_EPSILON:
                 return None
-        result[current_indices[0] : current_indices[-1] + 1] = replacement
+        result[c0:c1] = replacement
     return result
 
 

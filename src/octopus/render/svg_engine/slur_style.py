@@ -9,12 +9,7 @@ STYLE0_ENDPOINT_MIN_SPAN = 100.0
 
 
 def slur_uses_path(construct: LayoutConstruct) -> bool:
-    """Return whether a slur or tie uses the reference path form.
-
-    The classification uses finalized visible event coordinates. ``style_x``
-    is an intermediate layout aid and is intentionally ignored here.
-    """
-
+    """Choose the path form using only finalized visible coordinates."""
     # One closed path cannot span distinct row baselines.  Both row fragments
     # need the open endpoint form even when the caller prefers path curves.
     if construct.start.line != construct.end.line:

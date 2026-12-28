@@ -63,7 +63,7 @@ Linux 和 macOS 使用 `python3 scripts/setup.py`，Windows 使用 `py scripts\s
 `python3 scripts/install_node.py` 只需 Python 即可安装固定版本的 Node.js 和 npm。
 脚本依据 nodejs.org 随压缩包发布的 SHA-256 校验值验证下载内容。
 `scripts/setup.py` 找不到 Node.js 或 npm 时会自动调用它。
-具体步骤见[源码构建说明](README.zh-CN.md#源码构建)。Rust 需另行安装。
+具体步骤见[源码构建说明](README.md#源码构建)。Rust 需另行安装。
 
 ## Windows 构建工具
 
@@ -200,7 +200,7 @@ Linux 无界面命令仅在从启动器对应的 AppDir 运行时，才使用启
 Windows ZIP 发布会重试临时文件共享锁；重试仍失败时，恢复上一个便携目录并保留原有 ZIP。
 
 手动设置的应用版本是仓库根目录 `VERSION` 文件中的 SemVer 值，不带开头的 `v`。当前版本为
-`1.0.0`。发布时应有意更新 `VERSION`；Git 标签和当前时间不会改变应用版本。`build.py`
+`1.1.0`。发布时应有意更新 `VERSION`；Git 标签和当前时间不会改变应用版本。`build.py`
 会校验该值并注入 Tauri 和前端；`package.json` 和源码中的字面值不是应用版本来源。
 
 修改 `VERSION` 时，请同步更新 Python 软件包和运行时版本（`pyproject.toml` 和

@@ -26,64 +26,27 @@ _SAFE_TAGS = {
     "text",
     "tspan",
 }
-_SAFE_ATTRIBUTES = {
-    "alignment-baseline",
-    "cx",
-    "cy",
-    "d",
-    "dx",
-    "dy",
-    "fill",
-    "fill-opacity",
-    "fill-rule",
-    "font-family",
-    "font-size",
-    "font-style",
-    "font-weight",
-    "height",
-    "letter-spacing",
-    "opacity",
-    "points",
-    "r",
-    "rx",
-    "ry",
-    "stroke",
-    "stroke-dasharray",
-    "stroke-dashoffset",
-    "stroke-linecap",
-    "stroke-linejoin",
-    "stroke-opacity",
-    "stroke-width",
-    "text-anchor",
-    "transform",
-    "width",
-    "word-spacing",
-    "x",
-    "x1",
-    "x2",
-    "y",
-    "y1",
-    "y2",
+# Geometry is valid only on elements. Presentation properties can also appear in style.
+_GEOMETRY_LENGTHS = {
+    "cx", "cy", "r", "rx", "ry",
+    "height", "width", "dx", "dy",
+    "x", "x1", "x2", "y", "y1", "y2",
 }
-_SAFE_STYLE_ATTRIBUTES = _SAFE_ATTRIBUTES - {
-    "cx",
-    "cy",
-    "d",
-    "dx",
-    "dy",
-    "height",
-    "points",
-    "r",
-    "rx",
-    "ry",
-    "width",
-    "x",
-    "x1",
-    "x2",
-    "y",
-    "y1",
-    "y2",
+_STYLE_LENGTHS = {
+    "stroke-width", "stroke-dashoffset", "font-size", "letter-spacing", "word-spacing",
 }
+_STYLE_CHOICES = {
+    "fill-rule": {"nonzero", "evenodd"},
+    "stroke-linecap": {"butt", "round", "square"},
+    "stroke-linejoin": {"miter", "round", "bevel"},
+    "font-style": {"normal", "italic", "oblique"},
+    "text-anchor": {"start", "middle", "end"},
+}
+_SAFE_STYLE_ATTRIBUTES = _STYLE_LENGTHS | _STYLE_CHOICES.keys() | {
+    "alignment-baseline", "font-family", "font-weight", "transform",
+    "fill", "stroke", "stroke-dasharray", "opacity", "fill-opacity", "stroke-opacity",
+}
+_SAFE_ATTRIBUTES = _SAFE_STYLE_ATTRIBUTES | _GEOMETRY_LENGTHS | {"d", "points"}
 _SVG_ID_RE = re.compile(r"^[A-Za-z_][\w:.-]*$", re.UNICODE)
 _COLOR_RE = re.compile(r"^(?:#[\da-fA-F]{3,8}|[A-Za-z][A-Za-z0-9-]*)$")
 _NUMBER_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
@@ -297,14 +260,8 @@ def _sanitize_attribute(
         return value if _COLOR_RE.fullmatch(value.strip()) else None
     if name in ("opacity", "fill-opacity", "stroke-opacity"):
         return value if _NUMBER_RE.fullmatch(value.strip()) else None
-    if name in ("fill-rule",):
-        return value if value in ("nonzero", "evenodd") else None
-    if name in ("stroke-linecap",):
-        return value if value in ("butt", "round", "square") else None
-    if name in ("stroke-linejoin",):
-        return value if value in ("miter", "round", "bevel") else None
-    if name in ("font-style",):
-        return value if value in ("normal", "italic", "oblique") else None
+    if name in _STYLE_CHOICES:
+        return value if value in _STYLE_CHOICES[name] else None
     if name in ("font-weight",):
         return (
             value
@@ -312,8 +269,6 @@ def _sanitize_attribute(
             or re.fullmatch(r"(?:[1-9]\d{0,2}|1000)", value)
             else None
         )
-    if name in ("text-anchor",):
-        return value if value in ("start", "middle", "end") else None
     if name in ("font-family",):
         return value if re.fullmatch(r"[\w ,_-]+", value, flags=re.UNICODE) else None
     if name == "transform":
@@ -323,28 +278,10 @@ def _sanitize_attribute(
         return value if pattern.fullmatch(value.strip()) else None
     if name in ("stroke-dasharray",):
         return value if value == "none" or _NUMBER_LIST_RE.fullmatch(value.strip()) else None
-    if name in ("stroke-width", "stroke-dashoffset", "font-size", "letter-spacing", "word-spacing"):
+    if name in _STYLE_LENGTHS or name in _GEOMETRY_LENGTHS:
         return value if _LENGTH_RE.fullmatch(value.strip()) else None
-    if name in ("alignment-baseline",):
+    if name == "alignment-baseline":
         return value if re.fullmatch(r"[A-Za-z-]+", value) else None
-    if name in (
-        "x",
-        "y",
-        "x1",
-        "x2",
-        "y1",
-        "y2",
-        "cx",
-        "cy",
-        "r",
-        "rx",
-        "ry",
-        "width",
-        "height",
-        "dx",
-        "dy",
-    ):
-        return value if _LENGTH_RE.fullmatch(value.strip()) else None
     return None
 
 

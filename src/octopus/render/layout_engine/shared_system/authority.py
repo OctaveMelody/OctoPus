@@ -1,301 +1,231 @@
-"""Shared lyric-authority classification and base width reconciliation."""
+"""Resolve profile widths for shared rows after direct projection declines."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import replace
+from itertools import chain
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent, PageMetrics
-from ..grid.authority_grids import (
-    uses_one_authority_generated_terminal_cadence_grid,
-    uses_three_authority_dotted_generated_terminal_grid,
-    uses_two_authority_dotted_generated_terminal_grid,
-)
-from ..grid.shared_grid_policies import (
-    uses_dominant_primary_lyric_grid,
-    uses_four_beat_refinement_grid,
-    uses_primary_modified_ending_grid,
-    uses_primary_parallel_voice_denominator_grid,
-    uses_primary_spanning_hook_grid,
-)
+from ..grid.grid_policies import uses_parallel_second_ending_continuation_grid
 from ..grid.union_grid import project_union_duration_grid
-from ..hidden.hidden_streams import event_duration_fraction
+from ..intrinsic.builder import build_legacy_intrinsic_profile
+from ..intrinsic.widths import _inside_dsb_block
 from ..profile_widths import (
     merge_shared_onset_reserves,
     reconcile_parallel_repeat_ending_widths,
+    share_matching_measure_profile_widths,
     transfer_non_partitioned_terminal_reserves,
 )
 from ..profiles import LegacyIntrinsicProfile
-from ..rows.primary_projection import project_primary_profile_widths
-from ..rows.row_signatures import (
-    shared_measure_durations_match,
-    shared_row_rhythm_signature,
-)
-from ..rows.sparse_projection import (
-    project_sparse_hidden_measure_widths,
-)
+from ..reserves.interval_reserves import allocate_continuation_boundary_reserve
+from ..rows.refined_projection import project_refined_shared_measure_widths
+from ..rows.row_signatures import _ascii_dual_dsb, _spaced_slur
+from ..rows.sparse_onsets import align_sparse_compound_measure_onsets
+from ..rows.sparse_projection import project_sparse_hidden_measure_widths
 from ..shared_measure.reconciliation import reconcile_shared_measure_widths
+from ..shared_measure.slicing import row_barline_indices
 from ..streams import uses_compound_meter
-from .models import LyricTextByVoice
+from .models import LyricTextByVoice, SharedSystemAdmission, SharedSystemClassification
+from .profile_building import SharedRawProfiles
 
 
-@dataclass(frozen=True)
-class SharedAuthorityState:
-    profiles: list[LegacyIntrinsicProfile]
-    reconciled_widths: list[tuple[float, ...]]
-    visible_indices: list[int]
-    visible_voice_count: int
-    uses_primary_ascii_dual_verse_dsb_grid: bool
-    uses_primary_lyric_parallel_grid: bool
-    uses_multi_lyric_three_voice_grid: bool
-    uses_three_authority_dotted_grid: bool
-    uses_two_authority_dotted_grid: bool
-    uses_one_authority_terminal_grid: bool
-    uses_primary_modified_ending_grid: bool
-    uses_primary_spanning_hook_grid: bool
-    uses_primary_parallel_voice_denominator: bool
-    uses_four_beat_refinement_grid: bool
-    uses_dominant_primary_lyric_grid: bool
-    uses_lyricless_coarse_secondary_grid: bool
-
-
-def build_shared_authority_state(
+def resolve_profile_widths(
     rows: list[list[LayoutEvent]],
-    profiles: list[LegacyIntrinsicProfile],
-    *,
+    raw: SharedRawProfiles,
+    admission: SharedSystemAdmission,
+    classification: SharedSystemClassification,
     metrics: PageMetrics,
     left: float,
-    lyric_text_by_voice: LyricTextByVoice,
     primary_system_verse_count: int,
-    punctuation_indices_by_row: list[frozenset[int]],
-    terminal_punctuation_by_row: list[bool],
-    skip_indices_by_row: list[frozenset[int]],
-    skip_connector_indices_by_row: list[frozenset[int]],
-    uses_single_lyric_rhythm_grid: bool,
-    uses_shifted_voice_grid: bool,
-    uses_compact_four_voice_grid: bool,
-    uses_unequal_slot_duration_grid: bool,
-    uses_multi_voice_heterogeneous_authority_grid: bool,
-    preserve_compound_dual_verse_terminal_reserve: bool,
-) -> SharedAuthorityState:
-    """Build the shared authority state: which rows own the grid's widths.
-
-    Determines the visible (lyric-carrying) row indices and the per-row authority
-    assignments under each grid family flag (single-lyric-rhythm, shifted voice,
-    compact four-voice, unequal slot durations, heterogeneous authority). The
-    authority state decides which row's profile drives each shared column; every
-    branch is REF-decoded (see docs/rules/SVG_GEN_RULES.md for the policy record)."""
-    visible_indices = [
-        index
-        for index, row in enumerate(rows)
-        if any(
-            text
-            for item in row
-            for text in lyric_text_by_voice.get(row[0].voice, {}).get(
-                (item.event.span.start.line, item.event.index), ()
-            )
-        )
-    ]
+) -> tuple[list[LegacyIntrinsicProfile], list[tuple[float, ...]], bool]:
+    """Harmonize first, then resolve row authority before terminal and DSB transfers."""
+    profiles, reconciled = _initial_widths(rows, raw, admission, classification, metrics, left)
+    lyric_text_by_voice = admission.lyric_text_by_voice
+    visible_indices = raw.visible_indices
     uses_ascii_dsb = (
-        visible_indices == [0]
-        and primary_system_verse_count >= 2
-        and any("&dsb_a" in item.event.code for row in rows for item in row)
+        visible_indices == (0,)
+        and _ascii_dual_dsb(
+            chain.from_iterable(rows), primary_system_verse_count, lyric_text_by_voice
+        )
         and any(
             len(texts) >= 2 and any(texts[:-1]) and not texts[-1]
             for texts in lyric_text_by_voice.get(rows[0][0].voice, {}).values()
         )
-        and all(
-            character.isascii() or character.isspace()
-            for lyric_text in lyric_text_by_voice.values()
-            for texts in lyric_text.values()
-            for text in texts
-            for character in text
-        )
     )
     uses_primary_parallel = (
-        visible_indices == [0]
+        visible_indices == (0,)
         and len(rows) >= 2
-        and len({shared_row_rhythm_signature(row) for row in rows}) == 1
+        and classification.same_rhythm
         and (
             uses_compound_meter(metrics.time_sig)
             or uses_ascii_dsb
             or any(
-                "(" in item.event.code
-                and ")" in row[index + 1].event.code
-                and text.startswith("　")
-                for row in rows
-                for index, item in enumerate(row[:-1])
-                for text in lyric_text_by_voice.get(row[0].voice, {}).get(
-                    (item.event.span.start.line, item.event.index), ()
-                )
+                _spaced_slur((i.event for i in row), lyric_text_by_voice.get(row[0].voice, {}))
+                for row in rows if len(row) > 1
             )
         )
     )
-    uses_multi_lyric_three = (
-        len(rows) == 3
-        and len(visible_indices) >= 2
-        and shared_measure_durations_match(rows)
-    )
-    uses_three_dotted = uses_three_authority_dotted_generated_terminal_grid(
-        rows, visible_indices
-    )
-    uses_two_dotted = uses_two_authority_dotted_generated_terminal_grid(rows, visible_indices)
-    uses_one_terminal = uses_one_authority_generated_terminal_cadence_grid(
-        rows, visible_indices
+    # Only one source supplies shared steps. Terminal sharing leaves raw row widths intact.
+    selected = None
+    if uses_ascii_dsb:
+        selected = raw.profiles[0]
+    elif (index := classification.ascii_row) is not None:
+        selected = (
+            _bilingual_profile(rows[index], lyric_text_by_voice, metrics, left)
+            if len(rows) == 2 else replace(raw.profiles[index], terminal_width=18.0)
+        )
+    if selected is not None:
+        reconciled = [selected.interval_widths] * len(rows)
+        profiles = [_with_terminal(p, selected, selected.terminal_width) for p in profiles]
+    elif uses_primary_parallel:
+        reconciled = [profiles[0].interval_widths] * len(rows)
+    elif classification.uses_primary_compound_beat_grid and (
+        rows[0][0].event.kind == MusicTokenKind.HIDDEN_REST
+    ):
+        reconciled = align_sparse_compound_measure_onsets(rows, reconciled)
+    widths, profiles = _apply_dsb_ghost_substep_reserves(rows, profiles, reconciled)
+    if admission.uses_merged_four_row_grid and not raw.policy.uses_compact_four_voice_grid:
+        widths = project_refined_shared_measure_widths(rows, profiles, widths)
+    if uses_parallel_second_ending_continuation_grid(rows, visible_indices):
+        boundary = next(
+            i for row in rows for i, item in enumerate(row[:-1]) if "&dsb_a" in item.event.code
+        )
+        source, owner = widths[0], raw.profiles[0]
+        for i, profile in enumerate(profiles):
+            continuation = allocate_continuation_boundary_reserve(
+                source, boundary_index=boundary, terminal_reserve=profile.terminal_width
+            )
+            widths[i] = continuation.interval_widths
+            profiles[i] = _with_terminal(profile, owner, continuation.terminal_reserve)
+    return profiles, widths, uses_primary_parallel
+
+
+def _initial_widths(
+    rows: list[list[LayoutEvent]], raw: SharedRawProfiles, admission: SharedSystemAdmission,
+    classification: SharedSystemClassification, metrics: PageMetrics, left: float,
+) -> tuple[list[LegacyIntrinsicProfile], list[tuple[float, ...]]]:
+    """Merge onset reserves and project sparse measures before choosing lyric authority."""
+    visible_indices = raw.visible_indices
+    profiles = list(raw.profiles)
+    if admission.mixed_origin_four_voice_grid:
+        mixed = next(i for i, row in enumerate(rows) if row[0].x != left)
+        compact = build_legacy_intrinsic_profile(
+            rows[mixed], metrics=metrics, left=left, lyric_text_by_event={}
+        )
+        intervals = list(compact.interval_widths)
+        reserve = sum(profiles[mixed].interval_widths) - sum(intervals)
+        if intervals and reserve > 0:
+            intervals[-1] += reserve
+        profiles[mixed] = replace(compact, interval_widths=tuple(intervals))
+        shared = share_matching_measure_profile_widths(rows, profiles)
+        shared[mixed] = profiles[mixed]
+        profiles = shared
+    else:
+        profiles = share_matching_measure_profile_widths(rows, profiles)
+    multi_lyric_trio = (
+        len(rows) == 3 and len(visible_indices) >= 2 and classification.durations_match
     )
     uses_shifted_onset = (
-        len(rows) == 2
-        and left == 125.0
-        and visible_indices == [0, 1]
-        and shared_measure_durations_match(rows)
-        and len(
-            {
-                tuple(
-                    index
-                    for index, item in enumerate(row)
-                    if item.event.kind == MusicTokenKind.BARLINE
-                )
-                for row in rows
-            }
-        )
-        > 1
+        len(rows) == 2 and left == 125.0 and visible_indices == (0, 1)
+        and classification.durations_match
+        and row_barline_indices(rows[0]) != row_barline_indices(rows[1])
     )
-    uses_modified = uses_primary_modified_ending_grid(rows, visible_indices)
-    uses_spanning = uses_primary_spanning_hook_grid(rows, visible_indices)
-    uses_primary_denominator = uses_primary_parallel_voice_denominator_grid(
-        rows, visible_indices
-    )
-    uses_four_beat = uses_four_beat_refinement_grid(rows)
-    uses_dominant = uses_dominant_primary_lyric_grid(
-        rows, visible_indices, lyric_text_by_voice
-    )
-    if uses_spanning:
-        primary_widths = list(profiles[0].interval_widths)
-        final_bar_index = max(
-            (
-                index
-                for index, item in enumerate(rows[0][:-1])
-                if item.event.kind == MusicTokenKind.BARLINE
-            ),
-            default=0,
-        )
-        if primary_widths:
-            primary_widths[min(final_bar_index, len(primary_widths) - 1)] += 9.0
-        profiles[0] = replace(profiles[0], interval_widths=tuple(primary_widths))
-    if uses_multi_lyric_three:
+    if multi_lyric_trio or uses_shifted_onset:
         profiles = merge_shared_onset_reserves(
-            rows, profiles, matching_durations_only=uses_three_dotted
+            rows, profiles, matching_durations_only=uses_shifted_onset
         )
-    elif uses_shifted_onset:
-        profiles = merge_shared_onset_reserves(rows, profiles, matching_durations_only=True)
-    dominant_widths = project_primary_profile_widths(rows, profiles) if uses_dominant else None
+    # A single bar has no inter-bar slot. Keep the original interval count
+    # for the duration union, even when a dotted pair spans several notes.
+    single_bar_union = (
+        classification.uses_unequal_slot_duration_grid and len(row_barline_indices(rows[0])) == 1
+    )
     reconciled = (
-        dominant_widths
-        if dominant_widths is not None
-        else [profile.interval_widths for profile in profiles]
-        if uses_single_lyric_rhythm_grid
+        [profile.interval_widths for profile in profiles]
+        if single_bar_union
         else reconcile_shared_measure_widths(
             rows,
             profiles,
-            punctuation_indices_by_row=punctuation_indices_by_row,
-            terminal_punctuation_by_row=terminal_punctuation_by_row,
-            skip_indices_by_row=skip_indices_by_row,
-            skip_connector_indices_by_row=skip_connector_indices_by_row,
-            uses_shifted_voice_grid=uses_shifted_voice_grid,
-            uses_compact_four_voice_grid=uses_compact_four_voice_grid,
-            uses_primary_spanning_hook_grid=uses_spanning,
-            uses_primary_parallel_voice_denominator=uses_primary_denominator,
-            allows_partial_boundaries=uses_multi_lyric_three or uses_modified or uses_spanning,
+            punctuation_indices_by_row=list(raw.punctuation_indices_by_row),
+            terminal_punctuation_by_row=list(raw.terminal_punctuation_by_row),
+            skip_indices_by_row=list(raw.skip_indices_by_row),
+            skip_connector_indices_by_row=list(raw.skip_connector_indices_by_row),
+            uses_shifted_voice_grid=raw.policy.uses_shifted_voice_grid,
+            uses_compact_four_voice_grid=raw.policy.uses_compact_four_voice_grid,
+            allows_partial_boundaries=multi_lyric_trio,
             allows_shorter_measure_projection=len(rows) == 3 and left == 105.0,
         )
     )
 
-    if not preserve_compound_dual_verse_terminal_reserve:
-        profiles, reconciled = transfer_non_partitioned_terminal_reserves(
-            rows, profiles, reconciled
-        )
+    profiles, reconciled = transfer_non_partitioned_terminal_reserves(rows, profiles, reconciled)
     reconciled = project_sparse_hidden_measure_widths(rows, reconciled)
-    if uses_unequal_slot_duration_grid:
+    if classification.uses_unequal_slot_duration_grid:
         reconciled = project_union_duration_grid(rows, profiles, reconciled)
-    if uses_multi_voice_heterogeneous_authority_grid:
-        _transfer_heterogeneous_terminal_tie(rows, reconciled, visible_indices)
     reconciled = reconcile_parallel_repeat_ending_widths(
         rows, reconciled, visible_lyric_profile_indices=visible_indices
     )
-    return SharedAuthorityState(
-        profiles=profiles,
-        reconciled_widths=reconciled,
-        visible_indices=visible_indices,
-        visible_voice_count=len(visible_indices),
-        uses_primary_ascii_dual_verse_dsb_grid=uses_ascii_dsb,
-        uses_primary_lyric_parallel_grid=uses_primary_parallel,
-        uses_multi_lyric_three_voice_grid=uses_multi_lyric_three,
-        uses_three_authority_dotted_grid=uses_three_dotted,
-        uses_two_authority_dotted_grid=uses_two_dotted,
-        uses_one_authority_terminal_grid=uses_one_terminal,
-        uses_primary_modified_ending_grid=uses_modified,
-        uses_primary_spanning_hook_grid=uses_spanning,
-        uses_primary_parallel_voice_denominator=uses_primary_denominator,
-        uses_four_beat_refinement_grid=uses_four_beat,
-        uses_dominant_primary_lyric_grid=uses_dominant,
-        uses_lyricless_coarse_secondary_grid=uses_dominant and not visible_indices,
-    )
+    return profiles, reconciled
 
 
-def _transfer_heterogeneous_terminal_tie(
+def _bilingual_profile(
+    row: list[LayoutEvent], lyrics: LyricTextByVoice, metrics: PageMetrics, left: float
+) -> LegacyIntrinsicProfile:
+    def profile(compact: bool) -> LegacyIntrinsicProfile:
+        return build_legacy_intrinsic_profile(
+            row, metrics=metrics, left=left, lyric_text_by_event=dict(lyrics.get(row[0].voice, {})),
+            compact_latin_bilingual=compact,
+        )
+
+    compact, full = profile(True), profile(False)
+    widths = list(compact.interval_widths)
+    first_bar = row_barline_indices(row)[0]
+    for i, item in enumerate(row[:len(widths)]):
+        if i + 1 == first_bar:
+            widths[i] = max(widths[i], full.interval_widths[i])
+        if "&dsb_a" in item.event.code:
+            widths[i] += 14.4
+    adjustment = compact.denominator_adjustment
+    if (
+        len(row) >= 3 and row[-2].event.kind == MusicTokenKind.HIDDEN_REST
+        and row[-2].event.index < 0 and row[-1].block == "dsb-tail"
+    ):
+        widths[-1] = min(widths[-1], 18.0)
+        adjustment -= compact.terminal_width
+    return replace(compact, interval_widths=tuple(widths), denominator_adjustment=adjustment)
+
+
+def _with_terminal(
+    profile: LegacyIntrinsicProfile, owner: LegacyIntrinsicProfile, terminal: float,
+) -> LegacyIntrinsicProfile:
+    """Share the final bar and adjustment, preserving each row's raw widths."""
+    return replace(profile, terminal_width=terminal, final_bar_width=owner.final_bar_width,
+                   denominator_adjustment=owner.denominator_adjustment)
+
+
+def _apply_dsb_ghost_substep_reserves(
     rows: list[list[LayoutEvent]],
-    reconciled: list[tuple[float, ...]],
-    visible_indices: list[int],
-) -> None:
-    authority_index = visible_indices[0]
-    authority_row = rows[authority_index]
-    authority_bars = [
-        index
-        for index, item in enumerate(authority_row)
-        if item.event.kind == MusicTokenKind.BARLINE
-    ]
-    if len(authority_bars) < 2:
-        return
-    authority_start, authority_end = authority_bars[-2] + 1, authority_bars[-1]
-    authority_ties = [
-        index
-        for index in range(authority_start, authority_end - 1)
-        if "(" in authority_row[index].event.code
-        and ")" in authority_row[index + 1].event.code
-    ]
-    for voice_index, row in enumerate(rows):
-        if voice_index == authority_index:
-            continue
-        bars = [
-            index
-            for index, item in enumerate(row)
-            if item.event.kind == MusicTokenKind.BARLINE
-        ]
-        if len(bars) < 2:
-            continue
-        for index in range(bars[-2] + 1, bars[-1] - 1):
-            if "(" not in row[index].event.code or ")" not in row[index + 1].event.code:
-                continue
-            authority_tie = next(
-                (
-                    candidate
-                    for candidate in authority_ties
-                    if event_duration_fraction(authority_row[candidate].event)
-                    < event_duration_fraction(row[index].event)
-                    and event_duration_fraction(authority_row[candidate + 1].event)
-                    == event_duration_fraction(row[index + 1].event)
-                ),
-                None,
+    profiles: list[LegacyIntrinsicProfile],
+    reconciled_widths: list[tuple[float, ...]],
+) -> tuple[list[tuple[float, ...]], list[LegacyIntrinsicProfile]]:
+    """Cap the DSB ghost step at 18 and carry its excess to preserve scale."""
+    for row_index, row in enumerate(rows):
+        widths = list(reconciled_widths[row_index])
+        carry = 0.0
+        for index in range(min(len(widths), len(row) - 2)):
+            next_item = row[index + 1]
+            if (
+                next_item.event.kind == MusicTokenKind.HIDDEN_REST
+                and next_item.event.index < 0
+                and _inside_dsb_block(row, index + 1)
+            ):
+                delta = widths[index] - 18.0
+                if delta > 0.0:
+                    widths[index] = 18.0
+                    carry += delta
+        if carry > 0.0:
+            reconciled_widths[row_index] = tuple(widths)
+            profiles[row_index] = replace(
+                profiles[row_index],
+                denominator_adjustment=profiles[row_index].denominator_adjustment + carry,
             )
-            if authority_tie is None:
-                continue
-            reserve = reconciled[authority_index][authority_tie - 1]
-            adjusted = list(reconciled[voice_index])
-            if reserve > 0 and adjusted[index] >= reserve:
-                adjusted[index] -= reserve
-                adjusted[index + 1] += reserve
-                reconciled[voice_index] = tuple(adjusted)
-            break
-
-
-__all__ = ["SharedAuthorityState", "build_shared_authority_state"]
+    return reconciled_widths, profiles

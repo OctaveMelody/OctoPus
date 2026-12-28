@@ -9,6 +9,7 @@ from fractions import Fraction
 from statistics import median
 
 from octopus.model import normalize_code
+from octopus.notation import meter_parts, meter_quarter_beats, written_duration
 from octopus.parser import parse_code
 from octopus.parser.ast import HeaderLine, MusicLine, MusicToken, MusicTokenKind
 from octopus.render.core.layout_types import LayoutPage
@@ -40,7 +41,7 @@ class _Measure:
     def expected(self) -> Fraction | None:
         if self.meter is None or self.meter[1] <= 0:
             return None
-        return Fraction(self.meter[0] * 4, self.meter[1])
+        return meter_quarter_beats(self.meter[0], self.meter[1])
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,16 +263,17 @@ def _meter(value: str) -> tuple[int, int] | None:
     match = re.fullmatch(r"\s*(\d{1,2})\s*/\s*(\d{1,2})\s*", value)
     if match is None:
         return None
-    numerator, denominator = (int(part) for part in match.groups())
-    return (numerator, denominator) if numerator > 0 and denominator > 0 else None
+    return meter_parts(
+        match.group(1),
+        match.group(2),
+        max_digits=2,
+        require_positive=True,
+    )
 
 
 def _token_duration(token: MusicToken) -> Fraction | None:
     if token.kind in {MusicTokenKind.NOTE, MusicTokenKind.REST, MusicTokenKind.RHYTHM_NOTE}:
-        return Fraction(
-            2 ** (token.duration_dots + 1) - 1,
-            2 ** (token.duration_slashes + token.duration_dots),
-        )
+        return written_duration(token.duration_dots, token.duration_slashes)
     if token.kind == MusicTokenKind.EXTENSION:
         return Fraction(max(token.raw.count("-"), 1))
     return None
@@ -348,9 +350,12 @@ def _line_measures(
         if token.kind == MusicTokenKind.ANNOTATION:
             match = _TEMP_METER.search(token.raw)
             if match is not None:
-                meter = (int(match.group(1)), int(match.group(2)))
-                if meter[0] <= 0 or meter[1] <= 0:
-                    meter = None
+                meter = meter_parts(
+                    match.group(1),
+                    match.group(2),
+                    max_digits=2,
+                    require_positive=True,
+                )
                 meter_for_measure = meter
             continue
         if token.kind == MusicTokenKind.GRACE_GROUP:

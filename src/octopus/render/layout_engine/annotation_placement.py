@@ -12,9 +12,8 @@ Reference behavior, verified across the corpus:
 
 from __future__ import annotations
 
-import unicodedata
-
 from ..core.layout_types import LayoutEvent, LayoutLyric, LayoutPage
+from ..core.lyric_text import display_cells
 
 
 def annotation_text(raw: str) -> str:
@@ -24,13 +23,7 @@ def annotation_text(raw: str) -> str:
 
 def syllable_width(text: str, lyric_size: int) -> float:
     """Reference text width: full-width chars = lyric size, others half."""
-    width = 0.0
-    for character in text:
-        if unicodedata.east_asian_width(character) in {"W", "F"}:
-            width += lyric_size
-        else:
-            width += lyric_size / 2
-    return width
+    return lyric_size * display_cells(text) / 2
 
 
 def fixup_annotation_x(

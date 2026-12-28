@@ -1,88 +1,66 @@
-"""Shared constants and helpers for the DSB union note-group column grid.
+"""Beat-onset columns for trailing DSB blocks and hidden-row measure grouping.
 
-The trailing (block runs to the row's final barline) and mid-row (block ends
-earlier) shapes both lay their systems on a union of beat-onset columns; this
-module holds the width units, event-kind sets, small step helpers, and the
-OnsetMaxTracker accumulator they share.
-
-DSB policy index (item 50 — where to look when DSB behavior needs rework):
-
-Foundation
-  dsb_union_common      width units, event-kind sets, step helpers, OnsetMaxTracker
-  dsb_gap_reserves      barline-gap widening for every row of a system that contains
-                        a {dsb} block (imported by nearly all other passes)
-
-Shape-specific width passes (one REF-decoded shape each)
-  dsb_trailing_widths   block runs anchor → final barline
-  dsb_midrow_steps      mid-row step measurement (feeds the widths pass)
-  dsb_midrow_widths     block closes before the final barline
-  dsb_multiblock_rows   multi-block systems: row/measure splitting + continuation stacks
-  dsb_multiblock_widths multi-block shared measure-column grid (+ hook_grid_rejected gate)
-
-Continuation layer (visible rows around a voice's {dsb} block)
-  dsb_continuation_widths shared beat-onset column grid for the visible rows
-  dsb_continuation_snap   ghosts block content spanning the final barline; snaps columns
-
-Call order in projection: trailing-dsb sustain reserve → gap reserves →
-``compute_dsb_continuation_widths`` (dispatches to the trailing / mid-row / multi-block
-shape passes above) → ``hook_grid_rejected`` gate (multi-block hook anchor check; a
-divergent offset keeps legacy widths) → … → ``snap_dsb_continuation_columns``. Each
-module's docstring cites its oracle probe record.
+After the gap reserves, dsb_continuation_widths tries the trailing grid first.
+The multi-block grid splits rows into measures separately and checks the hook
+anchor before projection.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from fractions import Fraction
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
+from ...core.layout_widths import (
+    INTRINSIC_BAR_GAP,
+    INTRINSIC_LONG_STEP,
+    INTRINSIC_PLAIN_STEP,
+    INTRINSIC_SHORT_STEP,
+)
+from ..grid.grid_policies import split_measures as _measure_groups
+from ..hidden.hidden_streams import event_duration_fraction
 
-_INTEGER_STEP = 27.0
-_SUBSTEP = 18.0
+_INTEGER_STEP = INTRINSIC_PLAIN_STEP
+_SUBSTEP = INTRINSIC_SHORT_STEP
 _ACCIDENTAL_UNIT = 3.6
 _DOT_SPAN_EXTRA = 9.0
-_STEP_OUT_BY_DURATION = {Fraction(3, 4): 27.0, Fraction(3, 2): 36.0}
-_TERMINAL_GAP = 25.2
-_LEADING_GAP = 25.2
+_STEP_OUT_BY_DURATION = {Fraction(3, 4): INTRINSIC_PLAIN_STEP, Fraction(3, 2): INTRINSIC_LONG_STEP}
+_TERMINAL_GAP = INTRINSIC_BAR_GAP
+_LEADING_GAP = INTRINSIC_BAR_GAP
 _DSB_ZONE_GAP = 39.6
-_DENOMINATOR_EXTRA = 18.0
+_DENOMINATOR_EXTRA = INTRINSIC_SHORT_STEP
 
-_CHAIN_KINDS = frozenset(
-    {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE, MusicTokenKind.REST}
-)
+_CHAIN_KINDS = frozenset({MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE, MusicTokenKind.REST})
 _PLACED_KINDS = _CHAIN_KINDS | frozenset({MusicTokenKind.EXTENSION})
 
 
-
-@dataclass(slots=True)
-class OnsetMaxTracker:
-    """Per-onset max accumulator for the DSB union column grid.
-
-    Shared by the mid-row and trailing width passes: each onset's note
-    candidates are recorded with their direct/binding flags, and the three
-    maxima plus the candidate list feed the column decision.
-    """
-
-    candidates: list[float] = field(default_factory=list)
-    direct_max: float | None = None
-    bound_max: float | None = None
-    non_direct_max: float | None = None
-
-    def note(self, candidate: float, *, direct: bool = False, binding: bool = False) -> None:
-        self.candidates.append(candidate)
-        if direct:
-            self.direct_max = (
-                candidate if self.direct_max is None else max(self.direct_max, candidate)
-            )
-        else:
-            self.non_direct_max = (
-                candidate
-                if self.non_direct_max is None
-                else max(self.non_direct_max, candidate)
-            )
-        if binding:
-            self.bound_max = candidate if self.bound_max is None else max(self.bound_max, candidate)
+def _zone_columns(
+    rows: list[list[LayoutEvent]],
+    segments: list[list[list[int]]],
+    ordinal: int,
+) -> dict[Fraction, list[tuple[int, int, LayoutEvent]]] | None:
+    """Index one zone by exact beat, preserving each row and source event index."""
+    placed: dict[Fraction, list[tuple[int, int, LayoutEvent]]] = {}
+    totals: set[Fraction] = set()
+    for voice, row in enumerate(rows):
+        indices = segments[voice][ordinal]
+        if not indices:
+            return None
+        beat = Fraction()
+        for index in indices:
+            item = row[index]
+            if item.event.kind not in _PLACED_KINDS:
+                return None
+            placed.setdefault(beat, []).append((voice, index, item))
+            beat += event_duration_fraction(item.event)
+        totals.add(beat)
+    # Every beat needs a non-extension owner and all rows must finish together.
+    if len(totals) != 1 or any(
+        not any(item.event.kind in _CHAIN_KINDS for _, _, item in column)
+        for column in placed.values()
+    ):
+        return None
+    return placed or None
 
 
 def _base_step(onset: Fraction) -> float:
@@ -91,19 +69,6 @@ def _base_step(onset: Fraction) -> float:
 
 def _is_pair(code: str | None) -> bool:
     return code is not None and ("(" in code or ")" in code)
-
-
-def _measure_groups(items: list[LayoutEvent]) -> list[list[LayoutEvent]]:
-    groups: list[list[LayoutEvent]] = []
-    current: list[LayoutEvent] = []
-    for item in items:
-        current.append(item)
-        if item.event.kind == MusicTokenKind.BARLINE:
-            groups.append(current)
-            current = []
-    if current:
-        groups.append(current)
-    return groups
 
 
 def _ceiling_slot_after(slots: list[float], previous_x: float, ideal: float) -> float:

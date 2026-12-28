@@ -12,7 +12,6 @@ from dataclasses import dataclass, field
 from octopus.normalization.types import (
     LyricLineModel,
     MusicEvent,
-    SystemModel,
     UnresolvedSpanState,
     VoiceModel,
 )
@@ -361,24 +360,3 @@ class _SyntheticIndexAllocator:
         index = self.next_index
         self.next_index -= 1
         return index
-
-
-@dataclass
-class _SystemLayoutState:
-    current_y: float
-    max_voice_y: float
-    voice_spacing: float
-    system_rows: int
-    system_line_start: int
-    system_event_start: int
-    system_tail_height: float
-    right: float
-    system_note_start_x: float
-    available_width: float
-    next_system: SystemModel | None
-    visible_events_by_voice: dict[int, list[MusicEvent]]
-    source_line_offsets: dict[int, int]
-    source_line_y_offsets: dict[int, float]
-    shared_lyric_text_by_voice: dict[int, dict[tuple[int, int], tuple[str, ...]]]
-    shared_lyric_gap_by_voice: dict[int, dict[tuple[int, int], int]]
-    shared_grace_raw_by_voice: dict[int, dict[int, str]]
