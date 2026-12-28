@@ -13,6 +13,7 @@ from octopus.normalization.types import MusicEvent, SemanticConstruct
 from octopus.parser.ast import MusicTokenKind
 from octopus.parser.source import SourceSpan
 from octopus.render.core.layout_types import LayoutEvent, _SyntheticIndexAllocator
+from octopus.render.core.roles import construct_ids_for_role, has_construct_role
 from octopus.render.layout_engine.streams import split_events_into_measures
 from octopus.render.layout_engine.visibility import (
     is_bz_placeholder_event,
@@ -278,13 +279,6 @@ def event_duration_fraction(event: MusicEvent) -> Fraction:
     return Fraction(str(event.time or 0))
 
 
-def _slurs(item: LayoutEvent, endpoint: str) -> set[str]:
-    return {
-        role.rsplit(":", 1)[0] for role in item.event.construct_roles
-        if ":slur:" in role and role.endswith(f":{endpoint}")
-    }
-
-
 def hidden_dsb_stream_groups(
     hidden_measure: list[LayoutEvent],
     *,
@@ -299,9 +293,9 @@ def hidden_dsb_stream_groups(
         duration = event_duration_fraction(item.event)
         if group:
             elapsed = onset - group_onset
-            tied = elapsed + duration <= 1 and not _slurs(group[-1], "start").isdisjoint(
-                _slurs(item, "end")
-            )
+            tied = elapsed + duration <= 1 and not construct_ids_for_role(
+                group[-1].event, "slur", "start"
+            ).isdisjoint(construct_ids_for_role(item.event, "slur", "end"))
             if not tied and (elapsed >= group_unit or starts_slur_group(item) or duration >= 1):
                 groups.append(HiddenDsbStreamGroup(group_onset, tuple(group)))
                 group.clear()
@@ -314,7 +308,7 @@ def hidden_dsb_stream_groups(
 
 
 def starts_slur_group(item: LayoutEvent) -> bool:
-    return bool(_slurs(item, "start"))
+    return has_construct_role(item.event, "slur", "start")
 
 
 def _takes_onset(item: LayoutEvent) -> bool:

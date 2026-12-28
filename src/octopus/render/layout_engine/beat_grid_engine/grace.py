@@ -7,6 +7,7 @@ from fractions import Fraction
 
 from octopus.normalization.types import MusicEvent
 from octopus.parser.ast import MusicTokenKind
+from octopus.render.core.roles import has_construct_role
 from octopus.render.layout_engine.beat_grid_engine.spacing import duration_fraction
 from octopus.render.layout_engine.beat_grid_engine.types import (
     GridEventKey,
@@ -104,14 +105,8 @@ def grace_expires_in_host_voice(event: MusicEvent) -> bool:
         event.octave < 0
         and event.duration_dots > 0
         and event.duration_slashes == 1
-        and any(
-            ":slur:" in role and role.endswith(":start")
-            for role in event.construct_roles
-        )
-        and any(
-            ":modifier:" in role and role.endswith(":host")
-            for role in event.construct_roles
-        )
+        and has_construct_role(event, "slur", "start")
+        and has_construct_role(event, "modifier", "host")
     )
 
 

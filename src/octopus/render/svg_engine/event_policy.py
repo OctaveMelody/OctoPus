@@ -7,6 +7,8 @@ from octopus.render.core.glyphs import event_to_glyph_id
 from octopus.render.core.layout_types import LayoutEvent, LayoutPage
 
 from ...parser.ast import MusicTokenKind
+from ..core.roles import construct_ids_for_role, has_construct_role
+from ..core.roles import hidden_slur_opener as _hidden_slur_opener
 
 _DSB = {"dsb-hidden", "dsb-hidden-tail"}
 _PITCHES = {MusicTokenKind.NOTE, MusicTokenKind.REST, MusicTokenKind.RHYTHM_NOTE}
@@ -204,14 +206,6 @@ def is_dotted_overlapping_tie_continuation(item: LayoutEvent) -> bool:
     return event.duration_dots > 0 and len(construct_ids_for_role(event, "tie", "inside")) >= 2
 
 
-def construct_ids_for_role(event: MusicEvent, kind: str, role: str) -> set[str]:
-    return {
-        value.rsplit(":", 1)[0]
-        for value in event.construct_roles
-        if f":{kind}:" in value and value.endswith(f":{role}")
-    }
-
-
 def previous_visible_musical_by_layout_event(
     layout: LayoutPage,
 ) -> dict[int, LayoutEvent | None]:
@@ -225,10 +219,6 @@ def previous_visible_musical_by_layout_event(
         if item.event.kind in _PITCHES:
             previous_by_voice[item.voice] = item
     return result
-
-
-def has_construct_role(event: MusicEvent, kind: str, role: str) -> bool:
-    return any(f":{kind}:" in part and part.endswith(f":{role}") for part in event.construct_roles)
 
 
 def event_glyph_id(layout: LayoutPage, item: LayoutEvent) -> str | None:
@@ -275,18 +265,8 @@ def event_render_code(layout: LayoutPage, item: LayoutEvent) -> str:
 def is_suppressed_dsb_hidden_slur_rest(layout: LayoutPage, item: LayoutEvent) -> bool:
     if item.block != "dsb-hidden" or item.event.kind != MusicTokenKind.HIDDEN_REST:
         return False
-    if not item.event.code.startswith("8"):
-        return False
-    next_item = _hidden_neighbor(layout, item, 1)
-    return (
-        next_item is not None
-        and next_item.event.kind == MusicTokenKind.NOTE
-        and (
-            has_construct_role(item.event, "slur", "start")
-            or has_construct_role(next_item.event, "slur", "start")
-            or "(" in next_item.event.code
-        )
-    )
+    following = _hidden_neighbor(layout, item, 1)
+    return following is not None and _hidden_slur_opener(item.event, following.event)
 
 
 def _hidden_neighbor(layout: LayoutPage, item: LayoutEvent, direction: int) -> LayoutEvent | None:

@@ -51,22 +51,21 @@ def majority_partition(rows: Rows, lyrics: VoiceLyrics) -> BeatShape | None:
     return four_voice_majority_beat_shape([[i.event for i in row] for row in rows])
 
 
-def _swap_signature(
-    rows: Rows, lyrics: Sequence[bool], *, both_sing: bool = False, measures: int, extra: int
-) -> tuple[tuple[Fraction, ...], tuple[Fraction, ...], tuple[int, ...]] | None:
-    """Compare per-measure durations and timed event counts for distinct sources."""
+def _swap_deltas(
+    rows: Rows, lyrics: Sequence[bool], *, measures: int, extra: int,
+    terminal_gap: Fraction | None = None, target: tuple[int | Fraction, ...] = (),
+) -> tuple[int, ...]:
+    """Check shared measure timing and return signed timed-event count differences."""
     if (
-        len(rows) != 2
-        or tuple(lyrics) != (True, both_sing)
+        len(rows) != 2 or tuple(lyrics) != (True, terminal_gap is not None)
         or any(not row or row[-1].event.kind != MusicTokenKind.BARLINE for row in rows)
-        or rows[0][0].voice == rows[1][0].voice
-        or abs(len(rows[0]) - len(rows[1])) != extra
+        or rows[0][0].voice == rows[1][0].voice or abs(len(rows[0]) - len(rows[1])) != extra
         or any(i.block is not None for row in rows for i in row)
     ):
-        return None
+        return ()
     left, right = map(split_measures, rows)
     if len(left) != measures or len(right) != measures:
-        return None
+        return ()
 
     def beats(measure: list[LayoutEvent]) -> Fraction:
         return sum((event_duration_fraction(i.event) for i in measure), Fraction())
@@ -74,53 +73,45 @@ def _swap_signature(
     def count(measure: list[LayoutEvent]) -> int:
         return sum(i.event.kind in TIMED_KINDS for i in measure)
 
-    deltas = tuple(count(a) - count(b) for a, b in zip(left, right, strict=True))
-    return tuple(map(beats, left)), tuple(map(beats, right)), deltas
+    a, b = tuple(map(beats, left)), tuple(map(beats, right))
+    if terminal_gap is not None:
+        if a[:-1] != b[:-1] or abs(a[-1] - b[-1]) != terminal_gap:
+            return ()
+    elif a != b:
+        return ()
+    if target and a != target:
+        return ()
+    return tuple(count(x) - count(y) for x, y in zip(left, right, strict=True))
 
 
 def uses_two_voice_terminal_duration_swap_grid(
     rows: Rows, visible_lyric_rows: Sequence[bool]
 ) -> bool:
     """Two singing voices exchange one event and end half a beat apart."""
-    signature = _swap_signature(rows, visible_lyric_rows, both_sing=True, measures=4, extra=0)
-    if signature is None:
-        return False
-    a, b, deltas = signature
-    return (
-        a[:-1] == b[:-1]
-        and abs(a[-1] - b[-1]) == Fraction(1, 2)
-        and deltas[:2] == (0, 0)
-        and sorted(deltas[2:]) == [-1, 1]
+    delta = _swap_deltas(
+        rows, visible_lyric_rows, measures=4, extra=0, terminal_gap=Fraction(1, 2)
     )
+    return delta[:2] == (0, 0) and sorted(delta[2:]) == [-1, 1]
 
 
 def uses_two_voice_single_lyric_event_swap_grid(
     rows: Rows, visible_lyric_rows: Sequence[bool]
 ) -> bool:
     """One extra event in one measure with no change in duration."""
-    signature = _swap_signature(rows, visible_lyric_rows, measures=6, extra=1)
-    if signature is None:
-        return False
-    a, b, deltas = signature
-    return a == b and sum(map(abs, deltas)) == 1
+    delta = _swap_deltas(rows, visible_lyric_rows, measures=6, extra=1)
+    return sum(map(abs, delta)) == 1
 
 
 def uses_two_voice_four_measure_compound_event_swap_grid(
     rows: Rows, visible_lyric_rows: Sequence[bool]
 ) -> bool:
     """Keep the sparse row's barline and the primary row's compound reserves."""
-    signature = _swap_signature(rows, visible_lyric_rows, measures=4, extra=2)
-    if signature is None or any(
+    delta = _swap_deltas(
+        rows, visible_lyric_rows, measures=4, extra=2, target=(3, Fraction(9, 2)) * 2
+    )
+    return sorted(map(abs, delta)) == [0, 0, 0, 2] and not any(
         i.event.kind == MusicTokenKind.HIDDEN_REST for row in rows for i in row
-    ):
-        return False
-    a, b, deltas = signature
-    return a == b == (3, Fraction(9, 2), 3, Fraction(9, 2)) and sorted(map(abs, deltas)) == [
-        0,
-        0,
-        0,
-        2,
-    ]
+    )
 
 
 def synthetic_hidden_rest_pre_barline_release_index(

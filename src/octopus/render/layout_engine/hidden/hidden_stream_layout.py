@@ -9,6 +9,7 @@ from octopus.normalization.types import MusicEvent, SemanticConstruct, SystemMod
 from octopus.parser.ast import MusicTokenKind
 from octopus.render.core.layout_types import LayoutEvent, PageMetrics
 from octopus.render.core.layout_widths import NOTE_WIDTH, event_duration_weight
+from octopus.render.core.roles import hidden_slur_opener
 from octopus.render.layout_engine.constructs import first_barline_after as _first_barline_after
 from octopus.render.layout_engine.intrinsic.builder import build_legacy_intrinsic_profile
 from octopus.render.layout_engine.rows.row_projection import duration_positions
@@ -16,7 +17,7 @@ from octopus.render.layout_engine.spacing.system_spacing import DSB_INCOMING_CLE
 from octopus.render.layout_engine.streams import dsb_stream_beat_unit, split_events_into_measures
 
 from .bz_layout import layout_bz_events
-from .hidden_streams import align_dsb_measure, block_events, outer_bz_constructs, starts_slur_group
+from .hidden_streams import align_dsb_measure, block_events, outer_bz_constructs
 from .leading_dsb import (
     is_leading_dsb_construct,
     layout_leading_dsb_events,
@@ -267,7 +268,7 @@ def _justify_hidden_measure(
     """Project a hidden measure, excluding a suppressed leading sentinel."""
 
     natural_width = items[-1].x - items[0].x
-    if _has_suppressed_leading_sentinel(items):
+    if len(items) >= 4 and hidden_slur_opener(items[0].event, items[1].event):
         profile = build_legacy_intrinsic_profile(
             items, metrics=metrics, left=left, lyric_text_by_event={}
         )
@@ -296,17 +297,6 @@ def _upper_row(
                     block="dsb-hidden")
         for e in events
     ]
-
-
-def _has_suppressed_leading_sentinel(items: list[LayoutEvent]) -> bool:
-    if len(items) < 4:
-        return False
-    first, second = items[:2]
-    return (
-        first.event.kind == MusicTokenKind.HIDDEN_REST and first.event.code.startswith("8")
-        and second.event.kind == MusicTokenKind.NOTE
-        and (starts_slur_group(first) or starts_slur_group(second) or "(" in second.event.code)
-    )
 
 
 def _after_block(item: LayoutEvent, construct: SemanticConstruct) -> bool:

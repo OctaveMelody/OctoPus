@@ -58,17 +58,14 @@ def _late_construct_stream(layout: LayoutPage) -> list[_RenderedConstruct]:
         for c in late_constructs(resolve_nested_slur_lanes(layout))
     ]
     labels = layout.source_voice_by_line
-    eligible = all(
-        _source_voice_replay_topology_is_eligible(layout, construct, elements)
-        for construct, elements in rendered
-    )
-    source_voices = {
-        labels.get(construct.start.event.span.start.line)
-        for construct, _ in rendered
-        if not _construct_is_dsb_owned(construct)
-    }
     # Only fully mapped polyphony can distinguish Q0 from Q1 and ignore visual row order.
-    by_source = eligible and len(source_voices) >= 2
+    source_voices = {
+        labels.get(c.start.event.span.start.line) for c, _ in rendered
+        if not _construct_is_dsb_owned(c)
+    }
+    by_source = len(source_voices) >= 2 and all(
+        _source_voice_replay_topology_is_eligible(layout, c, elements) for c, elements in rendered
+    )
 
     hidden = {id(event) for event in layout.hidden_events}
     groups: dict[int, list[_RenderedConstruct]] = {}
@@ -110,31 +107,23 @@ def _source_voice_replay_topology_is_eligible(
 ) -> bool:
     """Return whether a late slur has the verified page-local topology."""
     start, end = construct.start, construct.end
+    src = start.event.span.start.line
+    if src not in layout.source_voice_by_line or (start.voice, start.line) != (end.voice, end.line):
+        return False
+    if any(
+        e is not None and (e.page_index != start.page_index or e.event.span.start.line != src)
+        for e in (end, construct.logical_start, construct.logical_end)
+    ):
+        return False
     if construct.kind == "tuplet":
-        if not (
+        return (
             len(elements) == 2 and elements[0].tag == "path" and elements[1].tag == "use"
             and _href(elements[1]).startswith("#lianyin_shuzi_")
-        ):
-            return False
-    elif construct.kind == "slur" and construct.source_kind in {"tie", "slur"}:
-        if not (
-            _construct_elements_are_slur_paths(elements)
-            or _construct_elements_are_endpoint_slurs(elements)
-        ):
-            return False
-    else:
-        return False
-    if (start.page_index, start.voice, start.line) != (end.page_index, end.voice, end.line):
-        return False
-    if start.event.span.start.line != end.event.span.start.line:
-        return False
-    if start.event.span.start.line not in layout.source_voice_by_line:
-        return False
-    return all(
-        logical is None
-        or (logical.page_index, logical.event.span.start.line)
-        == (start.page_index, start.event.span.start.line)
-        for logical in (construct.logical_start, construct.logical_end)
+        )
+    return (
+        construct.kind == "slur" and construct.source_kind in {"tie", "slur"}
+        and (_construct_elements_are_slur_paths(elements)
+             or _construct_elements_are_endpoint_slurs(elements))
     )
 
 

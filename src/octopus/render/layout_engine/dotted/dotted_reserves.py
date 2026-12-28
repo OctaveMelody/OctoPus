@@ -8,6 +8,7 @@ from itertools import pairwise
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON, LayoutEvent
+from ...core.roles import construct_ids_for_role, has_construct_role
 from ..hidden.hidden_streams import event_duration_fraction
 from ..keys import SourceEventKey, resolve_source_event_key_indices, source_event_key
 from ..profiles import LegacyIntrinsicProfile
@@ -24,15 +25,11 @@ def single_source_line(row: Sequence[LayoutEvent]) -> bool:
 
 
 def tie_role_ids(item: LayoutEvent, position: str) -> frozenset[str]:
-    return frozenset(
-        role.rsplit(":", 1)[0]
-        for role in item.event.construct_roles
-        if ":tie:" in role and role.endswith(":" + position)
-    )
+    return frozenset(construct_ids_for_role(item.event, "tie", position))
 
 
 def has_tie_role(item: LayoutEvent, position: str) -> bool:
-    return bool(tie_role_ids(item, position))
+    return has_construct_role(item.event, "tie", position)
 
 
 def _leading_dotted_tie_owner(
