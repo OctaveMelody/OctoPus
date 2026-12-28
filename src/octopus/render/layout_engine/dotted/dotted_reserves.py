@@ -35,18 +35,32 @@ def has_tie_role(item: LayoutEvent, position: str) -> bool:
     return bool(tie_role_ids(item, position))
 
 
+def _leading_dotted_tie_owner(
+    row: Sequence[LayoutEvent], time_sig: str, *, shared: bool,
+) -> int | None:
+    """Find the tied dotted note on the opening beat, independent of later meters."""
+    if first_meter(time_sig) != (4, 4):
+        return None
+    bars = row_barline_indices(row)
+    stop = next(iter(bars), len(row))
+    if not stop or (shared and len(bars) < 4):
+        return None
+    opening = next(pairwise(timed_intervals(row, slice(0, stop))), None)
+    if opening is None:
+        return None
+    (_, onset, _), (_, end, owner) = opening
+    if onset != Fraction(1, 4) or end != 1 or owner + 1 >= stop:
+        return None
+    continuation = row[owner + 1]
+    if shared and event_duration_fraction(continuation.event) != Fraction(1, 2):
+        return None
+    return owner if tie_role_ids(row[owner], "start") & tie_role_ids(continuation, "end") else None
+
+
 def leading_dotted_tie(
     row: Sequence[LayoutEvent], time_sig: str, *, shared: bool = False,
 ) -> bool:
-    prefix = row[:3]
-    return (
-        first_meter(time_sig) == (4, 4)
-        and len(prefix) == 3 and event_duration_fraction(prefix[0].event) == Fraction(1, 4)
-        and event_duration_fraction(prefix[1].event) == Fraction(3, 4)
-        and bool(tie_role_ids(prefix[1], "start") & tie_role_ids(prefix[2], "end"))
-        and (not shared or (len(row_barline_indices(row)) >= 4
-                            and event_duration_fraction(prefix[2].event) == Fraction(1, 2)))
-    )
+    return _leading_dotted_tie_owner(row, time_sig, shared=shared) is not None
 
 
 def beat_dots(row: Sequence[LayoutEvent]) -> tuple[int, ...]:
@@ -153,7 +167,12 @@ def sung_beat_reserves(
     row: Sequence[LayoutEvent], lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
 ) -> tuple[tuple[int, ...], float] | None:
     """Return beat-ending owners and the part funded by the terminal reserve."""
-    if not row or (closing := row[-1].event.code) not in {"|", "|]/", "|j", "|y"}:
+    bars = _closed_bars(row)
+    if not bars:
+        return None
+    close = bars[-1]
+    closing = row[close].event.code
+    if closing not in {"|", "|]/", "|j", "|y"}:
         return None
     owners = beat_dots(row)
     if closing == "|" and lyricless_hook(row, lyric_text_by_event):
@@ -174,7 +193,10 @@ def sung_beat_reserves(
         return not (following.duration_dots and not following.duration_slashes
                     and not has_tie_role(row[i], "start"))
 
-    funded = closing == "|" and has_tie_role(row[-2], "end") and all(any(lyrics[i]) for i in owners)
+    funded = (
+        closing == "|" and has_tie_role(row[close - 1], "end")
+        and all(any(lyrics[i]) for i in owners)
+    )
     return tuple(i for i in owners if needs_gap(i)), 9.0 if funded else 0.0
 
 
@@ -202,12 +224,12 @@ def apply_hidden_pickup_reserves(
             return allocate(
                 profile.interval_widths, profile.terminal_width, retain=retain,
             ).apply_to(profile)
-    elif leading_dotted_tie(
+    elif (owner := _leading_dotted_tie_owner(
         row, time_sig,
         shared=shared or any(item.block for item in row) or not single_source_line(row),
-    ):
+    )) is not None:
         return allocate(
-            profile.interval_widths, profile.terminal_width, add={1: 9.0},
+            profile.interval_widths, profile.terminal_width, add={owner: 9.0},
         ).apply_to(profile)
     return profile
 
