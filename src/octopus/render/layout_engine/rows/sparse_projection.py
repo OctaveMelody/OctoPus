@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from bisect import bisect_right
-from fractions import Fraction
 from itertools import accumulate, pairwise
 from math import fsum
 
@@ -13,6 +12,7 @@ from ..hidden.hidden_streams import event_duration_fraction
 from ..intrinsic.builder import build_legacy_intrinsic_profile
 from ..profiles import LegacyIntrinsicProfile
 from ..shared_measure.slicing import measure_barline_indices, measure_spans, row_barline_indices
+from ..signatures import duration_boundaries
 from ..visibility import is_synthetic_hidden_rest_placeholder
 from .projection import place_row
 from .row_signatures import row_event_onsets
@@ -81,30 +81,18 @@ def _partition_hidden_tail_authority_widths(
     target_items: list[LayoutEvent],
     current_items: list[LayoutEvent],
 ) -> list[float] | None:
-    if not target_widths or len(current_items) < 2:
+    boundaries = duration_boundaries(event_duration_fraction(i.event) for i in target_items)
+    if not boundaries or not target_widths or len(current_items) < 2:
         return None
-    target_boundaries = [Fraction()]
-    for item in target_items:
-        duration = event_duration_fraction(item.event)
-        if duration <= 0:
-            return None
-        target_boundaries.append(target_boundaries[-1] + duration)
-    groups: list[float] = []
-    cursor = 0
+    cuts = [0]
     for item in current_items[:-1]:
-        duration = event_duration_fraction(item.event)
-        if duration <= 0:
+        end = boundaries[cuts[-1]] + event_duration_fraction(item.event)
+        stop = bisect_right(boundaries, end) - 1
+        if not cuts[-1] < stop < len(target_widths):
             return None
-        desired_end = target_boundaries[cursor] + duration
-        end = bisect_right(target_boundaries, desired_end) - 1
-        if end == cursor:
-            return None
-        groups.append(fsum(target_widths[cursor:end]))
-        cursor = end
-    if cursor >= len(target_widths):
-        return None
-    groups.append(fsum(target_widths[cursor:]))
-    return groups if len(groups) == len(current_items) else None
+        cuts.append(stop)
+    cuts.append(len(target_widths))
+    return [fsum(target_widths[a:b]) for a, b in pairwise(cuts)]
 
 
 def _partition_centered_authority_widths(

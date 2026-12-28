@@ -39,38 +39,32 @@ def reconcile_hidden_rest_slots(
     for item in [*laid_out, *tail_barlines]:
         row_events.setdefault((item.page_index, item.voice, item.line), []).append(item)
 
-    layout_indexes = {id(item): index for index, item in enumerate(layout_events)}
-    insertions: list[tuple[int, LayoutEvent]] = []
+    # Plan padding in slot order without changing the source row's addresses.
+    before: dict[int, LayoutEvent] = {}
     for row in row_events.values():
         row.sort(key=lambda item: item.slot)
-        index = 1
-        while index < len(row):
-            item = row[index]
-            if item.event.kind != MusicTokenKind.BARLINE or not _needs_hidden_rest_before_barline(
+        start = len(before)
+        for index, item in enumerate(row[1:], 1):
+            index += len(before) - start
+            if item.event.kind == MusicTokenKind.BARLINE and _needs_hidden_rest_before_barline(
                 row, index, system, time_sig=time_sig
             ):
-                index += 1
-                continue
-
-            row_tail = index == len(row) - 1
-            placeholder = LayoutEvent(
-                event=_hidden_rest_placeholder_event(item.event, -200000 - len(insertions)),
-                x=item.x - REST_WIDTH if row_tail else item.x,
-                y=item.y,
-                page_index=item.page_index,
-                voice=item.voice,
-                line=item.line,
-                slot=item.slot,
-                block=item.block,
-            )
-            insertions.append((layout_indexes[id(item)], placeholder))
-            row.insert(index, placeholder)
-            for shifted in row[index + 1 :]:
-                shifted.slot += 1
-            index += 2
-    # Preserve the original indices even when the voices are interleaved.
-    for pos, rest in sorted(insertions, key=lambda pair: pair[0], reverse=True):
-        layout_events.insert(pos, rest)
+                rest = LayoutEvent(
+                    _hidden_rest_placeholder_event(item.event, -200000 - len(before)),
+                    item.x - REST_WIDTH if item is row[-1] else item.x, item.y,
+                    item.page_index, item.voice, item.line, item.slot, block=item.block,
+                )
+                before[id(item)] = rest
+                row.insert(index, rest)
+        if len(before) > start:
+            offset = 0
+            for item in row:
+                offset += id(item) in before
+                item.slot += offset
+    if before:
+        for pos in reversed(range(len(layout_events))):
+            if (padding := before.get(id(layout_events[pos]))) is not None:
+                layout_events.insert(pos, padding)
 
 
 _Events = tuple[MusicEvent, ...]
