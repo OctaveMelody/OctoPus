@@ -104,14 +104,18 @@ def _layout_system(
                 lines = set(group.source_lines)
                 members = [e for e in events if e.event.span.start.line in lines]
                 short(members, left=left, marks=layout.marks, multi_voice=True)
+    pending: list[tuple[_Timeline, _Timeline]] = []
     for group in system.voice_groups:
         if group.is_multi_voice:
             rows = [by_line.get(line, []) for line in group.source_lines]
-            _align_measures(rows, hidden, compound)
+            _align_measures(rows, hidden, compound, pending)
     reproject_temporary_events(
         system, events, hidden,
         page_index=state.page_index, metrics=metrics,
     )
+    for line, grid in pending:
+        for o, item in line:
+            item.x = project_source_onset(o, item.event.kind, grid)[0]
     _collect_voice_braces(layout, system, events, left)
     _layout_lyrics(layout, system, by_line, associations)
     for item in chain(events, hidden):
@@ -123,8 +127,12 @@ def _layout_system(
     return [item for item in events if item.line == last]
 
 
+_Timeline = list[tuple[Fraction, LayoutEvent]]
+
+
 def _align_measures(
     rows: list[list[LayoutEvent]], hidden: list[LayoutEvent], compound: bool,
+    pending: list[tuple[_Timeline, _Timeline]],
 ) -> None:
     """Share measure boundaries and place equal written onsets in one column."""
     barline, spacer = MusicTokenKind.BARLINE, MusicTokenKind.HIDDEN_REST
@@ -146,8 +154,18 @@ def _align_measures(
         ))
         for mm in zip(*parts, strict=True)
     )
-    pending = []
-    for measure in zip(*parts, strict=True):
+    # Only complete leading measures with matching written boundaries can borrow peer columns.
+    leading: dict[int, list[_Timeline]] = {}
+    for row in rows:
+        upper = [i for i in hidden if i.block == "dsb-hidden"
+                 and i.event.span.start.line == row[0].event.span.start.line
+                 and i.event.span.start.offset < row[0].event.span.start.offset]
+        for n, block in enumerate(split_events_into_measures(upper)):
+            if (n >= len(parts[0]) or block[-1].event.kind != barline
+                    or not shared_measure_durations_match([block, *(part[n] for part in parts)])):
+                break
+            leading.setdefault(n, []).append(source_onsets(block))
+    for n, measure in enumerate(zip(*parts, strict=True)):
         simple = not compound
         for row in measure:
             if meter := row[-1].event.code.partition("'p:")[2]:
@@ -190,20 +208,21 @@ def _align_measures(
                            and (i.voice, i.line, i.slot) == (m[0].voice, m[0].line, m[0].slot)])
             for m in measure if m[-1].block == "dsb-tail"
         ]
+        overlays.extend(leading.get(n, []))
         if any(not line or line[-1][1].event.kind != barline or line[-1][0] != end
                or any(o >= end or i.event.kind in (barline, spacer) for o, i in line[:-1])
                for line in overlays):
             continue
-        # Even if common beats coincide, a padded voice can cross another onset.
+        # Check distinct onset order before a leading voice borrows subdivision columns.
         beats = sorted(by_time)
         visible = [[i.x for i in by_time[o] if i.event.kind != spacer] for o in beats]
         padded = any(is_synthetic_hidden_rest_placeholder(m[-2].event) for m in measure)
-        ordered = [xs[0] for xs in visible if xs]
+        ordered = [xs[0] for xs in visible if xs] if padded or n in leading else []
         equal = all(not xs or max(xs) - min(xs) <= GEOMETRY_EPSILON for xs in visible)
         for line in overlays:
             grid = [(o, i) for o in beats for i in by_time[o] if i.event.kind != spacer]
             pending.append((line, grid))
-        if equal and (not padded or all(x + GEOMETRY_EPSILON < y for x, y in pairwise(ordered))):
+        if equal and all(x + GEOMETRY_EPSILON < y for x, y in pairwise(ordered)):
             continue
         columns = {beat: i for i, beat in enumerate(beats)}
         # Share each existing gap across the onset intervals it covers.
@@ -258,6 +277,3 @@ def _align_measures(
                 item.x = left + unit * pos
         for previous, gap, following in gaps:
             gap.x = (previous.x + following.x) / 2
-    for line, grid in pending:
-        for o, item in line:
-            item.x = project_source_onset(o, item.event.kind, grid)[0]
