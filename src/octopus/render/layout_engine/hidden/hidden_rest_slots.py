@@ -342,16 +342,9 @@ def _hidden_rest_slot_signature(
     row: list[LayoutEvent],
     barline_index: int,
 ) -> tuple[int, tuple[str, ...]]:
-    barline_ordinal = sum(
-        1 for item in row[: barline_index + 1] if item.event.kind == MusicTokenKind.BARLINE
-    )
-    return barline_ordinal, _row_slot_signature_shapes(row)
-
-
-def _row_slot_signature_shapes(row: list[LayoutEvent]) -> tuple[str, ...]:
-    return tuple(
-        event_shape(item.event)
-        for item in row
+    ordinal = sum(item.event.kind == MusicTokenKind.BARLINE for item in row[: barline_index + 1])
+    return ordinal, tuple(
+        event_shape(item.event) for item in row
         if not (item.event.index < 0 and item.event.kind == MusicTokenKind.HIDDEN_REST)
     )
 
