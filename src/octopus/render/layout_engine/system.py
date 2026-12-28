@@ -193,8 +193,13 @@ def _align_measures(
                or any(o not in by_time or i.event.kind in (barline, spacer) for o, i in line[:-1])
                for line in overlays):
             continue
-        visible = ([i.x for i in col if i.event.kind != spacer] for col in by_time.values())
-        if not any(xs and max(xs) - min(xs) > GEOMETRY_EPSILON for xs in visible):
+        # Even if common beats coincide, a padded voice can cross another onset.
+        beats = sorted(by_time)
+        visible = [[i.x for i in by_time[o] if i.event.kind != spacer] for o in beats]
+        padded = any(is_synthetic_hidden_rest_placeholder(m[-2].event) for m in measure)
+        ordered = [xs[0] for xs in visible if xs]
+        equal = all(not xs or max(xs) - min(xs) <= GEOMETRY_EPSILON for xs in visible)
+        if equal and (not padded or all(x + GEOMETRY_EPSILON < y for x, y in pairwise(ordered))):
             for line in overlays:
                 for o, item in line[:-1]:
                     item.x = next((i.x for i in by_time[o] if i.event.kind != spacer), item.x)
@@ -202,7 +207,6 @@ def _align_measures(
         for line in overlays:
             for o, item in line[:-1]:
                 by_time[o].append(item)
-        beats = sorted(by_time)
         columns = {beat: i for i, beat in enumerate(beats)}
         # Share each existing gap across the onset intervals it covers.
         steps = [0.0] * (len(beats) - 1)
@@ -247,6 +251,9 @@ def _align_measures(
             if 0 < gap < steps[i]:
                 steps[i + 1] += steps[i] - gap
                 steps[i] = gap
+        # A silent final column needs no gap to the bar when restoring onset order.
+        if equal and all(is_synthetic_hidden_rest_placeholder(i.event) for i in by_time[beats[-2]]):
+            steps[-1] = 0.0
         unit = width / sum(steps)
         for beat, pos in zip(beats, accumulate(steps, initial=0.0), strict=True):
             for item in by_time[beat]:

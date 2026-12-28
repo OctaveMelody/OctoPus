@@ -114,10 +114,8 @@ def _needs_hidden_rest_for_sustain_alignment(
     target = row[barline_index]
     if target.event.index < 0 or not 0 <= target.voice < len(system.voices):
         return False
-    if any(
-        i.event.kind == MusicTokenKind.HIDDEN_REST or i.block is not None
-        for i in row[: barline_index + 1]
-    ):
+    prefix = row[: barline_index + 1]
+    if any(i.block is not None for i in prefix):
         return False
     voice = system.voices[target.voice]
     line = target.event.span.start.line
@@ -133,10 +131,11 @@ def _needs_hidden_rest_for_sustain_alignment(
     ]
     if len(groups) != 1:
         return False
+    rows = groups[0].rows
     current = measures[idx][0]
     previous = tuple(_measure_duration(e) for e, _ in measures[:idx])
     siblings: dict[Fraction, list[_Events]] = {}
-    for address in groups[0].rows:
+    for address in rows:
         if address.voice == voice.voice:
             continue
         sibling = next((v for v in system.voices if v.voice == address.voice), None)
@@ -152,9 +151,12 @@ def _needs_hidden_rest_for_sustain_alignment(
         return False
     longest = max(siblings)
     peers = siblings[longest]
-    measure_meter = _resolved_measure_meter(
-        measures, idx, time_sig, system, groups[0].rows
-    )
+    measure_meter = _resolved_measure_meter(measures, idx, time_sig, system, rows)
+    # Earlier generated slots consume no time and allow repeated syncopation.
+    if len(rows) == 2 and _syncopated_pair(current, peers[0], measure_meter):
+        return True
+    if any(i.event.kind == MusicTokenKind.HIDDEN_REST for i in prefix):
+        return False
     if longest - _measure_duration(current) != 1:
         return idx > 0 and any(
             _held_notes_align_against_syncopated_opening(current, e, measure_meter)
@@ -171,6 +173,29 @@ def _needs_hidden_rest_for_sustain_alignment(
         return False
     a, b = singleton_exact_beat_columns(current), singleton_exact_beat_columns(peer)
     return a is None or b is None or len(a) != len(b)
+
+
+def _syncopated_pair(current: _Events, sibling: _Events, meter: str) -> bool:
+    """The other voice crosses beat one with a quarter between shorter attacks."""
+    own, peer = _timed(current), _timed(sibling)
+    note, hold = MusicTokenKind.NOTE, MusicTokenKind.EXTENSION
+    if not own or own[0].kind != note or len(peer) < 3 or peer[0].kind != note:
+        return False
+    a, b = (tuple(map(event_duration_fraction, line)) for line in (own, peer))
+    if b[:2] != (0.5, 1) or peer[2].kind != note:
+        return False
+    if first_meter(meter) == (2, 4):
+        return (
+            a in {(1, 1), (1.5, 0.5)} and b[2:] == (0.5,)
+            and peer[1].kind in {note, MusicTokenKind.REST}
+        )
+    # In common time the final beat must split against a held note.
+    return (
+        first_meter(meter) == (4, 4) and sum(a) == sum(b) == 4
+        and a[:2] == (1, 1) and peer[1].kind == note and Fraction(2) in accumulate(b)
+        and ((a[-2:] == (0.5, 0.5) and peer[-1].kind == hold)
+             or (b[-2:] == (0.5, 0.5) and own[-1].kind == hold))
+    )
 
 
 def _held_notes_align_against_syncopated_opening(

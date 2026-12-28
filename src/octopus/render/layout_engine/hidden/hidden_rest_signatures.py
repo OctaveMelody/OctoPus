@@ -40,16 +40,6 @@ def event_shape(event: MusicEvent) -> str:
 
 # Factor repeated phrases without changing the bar ordinal or construct roles.
 # These are exact event shapes, including authored and generated barlines.
-_NESTED_TIE_ROW = (
-    "N((@slur:start@tie:start", "E@slur:inside@tie:inside", "Ns)@slur:inside@tie:end",
-    "Ns@slur:inside", "Ns@slur:inside", "Ns@slur:inside", "B",
-    "N(@slur:inside@tie:start", "E@slur:inside@tie:inside", "Ns))@slur:end@tie:end",
-    "Ns(@slur:start", "Ns@slur:inside", "Ns@slur:inside", "B",
-    "N(@slur:inside@tie:start", "E@slur:inside@tie:inside", "Ns)@slur:inside@tie:end",
-    "Ns@slur:inside", "Ns@slur:inside", "Ns@slur:inside", "B",
-    "N)@slur:end", "N(@slur:start", "Ns@slur:inside", "Ns@slur:inside", "Ns@slur:inside",
-    "Ns@slur:inside", "B)",
-)
 _SLURRED_PICKUP_ROW = (
     "Rs", "B",
     "Rs", "Ns", "Ns(@slur:start", "Ns)@slur:end", "N(@slur:start", "N)@slur:end", "B",
@@ -71,28 +61,10 @@ _SUSTAIN_PHRASE = (
     "N", "E", "E", "R", "B",
     "R", "Nsd", "Nss",
 )
-_DOTTED_RESPONSE = (
-    "Ns", "Ns(@tie:start", "N)@tie:end", "B",
-    "Ns", "Ns", "Ns", "Ns", "B",
-    "Ns", "Rs", "Ns", "Ns", "B",
-    "Ns", "Ns(@tie:start", "N()@tie:inside", "B",
-    "N)@tie:end", "Ns", "Ns", "B",
-    "Nd", "Rs", "B",
-    "Ns", "N", "Ns", "B",
-)
 
 
 _HIDDEN_REST_ROW_SIGNATURES: frozenset[tuple[int, tuple[str, ...]]] = frozenset(
     {
-        (2, _NESTED_TIE_ROW),
-        (2, (
-            "N(@slur:start", "E@slur:inside", "N(@slur:inside@tie:start",
-            "Ns)@slur:inside@tie:end", "Ns@slur:inside", "B",
-            "N@slur:inside", "N@slur:inside", "N)@slur:end", "E", "B",
-            "Nd(@slur:start", "Ns@slur:inside", "Ns@slur:inside", "N@slur:inside",
-            "Ns@slur:inside", "B",
-            "N)@slur:end", "E", "E", "E", "B",
-        )),
         (2, (
             "Rs", "B",
             "R", *_TIED_CLOSING_PHRASE,
@@ -117,7 +89,6 @@ _HIDDEN_REST_ROW_SIGNATURES: frozenset[tuple[int, tuple[str, ...]]] = frozenset(
         )),
         (3, _SLURRED_PICKUP_ROW),
         (3, _SUSTAINED_PICKUP_ROW),
-        (4, _NESTED_TIE_ROW),
         (4, (
             *_SUSTAIN_PHRASE,
             "N(@tie:start", "E@tie:inside", "B",
@@ -135,33 +106,6 @@ _HIDDEN_REST_ROW_SIGNATURES: frozenset[tuple[int, tuple[str, ...]]] = frozenset(
             "Ns", "Ns", "Ns(@slur:start", "Ns)@slur:end", "N", "E", "B",
             *_SUSTAIN_PHRASE,
             "N(", "E", "B",
-        )),
-        (5, (
-            "R", "R", "B",
-            "R", "R", "B",
-            "R", "Rs", "Ns", "B",
-            "N", "Nsd", "Nss", "B",
-            "N", "N", "B",
-            "N", "Nsd", "Nss", "B",
-            "N", "N", "B",
-            "N", "N", "B",
-            "N", "E", "B",
-            "N", "Nsd", "Nss", "B",
-            "Ns(@slur:start", "Ns)@slur:end", "N", "B",
-            "N(@tie:start", "E@tie:inside", "B",
-            "Nd)@modifier:host@tie:end", "Rss", "Nss", "T",
-        )),
-        (8, (
-            "Nd", "Rs", "B",
-            "N", "Ns", "Ns", "B",
-            *_DOTTED_RESPONSE,
-            "N", "E", "B",
-        )),
-        (9, (
-            "N@annotation:host", "Ns", "Ns", "B",
-            *_DOTTED_RESPONSE,
-            "N(@tie:start", "E@tie:inside", "B",
-            "N)@tie:end", "E", "B",
         )),
     }
 )
