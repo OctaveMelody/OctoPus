@@ -118,6 +118,39 @@ def voice_components(
     return found
 
 
+def _sloped_frame(
+    gray: Image.Image, component: Component, height: float,
+) -> tuple[int, bool] | None:
+    """Verify a long straight roof and measure hooks relative to each end."""
+    left, top, right, bottom = component.box
+    if component.width < 5 * height or not height * 0.5 <= component.height <= height * 1.5:
+        return None
+    inset = max(2, round(height * 0.25))
+    profile = [next((y for y in range(top, bottom) if _dark(gray, x, y)), bottom)
+               for x in range(left + inset, right - inset)]
+    if len(profile) < 2:
+        return None
+    start = round(median(profile[:inset]))
+    end = round(median(profile[-inset:]))
+    if not 1 <= abs(end - start) <= height * 0.5:
+        return None
+    slope = (end - start) / (len(profile) - 1)
+    if any(abs(y - start - i * slope) > max(2, height * 0.08)
+           for i, y in enumerate(profile)):
+        return None
+
+    def hook(edge: int, roof: int) -> bool:
+        limit = roof + round(height * 0.5)
+        return limit <= bottom and all(
+            any(_dark(gray, x, y) for x in range(edge, edge + inset))
+            for y in range(roof + 1, limit)
+        )
+
+    if not hook(left, start):
+        return None
+    return start, hook(right - inset, end)
+
+
 def row_endings(
     notes: tuple[Box, ...], barlines: tuple[int, ...], components: list[Component],
     gray: Image.Image, graces: tuple[GraceGroup, ...] = (), *, allow_unhooked: bool = False,
@@ -126,6 +159,7 @@ def row_endings(
     height = median(box[3] - box[1] for box in notes)
     top = median(box[1] for box in notes)
     strokes = []
+    tilted: set[Box] = set()
     for component in components:
         left, upper, right, bottom = component.box
         if not (
@@ -139,6 +173,12 @@ def row_endings(
             gray, component, floor(top - height * 5), ceil(top - height * 0.5),
         )
         if not horizontal or horizontal[-1] - horizontal[0] > max(2, height * 0.12):
+            frame = _sloped_frame(gray, component, height)
+            if frame is not None:
+                roof, closed = frame
+                box = (left, roof, right, bottom)
+                strokes.append(EndingSegment(box, True, closed))
+                tilted.add(box)
             continue
         line_bottom = horizontal[-1] + 1
         corner_bottom = min(bottom, line_bottom + ceil(height * 1.4))
@@ -157,6 +197,7 @@ def row_endings(
             (left, horizontal[0], right, corner_bottom), hooks[0], hooks[1],
         ))
     merged: list[EndingSegment] = []
+    gaps: dict[int, tuple[int, int]] = {}
     for stroke in sorted(strokes, key=lambda item: (round(item.box[1] / max(2, height * 0.15)),
                                                    item.box[0])):
         if merged and (
@@ -165,6 +206,7 @@ def row_endings(
             and not merged[-1].closed and not stroke.opens
         ):
             previous = merged.pop()
+            gaps[previous.box[0]] = (previous.box[2], stroke.box[0])
             merged.append(EndingSegment(
                 (previous.box[0], min(previous.box[1], stroke.box[1]), stroke.box[2],
                  max(previous.box[3], stroke.box[3])), previous.opens, stroke.closed,
@@ -195,9 +237,11 @@ def row_endings(
             # ownership is reliable.
             letters = [
                 component for component in components
-                if left + height * 0.15 < component.box[0] < min(right, left + height * 4)
+                if (left + height * 0.15 < component.box[0] < min(right, left + height * 4)
+                    or left in gaps and gaps[left][0] <= component.box[0]
+                    and component.box[2] <= gaps[left][1])
                 and upper - height <= component.box[1] < upper + height * 0.6
-                and height * 0.4 <= component.height <= height
+                and height * 0.4 <= component.height <= height * (1.1 if left in gaps else 1)
                 and component.width <= height
                 and not any(
                     group.box[0] <= component.box[0] and component.box[2] <= group.box[2]
@@ -230,6 +274,8 @@ def row_endings(
                     parts.append(".")
                 previous_letter = component
             label = "".join(parts) if complete else ""
+        if segment.box in tilted and not label:
+            continue
         starts_on_note = any(abs((box[0] + box[2]) / 2 - left) <= height * 0.75
                              for box in notes)
         ends_on_note = any(abs((box[0] + box[2]) / 2 - right) <= height * 0.75
@@ -262,6 +308,10 @@ def row_endings(
             found[index] = EndingSegment(
                 segment.box, segment.opens, segment.closed, segment.label, True,
             )
+    # Tilt can reverse adjacent openers. Keep the existing lane order for
+    # ambiguous row-head frames until their voice and continuation are known.
+    if all(frame.opens for frame in found):
+        found.sort(key=lambda frame: frame.box[0])
     return tuple(found)
 
 
@@ -295,7 +345,7 @@ def _split_grace_component(
         digits = tuple(sorted((Component(
             (left + part.box[0], top + part.box[1], left + part.box[2], top + part.box[3]),
             part.area,
-        ) for part in upper if height * 0.35 <= part.height <= height * 0.75),
+        ) for part in upper if height * 0.35 <= part.height <= height * 0.8),
             key=lambda digit: digit.box[0]))
         if not digits:
             continue
@@ -365,6 +415,22 @@ def _grace_host(
                                             - (left + right) / 2))
 
 
+def _joined_grace_dot(gray: Image.Image, mark: Component, digit: Component) -> bool:
+    """A small bulge below the beam must narrow again before the connector bends."""
+    h = digit.height
+    if not (h >= 8 and h * 0.7 <= mark.height <= h and mark.width <= h
+            and 0 < mark.box[1] - digit.box[3] <= h * 0.3):
+        return False
+    left, top, right, _ = mark.box
+    widths = [sum(_dark(gray, x, y) for x in range(left, right))
+              for y in range(top + 1, top + round(h * 0.5))]
+    head = widths[:round(h * 0.2)]
+    neck = widths[round(h * 0.2):]
+    return (bool(neck) and h * 0.2 <= max(head) <= h * 0.35
+            and min(neck) > 0 and median(head) >= median(neck) + 0.5
+            and max(neck) <= max(head))
+
+
 def row_graces(
     notes: tuple[Box, ...], components: list[Component], gray: Image.Image,
 ) -> tuple[GraceGroup, ...]:
@@ -395,6 +461,12 @@ def row_graces(
                 (digit, match[0]) for digit in digits
                 if (match := classify_digit(gray, digit, min_score=0.78, grace=True)) is not None
             )
+            # A fused lower dot can distort the crop used by OCR. Only use
+            # the grace template when the beam, bulge and bend agree.
+            if not classified and len(digits) == 1 and _joined_grace_dot(gray, mark, digits[0]):
+                shape = classify_digit(gray, digits[0], min_score=0.43, allow_ocr=False, grace=True)
+                if shape is not None:
+                    classified = ((digits[0], shape[0]),)
             if classified:
                 candidates.extend(classified)
                 candidate_sources.update({digit.box: component.box for digit, _ in classified})
@@ -464,6 +536,10 @@ def row_graces(
                         and head[0] < width and max(head[-2:]) <= width * 0.5
                         and sum(head) >= width * dot_size * 0.6):
                     below += 1
+            connector = split_marks.get(candidate_sources[component.box])
+            if (not below and beams == 1 and len(group) == 1 and connector is not None
+                    and _joined_grace_dot(gray, connector, component)):
+                below = 1
             if above and below:
                 break
             body.append(digit + "'" * above + "," * below + "/" * (beams - 1))

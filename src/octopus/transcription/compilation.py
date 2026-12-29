@@ -67,15 +67,20 @@ def _bar_marks(
                 first, second = side
                 repeat = (
                     abs(first[0] + first[2] - second[0] - second[2]) <= digit_height * 0.6
+                    # A broken bar can leave small pieces on the stem itself.
+                    and first[3] < second[1]
+                    and all(not box[0] <= edge < box[2] for box in side)
                     and second[1] - first[1] >= digit_height * 0.2
                 )
             repeats.append(repeat)
         left, right = repeats
         token = (":|:" if left and right else ":|" if left else "|:" if right
                  else "||" if len(group) > 1 else "|")
-        directions = "".join(
-            f"&{code}" for anchor, code in row.score_directions if anchor in group
-        )
+        codes = [code for anchor, code in row.score_directions if anchor in group]
+        # Capital F places Fine above the bar, opposite a co-located jump.
+        if "dc." in codes or "ds" in codes:
+            codes = ["Fine" if code == "fine" else code for code in codes]
+        directions = "".join(f"&{code}" for code in codes)
         ending = "".join(
             token for anchor, token in sorted(endings, key=lambda item: item[0])
             if anchor in group
