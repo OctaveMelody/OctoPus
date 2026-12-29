@@ -1,5 +1,9 @@
 """Shared page loading and raster stroke geometry."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
@@ -10,14 +14,46 @@ from .components import Box, Component, connected_components
 MAX_PAGE_PIXELS = 40_000_000
 
 
-def read_page(path: Path) -> Image.Image:
+@dataclass(slots=True)
+class _PageRaster:
+    path: Path
+    rgb: Image.Image | None = None
+
+
+_current_page: ContextVar[_PageRaster | None] = ContextVar("_current_page", default=None)
+
+
+@contextmanager
+def page_raster(path: Path) -> Iterator[None]:
+    """Share one lazy decode across passes, even when PDF pages reuse a filename."""
+    page = _PageRaster(path)
+    token = _current_page.set(page)
+    try:
+        yield
+    finally:
+        page.rgb = None
+        _current_page.reset(token)
+
+
+def page_rgb(path: Path) -> Image.Image:
+    """Return the oriented page on white. Treat these shared pixels as read-only."""
+    page = _current_page.get()
+    if page is not None and page.path == path and page.rgb is not None:
+        return page.rgb
     with Image.open(path) as source:
         if source.width * source.height > MAX_PAGE_PIXELS:
             raise ValueError("image exceeds the 40-million-pixel page limit")
         oriented = ImageOps.exif_transpose(source).convert("RGBA")
     white = Image.new("RGBA", oriented.size, "white")
     white.alpha_composite(oriented)
-    return white.convert("L")
+    rgb = white.convert("RGB")
+    if page is not None and page.path == path:
+        page.rgb = rgb
+    return rgb
+
+
+def read_page(path: Path) -> Image.Image:
+    return page_rgb(path).convert("L")
 
 
 def score_components(

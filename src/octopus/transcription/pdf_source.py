@@ -14,6 +14,7 @@ from pathlib import Path
 from . import page_text
 from .image import recognize_image
 from .observations import PageObservation
+from .raster import page_raster
 from .text import image_text, merge_text, pdf_text, scale_pdf_text
 
 MAX_PDF_BYTES = 100 * 1024 * 1024
@@ -103,32 +104,33 @@ def _pdf_pages(
                 check=True,
             )
             image_path = raster.with_suffix(".png")
-            observation = recognize_image(image_path)
-            words = native_text[page_number - 1] if page_number <= len(native_text) else ()
-            native_spans = scale_pdf_text(words, observation.width, observation.height)
-            ocr_spans = image_text(image_path)
-            merged_text = merge_text(native_spans, ocr_spans or ())
-            text_spans = merged_text.spans
-            original_spans = text_spans
-            text_source = (
-                "pdf_text+ocr" if native_spans and ocr_spans is not None
-                else "pdf_text" if native_spans else "ocr" if ocr_spans is not None
-                else "unavailable"
-            )
-            page_observation = replace(
-                observation,
-                text_spans=text_spans,
-                text_source=text_source,
-                native_text_spans=merged_text.native_spans,
-                ocr_text_spans=ocr_spans,
-                text_merge_conflicts=merged_text.conflicts,
-            )
-            observations.append(page_text.enrich_page_text(
-                image_path,
-                page_observation,
-                original_spans,
-                first_page=page_number == 1,
-            ))
+            with page_raster(image_path):
+                observation = recognize_image(image_path)
+                words = native_text[page_number - 1] if page_number <= len(native_text) else ()
+                native_spans = scale_pdf_text(words, observation.width, observation.height)
+                ocr_spans = image_text(image_path)
+                merged_text = merge_text(native_spans, ocr_spans or ())
+                text_spans = merged_text.spans
+                original_spans = text_spans
+                text_source = (
+                    "pdf_text+ocr" if native_spans and ocr_spans is not None
+                    else "pdf_text" if native_spans else "ocr" if ocr_spans is not None
+                    else "unavailable"
+                )
+                page_observation = replace(
+                    observation,
+                    text_spans=text_spans,
+                    text_source=text_source,
+                    native_text_spans=merged_text.native_spans,
+                    ocr_text_spans=ocr_spans,
+                    text_merge_conflicts=merged_text.conflicts,
+                )
+                observations.append(page_text.enrich_page_text(
+                    image_path,
+                    page_observation,
+                    original_spans,
+                    first_page=page_number == 1,
+                ))
             image_path.unlink()
             if progress:
                 progress(page_number, count, "recognizing")

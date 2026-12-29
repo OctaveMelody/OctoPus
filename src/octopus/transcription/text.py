@@ -25,7 +25,7 @@ from .components import (
     normalize_recognition_contrast,
 )
 from .ocr_profiles import rapidocr_params
-from .raster import vertical_bend
+from .raster import page_rgb, vertical_bend
 
 _XHTML = "{http://www.w3.org/1999/xhtml}"
 MIN_TEXT_SPAN_CONFIDENCE = 0.72
@@ -249,11 +249,7 @@ def image_text(path: Path) -> tuple[TextSpan, ...] | None:
     engine = _ocr_engine()
     if engine is None:
         return None
-    with Image.open(path) as source:
-        oriented = ImageOps.exif_transpose(source).convert("RGBA")
-    white = Image.new("RGBA", oriented.size, "white")
-    white.alpha_composite(oriented)
-    rgb = white.convert("RGB")
+    rgb = page_rgb(path)
     result, _ = _ocr_call(engine, rgb, return_word_box=True, return_single_char_box=True)
     spans = []
     for corners, text, confidence, *details in result or []:
@@ -288,12 +284,12 @@ def image_annotation_text(path: Path, rows: tuple[Box, ...]) -> tuple[TextSpan, 
     engine = _ocr_engine()
     if engine is None:
         return None
-    with Image.open(path) as source:
-        rgba = ImageOps.exif_transpose(source).convert("RGBA")
-    white = Image.new("RGBA", rgba.size, "white")
-    white.alpha_composite(rgba)
-    rgb = white.convert("RGB")
+    rgb = page_rgb(path)
     gray = rgb.convert("L")
+    # Repeated marks can have identical OCR input at different page positions.
+    # Cache only the reading. Each occurrence keeps its own source box.
+    readings: dict[tuple[int, tuple[int, int], bytes], tuple[tuple[str, float], ...]] = {}
+    remaining = 4 * 1024 * 1024
     spans: list[TextSpan] = []
     seen: set[Box] = set()
     for row in rows:
@@ -342,13 +338,20 @@ def image_annotation_text(path: Path, rows: tuple[Box, ...]) -> tuple[TextSpan, 
             padding = max(3, round(height * 0.2))
             crop = ImageOps.expand(rgb.crop(box), border=padding, fill="white")
             factor = max(1, min(4, round(40 / max(1, box[3] - box[1]))))
-            crop = crop.resize((crop.width * factor, crop.height * factor),
-                               Image.Resampling.LANCZOS)
-            result, _ = _ocr_call(engine, crop, use_det=False, use_cls=False)
-            for value, confidence, *_ in result or []:
-                word = str(value).strip()
-                if word:
-                    spans.append(TextSpan(word, box, float(confidence)))
+            key = None
+            if crop.width * crop.height * 3 <= remaining and len(readings) < 1024:
+                key = (factor, crop.size, crop.tobytes())
+            words = readings.get(key) if key is not None else None
+            if words is None:
+                crop = crop.resize((crop.width * factor, crop.height * factor),
+                                   Image.Resampling.LANCZOS)
+                result, _ = _ocr_call(engine, crop, use_det=False, use_cls=False)
+                words = tuple((word, float(confidence)) for value, confidence, *_ in result or []
+                              if (word := str(value).strip()))
+                if key is not None:
+                    readings[key] = words
+                    remaining -= len(key[2])
+            spans.extend(TextSpan(word, box, score) for word, score in words)
     return tuple(spans)
 
 
@@ -361,11 +364,7 @@ def image_score_direction_text(
         return None
     import numpy as np
 
-    with Image.open(path) as source:
-        oriented = ImageOps.exif_transpose(source).convert("RGBA")
-    white = Image.new("RGBA", oriented.size, "white")
-    white.alpha_composite(oriented)
-    rgb = white.convert("RGB")
+    rgb = page_rgb(path)
     spans: list[TextSpan] = []
     seen: set[Box] = set()
     for row_index, (row, barlines) in enumerate(rows):
@@ -456,11 +455,7 @@ def image_lyric_text(
     import numpy as np
     from numpy.typing import NDArray
 
-    with Image.open(path) as source:
-        oriented = ImageOps.exif_transpose(source).convert("RGBA")
-    white = Image.new("RGBA", oriented.size, "white")
-    white.alpha_composite(oriented)
-    rgb = white.convert("RGB")
+    rgb = page_rgb(path)
     source_gray = rgb.convert("L")
     gray = normalize_recognition_contrast(source_gray)
     if gray is not source_gray:

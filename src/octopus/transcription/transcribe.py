@@ -9,6 +9,7 @@ from pathlib import Path
 from . import compilation, page_text, pdf_source
 from .image import recognize_image
 from .observations import PageObservation
+from .raster import page_raster
 from .results import Draft, Issue, RowBinding
 from .review import (
     note_confidence_findings,
@@ -78,26 +79,27 @@ def _transcribe(
     if suffix in {".png", ".jpg", ".jpeg"}:
         if progress:
             progress(0, 1, "recognizing")
-        observation = recognize_image(path)
-        text_spans = image_text(path)
-        original_spans = text_spans or ()
-        page = replace(
-            observation,
-            text_spans=text_spans or (),
-            text_source="ocr" if text_spans is not None else "unavailable",
-        )
+        with page_raster(path):
+            observation = recognize_image(path)
+            text_spans = image_text(path)
+            original_spans = text_spans or ()
+            page = replace(
+                observation,
+                text_spans=text_spans or (),
+                text_source="ocr" if text_spans is not None else "unavailable",
+            )
 
-        def text_ready() -> None:
-            if progress:
-                progress(1, 1, "compiling")
+            def text_ready() -> None:
+                if progress:
+                    progress(1, 1, "compiling")
 
-        enriched = page_text.enrich_page_text(
-            path,
-            page,
-            original_spans,
-            first_page=True,
-            on_text_ready=text_ready,
-        )
+            enriched = page_text.enrich_page_text(
+                path,
+                page,
+                original_spans,
+                first_page=True,
+                on_text_ready=text_ready,
+            )
         return _draft_from_pages((enriched,))
     if suffix == ".pdf":
         pages = _pdf_pages(path, progress)

@@ -1619,6 +1619,7 @@ def _remove_text_owned_curve_duplicates(
     )
 
 
+@text.page_digit_ocr_cache()
 def enrich_page_text(
     path: Path,
     page: PageObservation,
