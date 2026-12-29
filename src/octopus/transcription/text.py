@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -442,12 +442,14 @@ def image_lyric_text(
     path: Path, rows: tuple[Box, ...], *, small_page: bool, recover_sparse: bool = False,
     row_indices: frozenset[int] | None = None,
     intervoice_gaps: frozenset[int] = frozenset(),
+    notation_only: Callable[[int, Image.Image, Box], bool] | None = None,
 ) -> tuple[TextSpan, ...] | None:
     """Read separate lyric baselines when whole-page OCR merges them.
 
     `row_indices` restricts the read to those music rows (and the lyric band under each);
     callers that only need one system pass it because each selected row costs its own OCR call.
     `intervoice_gaps` identifies upper rows of grouped voices with no page text in the gap.
+    `notation_only` can exclude a band when its ink belongs to the next row.
     """
     engine = _ocr_engine()
     if engine is None:
@@ -525,6 +527,10 @@ def image_lyric_text(
             crop_bottom = min(height, high + padding)
             if gap_parts and _only_intervoice_rules(
                 gap_parts, gap_height, crop_top - gap_top, crop_bottom - gap_top, note_height,
+            ):
+                continue
+            if notation_only is not None and notation_only(
+                index, gray, (margin, crop_top, width - margin, crop_bottom),
             ):
                 continue
             glyph_parts = [part for part in connected_components(

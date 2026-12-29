@@ -13,7 +13,7 @@ from typing import cast
 from PIL import Image, ImageOps
 
 from . import text
-from .components import Box
+from .components import Box, connected_components
 from .decorations import decoration_token, ending_title_text, score_text_kind, text_decorations
 from .directions import attach_score_directions, remove_attached_direction_text
 from .headers import extract_headers, printed_key_span, stacked_meter_span
@@ -650,6 +650,61 @@ def _lyric_baseline_text(
     return _merge_lyric_readings(spans, lyrics, page.rows[0].box[1], note_height)
 
 
+def _only_row_slurs(gray: Image.Image, crop: Box, row: MusicRow) -> bool:
+    """Require complete slurs and barlines anchored to the following music row."""
+    import numpy as np
+
+    left, top, right, bottom = crop
+    height = row.box[3] - row.box[1]
+    depth = row.box[1] + 1 - top
+    if not row.slurs or not 0 < depth <= 2 * height or bottom > row.box[1]:
+        return False
+    centers = [(note.box[0] + note.box[2]) / 2 for note in row.notes]
+    arcs = [(centers[start], centers[end]) for start, end in row.slurs
+            if start is not None and end is not None]
+    if not arcs:
+        return False
+    # Read through to the next row, so a short stroke inside the crop can
+    # only count as a bar if it continues to the observed barline below.
+    strip = gray.crop((left, top, right, top + depth))
+    bars: set[int] = set()
+    found_arc = False
+    for part in connected_components(strip, threshold=170):
+        x, y, r, z = part.box
+        if top + y >= bottom:
+            continue
+        center = left + (x + r) / 2
+        if part.width <= height * 0.5 and (not y or z == depth):
+            if not y and z == depth and left + r <= row.box[0]:
+                continue  # System rule.
+            if part.width <= 2 or part.height >= 3 * part.width:
+                bar = next((b for b in row.barlines if abs(b - center) <= height * 0.2), None)
+                if bar is not None:
+                    if z == depth:
+                        bars.add(bar)
+                    continue
+        if part.area == 1:
+            continue
+        if (max(part.width, part.height) <= height * 0.3 and depth - z < height * 0.5
+                and any(note.octave > 0 and abs(center - cx) <= height * 0.2
+                        for note, cx in zip(row.notes, centers, strict=True))):
+            continue
+        if (not y or z == depth or part.width < height or not 3 <= part.height <= height
+                or part.area > part.width * max(2, height * 0.15)
+                or not any(abs(left + x - a) <= height * 0.25
+                           and abs(left + r - b) <= height * 0.25 for a, b in arcs)):
+            return False
+        # A horizontal syllable or joined character must not be mistaken
+        # for an arch just because it fits between the same two notes.
+        ink = np.asarray(strip.crop(part.box)) < 170
+        thickness = ink.sum(axis=0)
+        if (thickness.max() > max(3, height * 0.3)
+                or min(ink[:, 0].argmax(), ink[:, -1].argmax()) < part.height * 0.4):
+            return False
+        found_arc = True
+    return found_arc and len(bars) >= 2
+
+
 def _lyric_recovery(
     path: Path, page: PageObservation, spans: tuple[TextSpan, ...],
 ) -> _LyricRecovery:
@@ -704,9 +759,20 @@ def _lyric_recovery(
                 ) if char.isalpha())
             elif any(char.isalpha() for char in span.text):
                 text_centers.append(span.center_y)
+
+    def only_marks(index: int, gray: Image.Image, crop: Box) -> bool:
+        if index + 1 >= len(page.rows):
+            return False
+        if any(crop[1] <= y < crop[3] for y in text_centers):
+            return False
+        if any(crop[1] <= span.center_y < crop[3] for span in spans):
+            return False
+        return _only_row_slurs(gray, crop, page.rows[index + 1])
+
     lyrics = image_lyric_text(
         path, tuple(row.box for row in page.rows), small_page=note_height < 16,
         recover_sparse=bool(page.voice_groups),
+        notation_only=only_marks if page.voice_groups and page.native_text_spans is None else None,
         intervoice_gaps=frozenset(
             upper for group in page.voice_groups for upper, lower in pairwise(group.rows)
             if lower == upper + 1 and not any(
