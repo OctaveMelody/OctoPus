@@ -46,11 +46,14 @@ def ending_box_curve(
     left, top, right, bottom = component.box
     if not (ending[0] <= left < right <= ending[2]
             and ending[3] - height * 0.2 <= top < ending[3]
-            and ending[3] + height * 0.4 <= bottom < row_top
-            and component.width >= height * 1.5):
+            and ending[3] + height * 0.3 <= bottom < row_top
+            and component.width >= height * 1.1):
         return False
     isolated = _component_ink(component, gray, 160)
     if isolated is None:
+        return False
+    if ((component.width < height * 1.5 or bottom < ending[3] + height * 0.4)
+            and not _complete_curve_component(component, isolated, height, 2)):
         return False
     return any(
         start is not None and end is not None
@@ -218,6 +221,16 @@ def row_slurs(
             )
         )
     ))
+    low = _low_row_curves(
+        notes, components, gray, row_top, height,
+        set(found) | set(recovered) | {span for span, _ in faint_curves},
+    )
+    # A higher cutoff can truncate both tips and attach the same apex to a
+    # shorter span. Preserve separate layers whose apex is at a different height.
+    faint_curves = tuple((span, box) for span, box in faint_curves if not any(
+        None not in span and box[1] == top and left <= box[0] and box[2] <= right
+        and box[3] < bottom for _, (left, top, right, bottom) in low
+    )) + tuple(low)
     # A complete, reconnected arch supersedes only the incomplete pieces of its own ink.
     for parent, parent_box in faint_curves:
         for component in components:
@@ -318,6 +331,66 @@ def _component_ink(component: Component, gray: Image.Image, threshold: int) -> I
     for x, y in stroke:
         bridged.putpixel((left + x, top + y), 0)
     return bridged
+
+
+def _low_row_curves(
+    notes: tuple[Box, ...], components: list[Component], gray: Image.Image,
+    row_top: int, height: float, existing: set[tuple[int | None, int | None]],
+) -> list[tuple[tuple[int, int], Box]]:
+    """Look below the usual curve cutoff on tilted or tightly spaced rows."""
+    if len(notes) < 2:
+        return []
+    upper = max(0, int(row_top - height * 1.65))
+    lower = max(box[1] for box in notes)
+    if lower <= upper:
+        return []
+    band = gray.crop((0, upper, gray.width, lower))
+    centers = [(box[0] + box[2]) / 2 for box in notes]
+    owned = set(components)
+    result: list[tuple[tuple[int, int], Box]] = []
+    dark = connected_components(band, 160)
+    for threshold, parts in ((160, dark), (200, connected_components(band, 200))):
+        for part in parts:
+            left, top, right, bottom = part.box
+            if not (bottom + upper > row_top - height * 0.2
+                    and height * 1.1 <= part.width
+                    and max(3, height * 0.15) <= part.height <= height
+                    and part.area <= part.width * max(3, height * 0.19)):
+                continue
+            start, end = (min(range(len(notes)), key=lambda i: abs(centers[i] - x))
+                          for x in (left, right - 1))
+            if (start >= end or (start, end) in existing
+                    or abs(centers[start] - left) > height * 0.55
+                    or abs(centers[end] - right + 1) > height * 0.55
+                    or bottom + upper > min(box[1] for box in notes[start:end + 1])
+                    or max(notes[start][1], notes[end][1]) - top - upper > height * 1.6):
+                continue
+            if ((start, None) in existing or (None, end) in existing
+                    or any(a < start < b < end or start < a < end < b
+                           for a, b in existing if a is not None and b is not None)):
+                continue
+            # Even faint bridges must consist of permitted, unclipped dark marks.
+            pieces = {Component((x, y + upper, r, b + upper), p.area)
+                      for p in dark for x, y, r, b in (p.box,)
+                      if left <= x and r <= right and top <= y and b <= bottom}
+            if not pieces or not pieces <= owned:
+                continue
+            stroke = _component_ink(part, band, threshold)
+            if stroke is None or not _complete_curve_component(part, stroke, height, 2):
+                continue
+            # A square ending bracket has vertical sides and a flat roof. Require
+            # both tips to bend inwards, with no attached number or extra branch.
+            inset = max(1, round(part.width * 0.1))
+            if any(stroke.getpixel((x, top)) == 0 for x in (left + inset, right - 1 - inset)):
+                continue
+            if any(len(ink) != ink[-1] - ink[0] + 1 for x in range(left, right)
+                   if (ink := [y for y in range(top, bottom) if stroke.getpixel((x, y)) == 0])):
+                continue
+            if len(_split_curve_at_cusps(notes, part, stroke, height, ((start, end),))) > 1:
+                continue
+            result.append(((start, end), (left, top + upper, right, bottom + upper)))
+            existing.add((start, end))
+    return result
 
 
 def _faint_curve_bridges(
