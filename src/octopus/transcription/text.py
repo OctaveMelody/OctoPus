@@ -15,7 +15,7 @@ from typing import Any, cast
 from unicodedata import normalize
 from xml.etree import ElementTree
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageFilter, ImageOps
 
 from .components import (
     Box,
@@ -412,6 +412,23 @@ def image_score_direction_text(
     return tuple(spans)
 
 
+def _has_faint_strokes(gray: Image.Image, crop: Box) -> bool:
+    """Veto a notation-only skip if the dark mask missed coherent light ink."""
+    import numpy as np
+
+    # Discount antialiasing next to the verified marks. Compare the remaining
+    # strokes to local paper, allowing more JPEG noise on a grainy background.
+    band = gray.crop(crop)
+    near_mark = np.asarray(band.filter(ImageFilter.MinFilter(3))) < 170
+    residual = np.where(near_mark, 255, np.asarray(band))
+    paper = int(np.median(residual))
+    contrast = min(20, max(6, round(10 * float(residual.std()))))
+    return any(
+        part.area >= 7
+        for part in connected_components(Image.fromarray(residual), threshold=paper - contrast)
+    )
+
+
 def _only_intervoice_rules(
     parts: list[Component], gap_height: int, top: int, bottom: int, note_height: int,
 ) -> bool:
@@ -525,14 +542,13 @@ def image_lyric_text(
                 padding = max(padding, round(note_height * 0.3))
             crop_top = max(0, low - padding)
             crop_bottom = min(height, high + padding)
-            if gap_parts and _only_intervoice_rules(
+            band = (margin, crop_top, width - margin, crop_bottom)
+            rules_only = bool(gap_parts) and _only_intervoice_rules(
                 gap_parts, gap_height, crop_top - gap_top, crop_bottom - gap_top, note_height,
-            ):
-                continue
-            if notation_only is not None and notation_only(
-                index, gray, (margin, crop_top, width - margin, crop_bottom),
-            ):
-                continue
+            )
+            if rules_only or (notation_only is not None and notation_only(index, gray, band)):
+                if not _has_faint_strokes(gray, band):
+                    continue
             glyph_parts = [part for part in connected_components(
                 gray.crop((margin, crop_top, width - margin, crop_bottom)),
             ) if part.height >= note_height * 0.5

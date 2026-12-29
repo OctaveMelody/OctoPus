@@ -760,8 +760,11 @@ def _lyric_recovery(
             elif any(char.isalpha() for char in span.text):
                 text_centers.append(span.center_y)
 
+    grouped_rows = {i for group in page.voice_groups for i in group.rows}
+
     def only_marks(index: int, gray: Image.Image, crop: Box) -> bool:
-        if index + 1 >= len(page.rows):
+        if (index + 1 >= len(page.rows) or index not in grouped_rows
+                or index + 1 not in grouped_rows):
             return False
         if any(crop[1] <= y < crop[3] for y in text_centers):
             return False
