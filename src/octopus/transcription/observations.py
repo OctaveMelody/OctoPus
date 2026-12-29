@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 
 from .components import Box
 from .decorations import Hairpin
@@ -47,6 +47,16 @@ class MusicRow:
     slur_origins: tuple[tuple[tuple[int | None, int | None], Box, int], ...] = ()
     # Inclusive note indices of visually corroborated numbered groups.
     tuplets: tuple[tuple[int, int], ...] = ()
+    # A breath can follow a sustain dash, which has no Note record.
+    sustain_breaths: tuple[Box, ...] = ()
+
+    def __setstate__(self, state: list[object]) -> None:
+        # Earlier frozen, slotted observations end at tuplets.
+        schema = fields(self)
+        if len(state) == len(schema) - 1:
+            state = [*state, ()]
+        for field, value in zip(schema, state, strict=True):
+            object.__setattr__(self, field.name, value)
 
 
 @dataclass(frozen=True, slots=True)

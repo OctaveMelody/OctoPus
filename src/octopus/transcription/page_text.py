@@ -19,6 +19,7 @@ from .directions import attach_score_directions, remove_attached_direction_text
 from .headers import extract_headers, printed_key_span, stacked_meter_span
 from .lyrics import extract_lyrics
 from .observations import MusicRow, PageObservation
+from .printed_marks import attach_printed_signs
 from .raster import read_page as _read_page
 from .text import (
     MIN_TEXT_SPAN_CONFIDENCE,
@@ -63,11 +64,13 @@ class _LyricRecovery:
     lyrics: tuple[TextSpan, ...] | None
 
 
+def _vertically_aligned(first: TextSpan, second: TextSpan) -> bool:
+    return abs(first.center_y - second.center_y) <= max(9, min(first.height, second.height) * 0.42)
+
+
 def _same_lyric_baseline(first: TextSpan, second: TextSpan, height: float) -> bool:
-    baseline_gap = abs(first.center_y - second.center_y)
     horizontal_gap = max(first.box[0] - second.box[2], second.box[0] - first.box[2], 0)
-    return (baseline_gap <= max(9, min(first.height, second.height) * 0.42)
-            and horizontal_gap <= height * 0.8)
+    return _vertically_aligned(first, second) and horizontal_gap <= height * 0.8
 
 
 def _lyric_glyph(character: str) -> bool:
@@ -180,8 +183,7 @@ def _split_corroborated_stacked_lyrics(
             matches = [other for other in spans if other is not span and other.confidence >= 0.7
                        and any("\u3400" <= char <= "\u9fff" for char in other.text)
                        and (other.box[2] <= left or other.box[0] >= right)
-                       and abs(other.center_y - piece.center_y)
-                       <= max(9, min(other.height, piece.height) * 0.42)]
+                       and _vertically_aligned(other, piece)]
             if not matches:
                 break
             anchors.append(min(matches, key=lambda other: abs(other.center_y - piece.center_y)))
@@ -602,8 +604,7 @@ def _lyric_baseline_text(
         # Crops can also contain the next voice's digits or performance marks.
         # Replace only corroborated lyric baselines, retaining all other text.
         def same_baseline(first: TextSpan, second: TextSpan) -> bool:
-            return (abs(first.center_y - second.center_y)
-                    <= max(9, min(first.height, second.height) * 0.42)
+            return (_vertically_aligned(first, second)
                     or first.height >= note_height * 1.8
                     and first.box[2] - first.box[0] < first.height
                     and sum("\u3400" <= char <= "\u9fff" for char in first.text) >= 2)
@@ -1373,7 +1374,7 @@ def _performance_text(
     page = replace(page, rows=rows, bz_overlays=overlays, text_spans=lyrics,
                    non_lyric_regions=_non_lyric_music_marks(gray, rows, retained))
     page = _recover_unclaimed_lyric_glyphs(path, gray, page)
-    return _recover_repeated_verse_glyphs(gray, page)
+    return attach_printed_signs(gray, _recover_repeated_verse_glyphs(gray, page))
 
 
 def _attach_score_text(

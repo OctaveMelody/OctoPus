@@ -109,9 +109,8 @@ def _row_marks(
         )
         for index, note in enumerate(row.notes)
     ]
-    event_marks.extend((box, "-", None) for box in row_sustains(
-        tuple(note.box for note in row.notes), row.unresolved_marks,
-    ))
+    for box in row_sustains(tuple(note.box for note in row.notes), row.unresolved_marks):
+        event_marks.append((box, "-&hx" if box in row.sustain_breaths else "-", None))
     # Keep dash ordering stable at a shared x-coordinate. Slur endpoints index notes
     # only; accompaniment brackets and hairpins still use the complete event stream.
     # A note is addressed by its position in the row and never by its box: separate
