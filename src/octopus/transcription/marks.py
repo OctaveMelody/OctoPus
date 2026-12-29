@@ -444,6 +444,43 @@ def _source_duration_tiers(
     ]
 
 
+def lower_dot_below_double_beam(
+    gray: Image.Image, note: Box, components: list[Component], barlines: tuple[int, ...],
+) -> Box | None:
+    """Locate one detached low dot relative to the lower of two printed strokes."""
+    left, top, right, bottom = note
+    height = bottom - top
+    center = (left + right) / 2
+    candidates = [
+        part for part in components
+        if bottom < part.box[1] <= bottom + height * 1.2
+        and abs((part.box[0] + part.box[2]) / 2 - center) <= (right - left) * 0.3
+        and max(2, height * 0.15) <= min(part.width, part.height)
+        and max(part.width, part.height) <= height * OCTAVE_DOT_MAX
+        and min(part.width, part.height) >= max(part.width, part.height) * 0.6
+        and part.area >= part.width * part.height * 0.55
+    ]
+    if len(candidates) != 1:
+        return None
+    dot = candidates[0].box
+    tiers = _source_duration_tiers(gray, note, barlines, threshold=210, gap=1)
+    if len(tiers) != 2:
+        return None
+    (upper, _, _), (lower, start, end) = tiers
+    if not (upper - bottom <= height * 0.35 and 1 < lower - upper <= height * 0.5
+            and height * 0.2 <= dot[1] - lower <= height * 0.55
+            and start <= (dot[0] + dot[2]) / 2 < end):
+        return None
+    # Avoid detached fragments of a character on the next lyric baseline.
+    if any(
+        0 <= part.box[1] - dot[3] <= height * 0.3 and part.height >= height * 0.5
+        and _overlap(dot[0], dot[2], part.box[0], part.box[2]) > 0
+        for part in components
+    ):
+        return None
+    return dot
+
+
 def has_parallel_duration_tiers(
     gray: Image.Image, note: Box, barlines: tuple[int, ...],
 ) -> bool:
@@ -470,7 +507,12 @@ def recover_faint_duration_tier(
     if any(
         0 < upper - bottom <= height * 0.35
         and 1 < lower - upper <= height * 0.6
-        and _overlap(a, b, c, d) >= max(b - a, d - c) * 0.75
+        # A short secondary beam can cover only part of a longer group.
+        # Both strokes already cover this digit. Require the shorter stroke
+        # to lie within the longer one when their lengths differ substantially.
+        and (_overlap(a, b, c, d) >= max(b - a, d - c) * 0.75
+             or (lower - upper <= height * 0.45
+                 and _overlap(a, b, c, d) >= min(b - a, d - c) * 0.85))
         for (upper, a, b), (lower, c, d) in zip(tiers, tiers[1:], strict=False)
     ):
         return 2

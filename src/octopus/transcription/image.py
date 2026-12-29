@@ -36,6 +36,7 @@ from .headers import printed_key_component_span
 from .marks import (
     has_parallel_duration_tiers,
     has_shared_duration_tiers,
+    lower_dot_below_double_beam,
     note_modifiers,
     recover_faint_duration_tier,
     row_parentheses,
@@ -2495,7 +2496,23 @@ def _row_with_source_marks(
             for peer in anchors[max(0, index - 1):index + 2]
         ):
             recovered_notes[index] = replace(note, duration_slashes=2)
-    unresolved = tuple(box for box in row.unresolved_marks if not any(
+    recovered_dots: set[Box] = set()
+    for index, note in enumerate(recovered_notes):
+        if note.duration_slashes != 2 or note.octave or note.digit == "0":
+            continue
+        dot = lower_dot_below_double_beam(source_gray, note.box, marks, row.barlines)
+        if dot is not None and not any(
+            other != note.box and other[0] <= (dot[0] + dot[2]) / 2 < other[2]
+            for other in notes
+        ):
+            recovered_notes[index] = replace(note, octave=-1)
+            recovered_dots.add(dot)
+    # Working-scale boxes can round outward when projected back onto the source.
+    def claimed(box: Box) -> bool:
+        return any(left <= (box[0] + box[2]) / 2 < right and top <= (box[1] + box[3]) / 2 < bottom
+                   for left, top, right, bottom in recovered_dots)
+
+    unresolved = tuple(box for box in row.unresolved_marks if not claimed(box) and not any(
         left <= (box[0] + box[2]) / 2 <= right
         and top <= (box[1] + box[3]) / 2 <= bottom
         for left, top, right, bottom in symbol_regions
@@ -2546,6 +2563,7 @@ def _row_with_source_marks(
     return replace(
         row, barlines=barlines, tuplets=tuplets,
         notes=tuple(recovered_notes), unresolved_marks=unresolved,
+        pitch_mark_regions=tuple(box for box in row.pitch_mark_regions if not claimed(box)),
         slurs=slurs, slur_origins=tuple(origin for origin in origins if origin[0] in slurs),
         parentheses=row_parentheses(music, height, marks, source_gray),
         hairpins=hairpins, decoration_regions=(*symbol_regions, *(pin.box for pin in hairpins)),
