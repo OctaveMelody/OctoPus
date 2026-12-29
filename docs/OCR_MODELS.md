@@ -1,6 +1,6 @@
 # Offline OCR model
 
-OctoPus uses RapidOCR 3.10.0 with ONNX Runtime 1.30.0 and
+OctoPus uses RapidOCR 3.10.1 with ONNX Runtime 1.30.0 and
 `opencv-python-headless==5.0.0.93`. Headless OpenCV removes GUI support; `cv2`, NumPy,
 Shapely and the other required dependencies remain. Do not install regular or contrib
 OpenCV alongside the headless distribution.

@@ -27,7 +27,7 @@ dependencies = [
 
 [project.optional-dependencies]
 transcription = [
-    "rapidocr==3.10.0",
+    "rapidocr==3.10.1",
     "onnxruntime==1.30.0",
     "opencv-python-headless==5.0.0.93",
 ]
@@ -40,7 +40,7 @@ pixel = [
 ]
 
 [dependency-groups]
-quality = ["mypy==2.1.0", "ruff==0.15.18"]
+quality = ["mypy==2.5.0", "ruff==0.17.8"]
 
 [project.scripts]
 octopus = "octopus.cli:main"

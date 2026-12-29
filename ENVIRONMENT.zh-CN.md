@@ -35,7 +35,7 @@ Linux 和 macOS 使用 `python3 scripts/setup.py`，Windows 使用 `py scripts\s
 
 - 需要 Python 3.12 或更新版本。原生引擎构建和 CI 使用 `.python-version` 指定的版本。
 - Python 运行与导出依赖：`pyproject.toml` 和 `uv.lock`。
-- OCR：`transcription` 可选依赖组锁定 `rapidocr==3.10.0`、`onnxruntime==1.30.0` 和
+- OCR：`transcription` 可选依赖组锁定 `rapidocr==3.10.1`、`onnxruntime==1.30.0` 和
   `opencv-python-headless==5.0.0.93`。无界面版 OpenCV 仍提供 `cv2`，请勿同时安装常规版
   或 contrib 版。唯一的默认方案使用 PP-OCRv6 Small 进行检测和识别，使用 PP-OCRv4 Mobile
   判断文字方向。多语种模型同时支持中英文。CPU 推理使用 2 个算子内线程和 1 个算子间线程。

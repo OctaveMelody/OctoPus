@@ -181,7 +181,7 @@ and Linux AppImage. PDF editions are available in
 [English](docs/PDF/OctoPus-User-Manual-en.pdf) and
 [Chinese](docs/PDF/OctoPus-User-Manual-zh-CN.pdf).
 
-For details on the JPS format, see the [Tomato JPS spec](https://github.com/yetist/jianpu-spec).
+For details on the JPS format, see the [Tomato JPS spec](https://github.com/yetist/jianpu-spec) v1.0.
 
 ## Planned improvements
 
@@ -192,7 +192,10 @@ For details on the JPS format, see the [Tomato JPS spec](https://github.com/yeti
 | LilyPond source file import | 2.0 | |
 | MIDI import and export | 2.0 | May include audio playback |
 | Color support for notes and lyrics | TBD | Requires an extension to the JPS format |
+| JPS v1 extended | TBD | new features + backports from JPS v2 |
 | Transcription accuracy improvement | Ongoing | |
+
+_**Note:** JPS v2 draft is a systematic change from v1. To maintain backward compatibility, OctoPus has no plan to adopt v2 in the near future. It will extend v1 with new features and some will be backported from v2._
 
 ## Disclaimer
 

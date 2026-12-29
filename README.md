@@ -159,7 +159,7 @@ py scripts\build_portable.py --bundles nsis --no-portable-zip
 
 在程序中打开**帮助 → 快速上手**可查看入门指南，打开**帮助 → 用户手册**可查阅完整说明。快速上手指南有[英文版](docs/QUICKSTART.md)和[简体中文版](docs/QUICKSTART.zh-CN.md)。[中英文离线手册](docs/user-manual/index.html)介绍编辑流程、支持的 JPS 记谱方式和当前限制，随 Windows 便携 ZIP、Linux AppImage 等发布包提供。另有[英文 PDF](docs/PDF/OctoPus-User-Manual-en.pdf)和[中文 PDF](docs/PDF/OctoPus-User-Manual-zh-CN.pdf)。
 
-JPS 格式详见[番茄简谱 JPS 规范](https://github.com/yetist/jianpu-spec)。
+JPS 格式详见[番茄简谱 JPS 规范](https://github.com/yetist/jianpu-spec) v1.0。
 
 ## 后续计划
 
@@ -170,7 +170,10 @@ JPS 格式详见[番茄简谱 JPS 规范](https://github.com/yetist/jianpu-spec)
 | LilyPond 源文件导入 | 2.0 | |
 | MIDI 导入和导出 | 2.0 | 可能加入音频播放 |
 | 为音符和歌词设置颜色 | 待定 | 需要扩展 JPS 格式 |
+| JPS v1 扩展 | 待定 | 新功能，并部分回移 JPS v2 特性 |
 | 提高识谱准确率 | 持续改进 | |
+
+_**注：** JPS v2 草案相对 v1 是系统性变更。为保持向后兼容，章鱼简谱近期没有采用 v2 的计划，将继续为 v1 扩展新功能，其中部分特性会从 v2 回移。_
 
 ## 免责声明
 

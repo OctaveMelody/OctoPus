@@ -39,7 +39,7 @@ worker.
 
 - Python 3.12 or newer. Native worker builds and CI use the version in `.python-version`.
 - Python runtime/export dependencies: `pyproject.toml` and `uv.lock`.
-- OCR: the `transcription` extra pins `rapidocr==3.10.0`, `onnxruntime==1.30.0` and
+- OCR: the `transcription` extra pins `rapidocr==3.10.1`, `onnxruntime==1.30.0` and
   `opencv-python-headless==5.0.0.93`. Headless OpenCV still provides `cv2`; it omits GUI
   support. Do not install regular or contrib OpenCV alongside it. The sole Default profile
   uses PP-OCRv6 Small detection/recognition and the shared PP-OCRv4 Mobile orientation
