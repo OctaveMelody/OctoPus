@@ -260,6 +260,7 @@ def _reconcile_crop_characters(
         if len(crop.character_centers) != len(crop.text):
             resolved.append(crop)
             continue
+        confidence = crop.confidence
         characters: list[str] = []
         centers: list[float] = []
         boxes: list[Box] = []
@@ -318,6 +319,12 @@ def _reconcile_crop_characters(
             consumed.setdefault(id(source), set()).add(source_index)
             last_source_center = source.character_centers[source_index]
             source_character = source.text[source_index]
+            # A weak crop must not demote an independently recognized
+            # singleton below the lyric cutoff. Leave accepted crops alone.
+            if (crop.confidence < MIN_TEXT_SPAN_CONFIDENCE <= source.confidence
+                    and len(crop.text) == 1 and source.text == character
+                    and "\u3400" <= character <= "\u9fff"):
+                confidence = max(confidence, source.confidence)
             selected = (source_character if source.confidence >= crop.confidence
                         else character)
             characters.append(selected)
@@ -342,7 +349,7 @@ def _reconcile_crop_characters(
                    max(item[2] for item in character_boxes),
                    max(item[3] for item in character_boxes))
         resolved.append(TextSpan(
-            "".join(characters), box, crop.confidence, tuple(centers),
+            "".join(characters), box, confidence, tuple(centers),
             crop.lyric_baselines, character_boxes,
         ))
     return tuple(resolved), consumed
@@ -511,6 +518,76 @@ def _header_spans(
     return (*spans, meter)
 
 
+def _resolve_collapsed_crops(
+    path: Path, spans: tuple[TextSpan, ...], lyrics: tuple[TextSpan, ...], height: float,
+) -> tuple[tuple[TextSpan, ...], tuple[TextSpan, ...]]:
+    """Keep distinct page glyphs when a crop collapses several columns into one."""
+    single = tuple(span for span in spans if (
+        len(span.text) == 1 and "\u3400" <= span.text <= "\u9fff"
+        and not span.lyric_baselines
+        and span.confidence >= UNCLAIMED_LYRIC_CROP_CONFIDENCE
+        and height * 0.5 <= span.box[2] - span.box[0] <= height * 2
+        and height * 0.7 <= span.height <= height * 2.25
+    ))
+    rejected: set[TextSpan] = set()
+    affected: set[TextSpan] = set()
+    for crop in lyrics:
+        if (crop.lyric_baselines or len(crop.text) != 1 or not "\u3400" <= crop.text <= "\u9fff"
+                or crop.box[2] - crop.box[0] <= crop.height * 3):
+            continue
+        covered = [s for s in single if crop.box[0] <= s.center_x <= crop.box[2]
+                   and _same_lyric_baseline(s, crop, height) and s.confidence > crop.confidence]
+        if covered and max(s.center_x for s in covered) - min(
+            s.center_x for s in covered
+        ) >= height * 1.5:
+            rejected.add(crop)
+            affected.update(covered)
+    if not rejected:
+        return spans, lyrics
+
+    # A neighboring verse can suggest a reading, but cannot supply it. Confirm
+    # the actual glyph in this verse independently before changing any text.
+    gray = None
+    corrected = []
+    for span in spans:
+        if span in affected:
+            peers = {s.text for s in single if (
+                s.text != span.text and s.confidence > span.confidence
+                and abs(s.center_x - span.center_x) < height * 0.4
+                and height <= abs(s.center_y - span.center_y) <= height * 2
+                and (s.box[3] <= span.box[1] + 2 or span.box[3] <= s.box[1] + 2)
+            )}
+            if len(peers) == 1:
+                if gray is None:
+                    gray = _read_page(path)
+                span = _confirm_verse_glyph(gray, span, next(iter(peers)))
+        corrected.append(span)
+    return tuple(corrected), tuple(crop for crop in lyrics if crop not in rejected)
+
+
+def _confirm_verse_glyph(gray: Image.Image, span: TextSpan, candidate: str) -> TextSpan:
+    import numpy as np
+
+    engine = text._ocr_engine()
+    if engine is None:
+        return span
+    left, top, right, bottom = span.box
+    if min(right - left, bottom - top) <= 2:
+        return span
+    tile = gray.crop((left + 1, top + 1, right - 1, bottom - 1))
+    bounds = tile.point(lambda v: 255 if v < UNCLAIMED_LYRIC_INK_LEVEL else 0).getbbox()
+    if not bounds or min(bounds[2] - bounds[0], bounds[3] - bounds[1]) < span.height * 0.4:
+        return span
+    tile = ImageOps.expand(tile.crop(bounds), border=4, fill=255).convert("RGB")
+    tile = tile.resize((tile.width * UNCLAIMED_LYRIC_TILE_UPSCALE,
+                        tile.height * UNCLAIMED_LYRIC_TILE_UPSCALE), Image.Resampling.LANCZOS)
+    reading, _ = text._ocr_call(engine, np.asarray(tile), use_det=False, use_cls=False)
+    if (reading and len(reading) == 1 and reading[0][0] == candidate
+            and float(reading[0][1]) >= UNCLAIMED_LYRIC_TILE_CONFIDENCE):
+        return replace(span, text=candidate, confidence=float(reading[0][1]))
+    return span
+
+
 def _lyric_baseline_text(
     path: Path, page: PageObservation, spans: tuple[TextSpan, ...]
 ) -> tuple[TextSpan, ...]:
@@ -569,6 +646,7 @@ def _lyric_baseline_text(
             )),
             *lyrics,
         )
+    spans, lyrics = _resolve_collapsed_crops(path, spans, lyrics, note_height)
     return _merge_lyric_readings(spans, lyrics, page.rows[0].box[1], note_height)
 
 

@@ -70,7 +70,16 @@ def _lyric_units(span: TextSpan) -> list[tuple[str, float]]:
     if any("\u3400" <= character <= "\u9fff" for character in text) or _ANNOTATION.fullmatch(text):
         units: list[tuple[str, float]] = []
         width = span.box[2] - span.box[0]
-        for match in re.finditer(_ANNOTATION.pattern + "|" + _ROMAN_VERSE.pattern + "|.", text):
+        # Fused verse numbers share one untimed label. Match against the
+        # original string so following syllables retain their OCR positions.
+        labels = re.match(r"^(?:[1-9][.．]\s*){2,}(?=[\u3400-\u9fff])", text)
+        start = 0
+        if labels:
+            label_text = " ".join(re.findall(r"[1-9][.．]", labels.group()))
+            units.append((f'"{label_text}"', span.box[0]))
+            start = labels.end()
+        pattern = re.compile(_ANNOTATION.pattern + "|" + _ROMAN_VERSE.pattern + "|.")
+        for match in pattern.finditer(text, start):
             word = match.group()
             if word.isspace():
                 continue
@@ -197,7 +206,22 @@ def _deduplicate_overlapping_glyphs(spans: list[TextSpan]) -> tuple[TextSpan, ..
             character_centers=centers,
             character_boxes=character_boxes,
         )
-    return tuple(span for span in selected if span is not None)
+    def already_positioned(span: TextSpan) -> bool:
+        # Whole-page OCR sometimes provides just the outer box for a single
+        # glyph. Only suppress it if a retained crop covers that same ink.
+        # A braced syllable belongs to multiple verses and must survive.
+        if (span.character_boxes or span.lyric_baselines
+                or not _CJK_CHARACTERS.fullmatch(span.text)):
+            return False
+        return any(
+            other_character == span.text and len(other.text) > 1 and other.confidence >= 0.9
+            and abs(span.center_x - (box[0] + box[2]) / 2) <= span.height * 0.3
+            and abs(span.center_y - (box[1] + box[3]) / 2) <= span.height * 0.3
+            and _glyph_boxes_overlap(box, span.box)
+            for box, _, other, other_character in occupied
+        )
+
+    return tuple(span for span in selected if span is not None and not already_positioned(span))
 
 
 def _multibaseline_glyphs(spans: list[TextSpan]) -> set[tuple[int, int]]:
