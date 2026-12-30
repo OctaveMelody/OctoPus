@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from fractions import Fraction
 from itertools import accumulate, pairwise
-from typing import Any
 
 from ....normalization.types import MusicEvent, SystemModel, VoiceModel
 from ....parser.ast import MusicTokenKind
@@ -68,6 +67,7 @@ def reconcile_hidden_rest_slots(
 
 
 _Events = tuple[MusicEvent, ...]
+_Measures = list[tuple[_Events, MusicEvent]]
 
 
 def _timed(events: _Events) -> _Events:
@@ -129,14 +129,22 @@ def _needs_hidden_rest_for_sustain_alignment(
     current = measures[idx][0]
     previous = tuple(_measure_duration(e) for e, _ in measures[:idx])
     siblings: dict[Fraction, list[_Events]] = {}
+    row_measures = [measures]
     for address in rows:
-        if address.voice == voice.voice:
-            continue
         sibling = next((v for v in system.voices if v.voice == address.voice), None)
         if sibling is None:
             continue
-        other = _source_measures(sibling, address.source_line)
-        if len(other) <= idx or _region_has_hidden_or_block(sibling, other[: idx + 1]):
+        other = (
+            measures if sibling is voice and address.source_line == line
+            else _source_measures(sibling, address.source_line)
+        )
+        # All rows can carry meter changes, even when they cannot be duration peers.
+        row_measures.append(other)
+        if (
+            address.voice == voice.voice
+            or len(other) <= idx
+            or _region_has_hidden_or_block(sibling, other[: idx + 1])
+        ):
             continue
         if tuple(_measure_duration(e) for e, _ in other[:idx]) == previous:
             events = other[idx][0]
@@ -145,7 +153,7 @@ def _needs_hidden_rest_for_sustain_alignment(
         return False
     longest = max(siblings)
     peers = siblings[longest]
-    measure_meter = _resolved_measure_meter(measures, idx, time_sig, system, rows)
+    measure_meter = _resolved_measure_meter(row_measures, idx, time_sig)
     # Earlier generated slots consume no time and allow repeated syncopation.
     if len(rows) == 2 and _syncopated_pair(current, peers[0], measure_meter):
         return True
@@ -234,27 +242,16 @@ def _inline_meter(code: str) -> str | None:
 
 
 def _resolved_measure_meter(
-    measures: list[tuple[_Events, MusicEvent]],
+    row_measures: list[_Measures],
     idx: int,
     time_sig: str,
-    system: SystemModel,
-    addresses: tuple[Any, ...],
 ) -> str:
     """Resolve the meter at the target measure from prior inline barline labels."""
     meter = time_sig
-    row_measures: list[list[tuple[_Events, MusicEvent]]] = [list(measures)]
-    for address in addresses:
-        sibling = next((v for v in system.voices if v.voice == address.voice), None)
-        if sibling is not None:
-            row_measures.append(_source_measures(sibling, address.source_line))
     for measure_index in range(idx):
         for row_measure in row_measures:
-            if measure_index >= len(row_measure):
-                continue
-            barline = row_measure[measure_index][1].code or ""
-            inline = _inline_meter(barline)
-            if inline is not None:
-                meter = inline
+            if measure_index < len(row_measure):
+                meter = _inline_meter(row_measure[measure_index][1].code or "") or meter
     return meter
 
 
@@ -277,7 +274,7 @@ def _opening_measure_has_spare_slot(
 def _source_measures(
     voice: VoiceModel,
     source_line: int,
-) -> list[tuple[_Events, MusicEvent]]:
+) -> _Measures:
     row = [event for event in voice.events if event.span.start.line == source_line]
     return [
         (tuple(measure[:-1]), measure[-1]) for measure in split_events_into_measures(row)
@@ -291,7 +288,7 @@ def _measure_duration(events: _Events) -> Fraction:
 
 def _region_has_hidden_or_block(
     voice: VoiceModel,
-    measures: list[tuple[_Events, MusicEvent]],
+    measures: _Measures,
 ) -> bool:
     events = [event for measure, barline in measures for event in (*measure, barline)]
     indexes = {event.index for event in events}

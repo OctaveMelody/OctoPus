@@ -15,7 +15,7 @@ from ..profiles import LegacyIntrinsicProfile
 from ..reserves.interval_reserves import allocate
 from ..rows.row_signatures import has_single_verse, lyricless_hook, row_lyric_profiles
 from ..shared_measure.slicing import measure_spans, row_barline_indices, timed_intervals
-from ..streams import first_meter
+from ..streams import first_meter, restored_meter_bar_index
 
 _SOUNDED = {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
 
@@ -233,13 +233,11 @@ def apply_hidden_pickup_reserves(
 
 def space_restored_measure(row: Sequence[LayoutEvent], widths: list[float], time_sig: str) -> None:
     """Give a restored 4/4 bar its meter gap and pay each beat-ending dot once."""
-    if (not leading_dotted_tie(row, time_sig) or not single_source_line(row)
-            or any(i.block for i in row)):
+    if not leading_dotted_tie(row, time_sig) or not single_source_line(row):
         return
-    changes = [i for i, item in enumerate(row) if "'p:" in item.event.code]
-    if [row[i].event.code for i in changes] != ["|'p:2/4'", "|'p:4/4'"]:
+    bar = restored_meter_bar_index(row, repeat=False)
+    if bar is None:
         return
-    bar = changes[-1]
     end = next((i for i in row_barline_indices(row) if i > bar), None)
     if end is None or sum(event_duration_fraction(i.event) for i in row[bar + 1:end]) != 4:
         return

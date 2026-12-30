@@ -19,7 +19,7 @@ from .construct_stream import (
 )
 from .duration_lines import hairpin_line_elements as _hairpin_line_elements
 from .event_policy import previous_visible_musical_by_layout_event
-from .event_stream import _event_item_elements
+from .event_stream import _event_item_elements, _suppressed_hidden_extension_ids
 from .lyrics import lyrics_by_host as _lyrics_by_host
 from .marks import _marks_by_host
 from .types import GraceRenderPlan
@@ -36,6 +36,7 @@ def _score_stream_elements(
     meters, decoration_marks_by_host, local_marks_by_host = _marks_by_host(layout)
     blocks = _block_construct_elements_by_event(layout)
     previous = previous_visible_musical_by_layout_event(layout)
+    suppressed_extensions = _suppressed_hidden_extension_ids(layout)
     visible = sorted(layout.events, key=lambda i: (i.line, i.slot, i.voice))
     events = visible + layout.hidden_events
     notes: list[list[SvgElement]] = []
@@ -44,7 +45,9 @@ def _score_stream_elements(
     for index, item in enumerate(events):
         main = index < len(visible)
         host = (item.voice, item.line, item.slot)
-        note: list[SvgElement] = list(_event_item_elements(layout, item, meters, previous))
+        note: list[SvgElement] = list(
+            _event_item_elements(layout, item, meters, previous, suppressed_extensions)
+        )
         note.extend(blocks.get(id(item), ()))
         if main:
             note.extend(lyrics_by_host.pop(host, ()))

@@ -136,26 +136,22 @@ def topology_to_dict(
     return result
 
 
+_INTERNAL_CONSTRUCT_FIELDS = frozenset(
+    {
+        "constructs",
+        "construct_ids",
+        "construct_roles",
+        "singleton_parenthesis_provenance",
+        "voice_groups",
+        "source_voice_by_line",
+        "unresolved_span_states",
+    }
+)
+
+
 def strip_internal_construct_metadata(value: Any) -> Any:
-    """Keep compatibility snapshots free of renderer-only topology fields."""
-    if isinstance(value, dict):
-        return {
-            key: strip_internal_construct_metadata(item)
-            for key, item in value.items()
-            if key
-            not in {
-                "constructs",
-                "construct_ids",
-                "construct_roles",
-                "singleton_parenthesis_provenance",
-                "voice_groups",
-                "source_voice_by_line",
-                "unresolved_span_states",
-            }
-        }
-    if isinstance(value, list):
-        return [strip_internal_construct_metadata(item) for item in value]
-    return value
+    """Project a model or JSON-compatible value without renderer-only topology fields."""
+    return json_value(value, exclude_fields=_INTERNAL_CONSTRUCT_FIELDS)
 
 
 __all__ = [

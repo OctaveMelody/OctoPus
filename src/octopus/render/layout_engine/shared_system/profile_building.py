@@ -13,7 +13,7 @@ from ...core.layout_widths import (
     INTRINSIC_SHORT_STEP,
 )
 from ...core.lyric_text import is_wide
-from ..grid.grid_classifiers import uses_shifted_voice_measure_grid
+from ..grid.grid_classifiers import uses_compact_four_voice_grid, uses_shifted_voice_measure_grid
 from ..grid.shared_grid_policies import uses_single_lyric_compound_grid
 from ..hidden.hidden_streams import event_duration_fraction
 from ..intrinsic.builder import build_legacy_intrinsic_profile
@@ -73,7 +73,7 @@ def build_shared_raw_profiles(
             and row[-1].event.code == "|" for row in rows
         ),
         uses_shifted_voice_grid=uses_shifted_voice_measure_grid(rows),
-        uses_compact_four_voice_grid=len(rows) == 4 and left == 83.0,
+        uses_compact_four_voice_grid=uses_compact_four_voice_grid(rows, left),
         uses_parallel_two_voice_lyric_grid=(
             both_sing and classification.same_rhythm
         ),

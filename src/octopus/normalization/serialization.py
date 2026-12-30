@@ -4,13 +4,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-from octopus._json import json_value
-from octopus.normalization.topology import (
-    strip_internal_construct_metadata as _strip_internal_construct_metadata,
-)
-from octopus.normalization.topology import (
-    topology_to_dict,
-)
+from octopus.normalization.topology import strip_internal_construct_metadata, topology_to_dict
 from octopus.normalization.types import ScoreModel
 
 
@@ -18,7 +12,7 @@ def model_to_dict(
     model: ScoreModel, *, include_diagnostics: bool = False
 ) -> dict[str, Any]:
     """Serialize a portable model, or include provenance for explicit diagnostics."""
-    result = cast(dict[str, Any], _strip_internal_construct_metadata(json_value(model)))
+    result = cast(dict[str, Any], strip_internal_construct_metadata(model))
     if not include_diagnostics:
         for key in ("source_path", "source_key", "record"):
             result.pop(key, None)

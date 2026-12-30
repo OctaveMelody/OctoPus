@@ -17,6 +17,7 @@ from ...core.layout_widths import (
 from ...core.lyric_text import CJK_TRAILING_PUNCTUATION, wide_count
 from ...core.source_timing import duration_marker_in_event
 from ..dotted.dotted_reserves import has_tie_role
+from ..streams import restored_meter_bar_index
 
 SHORT_STEP = INTRINSIC_SHORT_STEP
 PLAIN_STEP = INTRINSIC_PLAIN_STEP
@@ -316,5 +317,4 @@ def assemble_intrinsic_widths(
 
 
 def restores_repeat(row: Sequence[LayoutEvent]) -> bool:
-    changes = [i.event.code for i in row if "'p:" in i.event.code]
-    return changes == ["|'p:2/4'", "|z'p:4/4'"] and not any(i.block for i in row)
+    return restored_meter_bar_index(row, repeat=True) is not None

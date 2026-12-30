@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
+from itertools import chain
+
 from ...normalization.brackets import is_visible_music_token as is_visible_event
 from ...parser.ast import MusicTokenKind
 from ..core.elements import RenderElement
@@ -13,10 +16,11 @@ from .marks import _inline_time_signature_elements, _marks_by_host
 def _render_event_elements(layout: LayoutPage) -> list[RenderElement]:
     previous = policy.previous_visible_musical_by_layout_event(layout)
     meters, _, _ = _marks_by_host(layout, meters_only=True)
+    suppressed_extensions = _suppressed_hidden_extension_ids(layout)
     return [
         element
         for item in (*layout.events, *layout.hidden_events)
-        for element in _event_item_elements(layout, item, meters, previous)
+        for element in _event_item_elements(layout, item, meters, previous, suppressed_extensions)
     ]
 
 
@@ -25,6 +29,7 @@ def _event_item_elements(
     item: LayoutEvent,
     marks_by_host: dict[tuple[int, int, int], LayoutMark],
     previous_musical_by_event_id: dict[int, LayoutEvent | None],
+    suppressed_extensions: set[int],
 ) -> list[RenderElement]:
     if not is_visible_event(item.event) or policy.is_suppressed_dsb_hidden_slur_rest(layout, item):
         return []
@@ -44,7 +49,7 @@ def _event_item_elements(
         ))
 
     glyph = policy.event_glyph_id(layout, item)
-    if glyph and not _should_suppress_hidden_extension_glyph(layout, item):
+    if glyph and id(item) not in suppressed_extensions:
         hidden = item.block in {"bz-hidden", "dsb-hidden", "dsb-hidden-tail"}
         bar = event.kind == MusicTokenKind.BARLINE
         if bar and (hidden or item.block in {"bz", "bz-tail", "dsb-tail"}):
@@ -65,41 +70,55 @@ def _event_item_elements(
     return elements
 
 
-def _should_suppress_hidden_extension_glyph(
-    layout: LayoutPage,
-    item: LayoutEvent,
-) -> bool:
+def _is_source_extension(item: LayoutEvent) -> bool:
     event = item.event
-    if not (
+    return (
         event.kind == MusicTokenKind.EXTENSION
         and event.index >= 0
         and event.raw == event.code == event.source_code == "-"
         and event.span.start.offset >= 0
         and event.span.end.offset == event.span.start.offset + 1
-    ):
-        return False
-    if item.block == "bz-hidden":
-        return True
-    if item.block != "dsb-hidden":
-        return False
+    )
 
-    # Equal nearest offsets have ambiguous ownership. Keep the glyph in that case.
-    previous = None
-    latest = -1
-    for candidate in layout.hidden_events:
-        offset = candidate.event.span.start.offset
-        if candidate.event.index >= 0 and max(0, latest) <= offset < event.span.start.offset:
-            previous = candidate if offset > latest else None
-            latest = offset
-    if previous is None:
-        return False
-    block_construct_ids = {
+
+def _suppressed_hidden_extension_ids(layout: LayoutPage) -> set[int]:
+    suppressed: set[int] = set()
+    dsb_extensions: list[LayoutEvent] = []
+    for item in chain(layout.events, layout.hidden_events):
+        if item.block not in {"bz-hidden", "dsb-hidden"} or not _is_source_extension(item):
+            continue
+        if item.block == "bz-hidden":
+            suppressed.add(id(item))
+        else:
+            dsb_extensions.append(item)
+    if not dsb_extensions:
+        return suppressed
+
+    # A shared source offset has no unique owner, even across voices.
+    source_by_offset: dict[int, LayoutEvent | None] = {}
+    for item in layout.hidden_events:
+        offset = item.event.span.start.offset
+        if item.event.index >= 0 and offset >= 0:
+            source_by_offset[offset] = None if offset in source_by_offset else item
+    offsets = sorted(source_by_offset)
+    block_ids = {
         construct.construct_id
         for construct in layout.constructs
         if construct.kind == "block" and construct.construct_id is not None
     }
-    current_construct_ids = set(event.construct_ids) & block_construct_ids
-    previous_construct_ids = set(previous.event.construct_ids) & block_construct_ids
+    for item in dsb_extensions:
+        position = bisect_left(offsets, item.event.span.start.offset)
+        previous = source_by_offset[offsets[position - 1]] if position else None
+        if previous is not None and _same_hidden_dsb_owner(item, previous, block_ids):
+            suppressed.add(id(item))
+    return suppressed
+
+
+def _same_hidden_dsb_owner(
+    item: LayoutEvent, previous: LayoutEvent, block_ids: set[str],
+) -> bool:
+    current_construct_ids = set(item.event.construct_ids) & block_ids
+    previous_construct_ids = set(previous.event.construct_ids) & block_ids
 
     return (
         item.block == previous.block == "dsb-hidden"

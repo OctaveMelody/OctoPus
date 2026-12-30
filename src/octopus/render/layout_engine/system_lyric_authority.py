@@ -7,6 +7,7 @@ from functools import partial
 from octopus.normalization.types import LyricLineModel
 from octopus.render.core.layout_types import LayoutEvent, LayoutPage, PageMetrics
 
+from .grid.grid_classifiers import uses_compact_four_voice_grid
 from .grid.grid_policies import uses_parallel_first_ending_bilingual_grid
 from .lyrics.lyric_selection import is_supported_legacy_lyric_line
 from .lyrics.lyrics import _legacy_lyric_text_by_event, _single_voice_owner_by_line
@@ -33,7 +34,7 @@ def _include_aligned_lyricless_voice_authorities(
     distinct = len(set(rhythms)) == len(rows)
     slots = [(len(row), row_barline_indices(row)) for row in rows]
     mixed = any(item.x != left for row in rows for item in row if item.slot == 0)
-    compact = len(rows) == 4 and left == 83.0
+    compact = uses_compact_four_voice_grid(rows, left)
     for i, row in enumerate(rows):
         if i in texts or not visible[i] or not row or row[0].x != left:
             continue

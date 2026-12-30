@@ -16,6 +16,7 @@ _SPECIAL_PITCH_KINDS = {
     9: MusicTokenKind.RHYTHM_NOTE,
 }
 _DECORATION_RE = re.compile(r"&(?P<name>(?:sby|xby|cy)\+|[A-Za-z]+(?:\s+tempo)?)")
+_BARLINE_DC_RE = re.compile(r"&(?P<name>dc)\.(?=&|$)")
 _EXTENSION_RE = re.compile(r"-+[!*<>+]*(?:&[A-Za-z]+)*$")
 _BLOCK_NAME_RE = re.compile(r"[A-Za-z]+")
 _TUPLET_START_RE = re.compile(r"\(y(?:([0-9]+):)?")
@@ -26,6 +27,7 @@ _SINGLE_CLOSERS = {
 # Split a dash run before a compact ASCII note. Other atoms end at a structural mark or space.
 _ATOM_RE = re.compile(r'--+(?=[0-9])|[^\s\[\]{}()"|:]+')
 _MODIFIER_CHARS = frozenset("<>+!~./^,")
+_MAX_GRACE_DEPTH = 64
 _NOTE_SUFFIX_CHARS = frozenset(
     ("'", ",", ".", "/", "#", "$", "=", "<", ">", "+", "!", "~", "^", "\\")
 )
@@ -39,12 +41,15 @@ class MusicLexer:
         body_column: int,
         line_offset: int,
         diagnostics: DiagnosticSink,
+        *,
+        grace_depth: int = 0,
     ) -> None:
         self.body = body
         self.line = line
         self.body_column = body_column
         self.line_offset = line_offset
         self.diagnostics = diagnostics
+        self.grace_depth = grace_depth
         self.index = 0
         self.tokens: list[MusicToken] = []
 
@@ -100,25 +105,35 @@ class MusicLexer:
         ):
             end, closed = self._balanced_end(start, "[", "]")
             self.index = end
-            value_end = end - 1 if closed else end
-            child_start = start + 1
-            if child_start < value_end and self.body[child_start] == "h":
-                child_start += 1
-            children = MusicLexer(
-                self.body[child_start:value_end],
-                self.line,
-                self.body_column + child_start,
-                self.line_offset,
-                self.diagnostics,
-            ).lex()
-            self._append(
-                MusicTokenKind.GRACE_GROUP,
-                start,
-                end,
-                value=self.body[start + 1 : value_end],
-                attached=attached,
-                children=children,
-            )
+            if self.grace_depth >= _MAX_GRACE_DEPTH:
+                token = self._append(MusicTokenKind.UNKNOWN, start, end, attached=attached)
+                self._diagnose(
+                    "JPS108",
+                    f"Grace-note nesting exceeds {_MAX_GRACE_DEPTH} groups",
+                    token.span,
+                    "Preserved the complete excess group as an unknown token",
+                )
+            else:
+                value_end = end - 1 if closed else end
+                child_start = start + 1
+                if child_start < value_end and self.body[child_start] == "h":
+                    child_start += 1
+                children = MusicLexer(
+                    self.body[child_start:value_end],
+                    self.line,
+                    self.body_column + child_start,
+                    self.line_offset,
+                    self.diagnostics,
+                    grace_depth=self.grace_depth + 1,
+                ).lex()
+                self._append(
+                    MusicTokenKind.GRACE_GROUP,
+                    start,
+                    end,
+                    value=self.body[start + 1 : value_end],
+                    attached=attached,
+                    children=children,
+                )
             if not closed:
                 self._diagnose(
                     "JPS105",
@@ -218,19 +233,19 @@ class MusicLexer:
 
         suffix = self.body[pitch_index + 1 : self.index]
         postfix = "".join(char for char in suffix if char in "#$=")
+        accidental = self.body[start:pitch_index] + postfix
         digit = self.body[pitch_index]
-        if not digit.isascii() or len(postfix) > 1:
+        if not digit.isascii() or len(accidental) > 1:
             self._append_unknown(start, self.index, attached)
             return
 
         pitch = int(digit)
-        prefix = self.body[start:pitch_index]
         token = MusicToken(
             kind=_SPECIAL_PITCH_KINDS.get(pitch, MusicTokenKind.NOTE),
             raw=self.body[start:self.index],
             span=self._span(start, self.index),
             pitch=pitch,
-            accidental=prefix or postfix or None,
+            accidental=accidental or None,
             octave=suffix.count("'") - suffix.count(","),
             duration_slashes=suffix.count("/"),
             duration_dots=suffix.count("."),
@@ -242,22 +257,24 @@ class MusicLexer:
 
     def _append_atom(self, raw: str, start: int, end: int, attached: bool) -> None:
         if raw.startswith("&"):
+            decoration_matches = []
+            decoration_end = 0
+            # The period belongs to the barline sign, also when another mark follows.
             if (
-                raw == "&dc."
-                and attached
+                attached
                 and self.tokens
                 and self.tokens[-1].kind == MusicTokenKind.BARLINE
+                and (dc := _BARLINE_DC_RE.match(raw))
             ):
-                self._append(
-                    MusicTokenKind.DECORATION, start, end,
-                    value="dc", decorations=("dc",), attached=True,
-                )
-                return
-            decoration_matches = tuple(_DECORATION_RE.finditer(raw))
+                decoration_matches.append(dc)
+                decoration_end = dc.end()
+            while (match := _DECORATION_RE.match(raw, decoration_end)) is not None:
+                decoration_matches.append(match)
+                decoration_end = match.end()
             if decoration_matches:
-                decoration_end = decoration_matches[-1].end()
                 trailing = raw[decoration_end:]
-                if trailing.isdigit() or all(char in _MODIFIER_CHARS for char in trailing):
+                compact_note = bool(trailing and trailing[0] in "0123456789")
+                if compact_note or all(char in _MODIFIER_CHARS for char in trailing):
                     for match in decoration_matches:
                         value = match.group("name")
                         self._append(
@@ -269,7 +286,7 @@ class MusicLexer:
                             attached=attached,
                         )
                         attached = True
-                    if trailing.isdigit():
+                    if compact_note:
                         # The main lexer handles the compact notes after the marks.
                         self.index = start + decoration_end
                     elif trailing:
@@ -290,11 +307,15 @@ class MusicLexer:
                     attached = True
                 start += len(dashes) - 1
         else:
-            prefix = raw.split("&", 1)[0]
-            if not prefix or any(char not in _MODIFIER_CHARS for char in prefix):
+            if raw[0] not in _MODIFIER_CHARS or (
+                decorations := _modifier_decorations(raw)
+            ) is None:
                 self._append_unknown(start, end, attached)
                 return
-            kind = MusicTokenKind.MODIFIER
+            self._append(
+                MusicTokenKind.MODIFIER, start, end, decorations=decorations, attached=attached,
+            )
+            return
         decorations = tuple(match["name"] for match in _DECORATION_RE.finditer(raw))
         self._append(kind, start, end, decorations=decorations, attached=attached)
 
@@ -369,6 +390,21 @@ class MusicLexer:
         start = span.start.column - self.body_column
         end = span.end.column - self.body_column
         self.diagnostics.add(code, message, severity, span, self.body[start:end], recovery)
+
+
+def _modifier_decorations(raw: str) -> tuple[str, ...] | None:
+    """Read every modifier and decoration in an atom, rejecting gaps."""
+    decorations: list[str] = []
+    index = 0
+    while index < len(raw):
+        if raw[index] in _MODIFIER_CHARS:
+            index += 1
+        elif (match := _DECORATION_RE.match(raw, index)) is not None:
+            decorations.append(match["name"])
+            index = match.end()
+        else:
+            return None
+    return tuple(decorations)
 
 
 def lex_music(

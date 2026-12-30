@@ -10,6 +10,11 @@ from ..signatures import grid_event_signature
 from ..streams import split_events_into_measures
 
 
+def uses_compact_four_voice_grid(rows: Sequence[Sequence[LayoutEvent]], left: float) -> bool:
+    """Select the compact shared grid at its exact four-voice note origin."""
+    return len(rows) == 4 and left == 83.0
+
+
 def uses_shifted_voice_measure_grid(rows: Sequence[Sequence[LayoutEvent]]) -> bool:
     """Return whether two voices share a grid offset by one leading measure."""
 
@@ -27,4 +32,4 @@ def uses_shifted_voice_measure_grid(rows: Sequence[Sequence[LayoutEvent]]) -> bo
     return min(len(first), len(second)) >= 8 and first[:3] == second[1:4]
 
 
-__all__ = ["uses_shifted_voice_measure_grid"]
+__all__ = ["uses_compact_four_voice_grid", "uses_shifted_voice_measure_grid"]
