@@ -38,15 +38,7 @@ def event_shape(event: MusicEvent) -> str:
     )
 
 
-# Factor repeated phrases without changing the bar ordinal or construct roles.
-# These are exact event shapes, including authored and generated barlines.
-_REST_ENTRY = ("Rs", "Ns", "Ns(@slur:start", "Ns)@slur:end")
-_QUARTER_SLUR = ("N(@slur:start", "N@slur:inside", "N@slur:inside", "B")
-_TIED_CLOSING_PHRASE = (
-    *_QUARTER_SLUR,
-    "N(@slur:inside@tie:start", "E@slur:inside@tie:inside", "E@slur:inside@tie:inside",
-    "Ns))@slur:end@tie:end", "T",
-)
+# Exact shapes retained for cases without a supported semantic rule.
 _SUSTAIN_PHRASE = (
     "Ns", "Ns", "Ns(@slur:start", "Ns)@slur:end", "N", "E", "B",
     "Ns", "N", "Ns", "N", "N", "B",
@@ -57,17 +49,6 @@ _SUSTAIN_PHRASE = (
 
 _HIDDEN_REST_ROW_SIGNATURES: frozenset[tuple[int, tuple[str, ...]]] = frozenset(
     {
-        # Both responses repeat the entry and pad both the written and closing bars.
-        *((bar, ("Rs", "B", *_REST_ENTRY, *answer, "B", *_REST_ENTRY, "Nd", "T"))
-          for bar in (2, 3)
-          for answer in (("N(@slur:start", "N)@slur:end"), ("Ns", "E"))),
-        (2, ("Rs", "B", "R", *_TIED_CLOSING_PHRASE)),
-        (2, ("Rs", "B", "R@annotation:host", *_TIED_CLOSING_PHRASE)),
-        (2, (
-            "Rs", "B", "R@annotation:host", *_QUARTER_SLUR,
-            "Nd@slur:inside", "Ns@slur:inside", "N(@slur:inside@tie:start",
-            "Ns))@slur:end@tie:end", "T",
-        )),
         (3, (
             "Nss", "Nss", "B",
             "Nsd", "Nss", "Ns", "Nss", "Nss(@tie:start", "Nss)@tie:end", "Ns", "Nss(@tie:start",

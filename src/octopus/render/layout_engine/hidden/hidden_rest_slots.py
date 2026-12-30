@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from fractions import Fraction
 from itertools import accumulate, pairwise
 
-from ....normalization.types import MusicEvent, SystemModel, VoiceModel
+from ....normalization.types import MusicEvent, SystemModel, VoiceGroupModel, VoiceModel
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ...core.layout_widths import REST_WIDTH
+from ...core.roles import construct_ids_for_role
 from ..beat_grid_engine.analysis import singleton_exact_beat_columns
 from ..streams import first_meter, meter_beat_duration, split_events_into_measures
 from ..visibility import (
@@ -91,11 +93,21 @@ def _needs_hidden_rest_before_barline(
         return False
     if _is_bz_placeholder_event(previous.event):
         return False
-    if system is not None and _needs_hidden_rest_for_sustain_alignment(
-        system, row, barline_index, time_sig=time_sig
+    if system is not None and (
+        _needs_hidden_rest_for_sustain_alignment(system, row, barline_index, time_sig=time_sig)
+        or _needs_pickup_phrase_slot(system, row, barline_index, time_sig)
     ):
         return True
     return _hidden_rest_slot_signature(row, barline_index) in _HIDDEN_REST_ROW_SIGNATURES
+
+
+def _source_group(system: SystemModel, voice: int, line: int) -> VoiceGroupModel | None:
+    groups = [
+        group for group in system.voice_groups
+        if group.is_multi_voice
+        and any(a.voice == voice and a.source_line == line for a in group.rows)
+    ]
+    return groups[0] if len(groups) == 1 else None
 
 
 def _needs_hidden_rest_for_sustain_alignment(
@@ -117,15 +129,10 @@ def _needs_hidden_rest_for_sustain_alignment(
     idx = next((j for j, (_, bar) in enumerate(measures) if bar.index == target.event.index), None)
     if idx is None or _region_has_hidden_or_block(voice, measures[: idx + 1]):
         return False
-    groups = [
-        g
-        for g in system.voice_groups
-        if g.is_multi_voice
-        and any(a.voice == voice.voice and a.source_line == line for a in g.rows)
-    ]
-    if len(groups) != 1:
+    group = _source_group(system, voice.voice, line)
+    if group is None:
         return False
-    rows = groups[0].rows
+    rows = group.rows
     current = measures[idx][0]
     previous = tuple(_measure_duration(e) for e, _ in measures[:idx])
     siblings: dict[Fraction, list[_Events]] = {}
@@ -167,7 +174,7 @@ def _needs_hidden_rest_for_sustain_alignment(
         )
     if idx == 0 and not any(_opening_measure_has_spare_slot(current, e) for e in peers):
         return False
-    if len(groups[0].rows) != 2:
+    if len(rows) != 2:
         return True
     # Exactly one other row. Both single attacks and equal beat columns align already.
     peer = peers[0]
@@ -175,6 +182,123 @@ def _needs_hidden_rest_for_sustain_alignment(
         return False
     a, b = singleton_exact_beat_columns(current), singleton_exact_beat_columns(peer)
     return a is None or b is None or len(a) != len(b)
+
+
+def _pickup_measures(voice: VoiceModel, line: int) -> list[_Events]:
+    """Keep authored barlines and the unclosed final measure on this source line."""
+    events = tuple(e for e in voice.events if e.span.start.line == line)
+    if not events or events[-1].kind == MusicTokenKind.BARLINE:
+        return []
+    if _events_have_hidden_or_block(voice, events):
+        return []
+    return [tuple(measure) for measure in split_events_into_measures(events)]
+
+
+def _sounded(events: _Events) -> bool:
+    return bool(events) and events[0].kind == MusicTokenKind.NOTE and all(
+        event.kind in {MusicTokenKind.NOTE, MusicTokenKind.EXTENSION} for event in events
+    )
+
+
+def _rest_entry(events: _Events) -> bool:
+    """An eighth rest and three attacks fill two beats. A slur joins the last pair."""
+    return (
+        len(events) >= 4 and events[0].kind == MusicTokenKind.REST
+        and all(e.kind == MusicTokenKind.NOTE for e in events[1:4])
+        and all(event_duration_fraction(e) == Fraction(1, 2) for e in events[:4])
+        and bool(construct_ids_for_role(events[2], "slur", "start")
+                 & construct_ids_for_role(events[3], "slur", "end"))
+    )
+
+
+def _pickup_ending(written: _Events, tail: _Events, generated: bool) -> bool:
+    """Only a repeated entry also pads the generated ending."""
+    if not written or not tail or written[0].kind != MusicTokenKind.REST:
+        return False
+    if not _sounded(written[1:]):
+        return False
+    if _rest_entry(written):
+        return (
+            _measure_duration(written) in (Fraction(7, 2), 4)
+            and _rest_entry(tail)
+            and tail[-1].kind == MusicTokenKind.NOTE
+            and event_duration_fraction(tail[-1]) == Fraction(3, 2)
+            and tail[-1].duration_dots == 1
+        )
+    # A slur crosses the written bar and closes together with a tie on the final eighth.
+    return (
+        not generated and _measure_duration(written) == 4
+        and all(event_duration_fraction(e) == 1 for e in written)
+        and _sounded(tail) and event_duration_fraction(tail[-1]) == Fraction(1, 2)
+        and bool(construct_ids_for_role(written[1], "slur", "start")
+                 & construct_ids_for_role(tail[-1], "slur", "end"))
+        and any(
+            construct_ids_for_role(e, "tie", "start")
+            & construct_ids_for_role(tail[-1], "tie", "end") for e in tail[:-1]
+        )
+    )
+
+
+def _needs_pickup_phrase_slot(
+    system: SystemModel, row: list[LayoutEvent], barline_index: int, time_sig: str,
+) -> bool:
+    target = row[barline_index]
+    if (
+        row[-1].event.index >= 0 or row[-1].event.kind != MusicTokenKind.BARLINE
+        or first_meter(time_sig) != (4, 4) or not 0 <= target.voice < len(system.voices)
+        or any(item.block is not None for item in row)
+    ):
+        return False
+    voice = system.voices[target.voice]
+    line = target.event.span.start.line
+    measures = _pickup_measures(voice, line)
+    if len(measures) < 3:
+        return False
+    pickup, written, tail = measures[-3:]
+    generated = target is row[-1]
+    if not generated and target.event.index != written[-1].index:
+        return False
+    opening, ending = _timed(pickup), _timed(tail)
+    if (
+        pickup[-1].code != "|" or written[-1].code != "|"
+        or len(opening) != 1 or opening[0].kind != MusicTokenKind.REST
+        or _measure_duration(opening) != Fraction(1, 2)
+        or _measure_duration(ending) != Fraction(7, 2)
+        or not _pickup_ending(_timed(written), ending, generated)
+    ):
+        return False
+    last = next((i.event for i in reversed(row) if event_duration_fraction(i.event) > 0), None)
+    if last is None or last.index != ending[-1].index:
+        return False
+
+    group = _source_group(system, voice.voice, line)
+    if group is None:
+        return False
+    # Compare source rows, since distinct lines in a group can share a voice number.
+    voices = {v.voice: v for v in system.voices}
+    if any(a.voice not in voices for a in group.rows):
+        return False
+    if any(
+        _inline_meter(e.code) for a in group.rows for e in voices[a.voice].events
+        if e.span.start.line == a.source_line and e.kind == MusicTokenKind.BARLINE
+    ):
+        return False
+    preceding = tuple(map(_measure_duration, measures[:-3]))
+    for a in group.rows:
+        if a.source_line == line:
+            continue
+        peer = _pickup_measures(voices[a.voice], a.source_line)
+        if len(peer) != len(measures) or tuple(map(_measure_duration, peer[:-3])) != preceding:
+            continue
+        start, middle, end = peer[-3:]
+        if (
+            start[-1].code == middle[-1].code == "|"
+            and _measure_duration(start) == Fraction(1, 2) and _sounded(_timed(start))
+            and _measure_duration(middle) == 4
+            and _measure_duration(end) == Fraction(7, 2) and _sounded(_timed(end))
+        ):
+            return True
+    return False
 
 
 def _syncopated_pair(current: _Events, sibling: _Events, meter: str) -> bool:
@@ -290,7 +414,13 @@ def _region_has_hidden_or_block(
     voice: VoiceModel,
     measures: _Measures,
 ) -> bool:
-    events = [event for measure, barline in measures for event in (*measure, barline)]
+    return _events_have_hidden_or_block(
+        voice, (event for measure, barline in measures for event in (*measure, barline))
+    )
+
+
+def _events_have_hidden_or_block(voice: VoiceModel, events: Iterable[MusicEvent]) -> bool:
+    events = tuple(events)
     indexes = {event.index for event in events}
     return any(event.kind == MusicTokenKind.HIDDEN_REST for event in events) or any(
         construct.kind == "block" and indexes.intersection(construct.event_indices)
