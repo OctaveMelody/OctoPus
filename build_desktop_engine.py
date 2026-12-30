@@ -161,7 +161,7 @@ def _check_project_license(bundle: Path, source: Path = ROOT / "LICENSE") -> Non
 
 def _check_transcription_runtime() -> None:
     expected = {
-        "rapidocr": "3.10.0",
+        "rapidocr": "3.10.1",
         "onnxruntime": "1.30.0",
         "opencv-python-headless": "5.0.0.93",
     }
