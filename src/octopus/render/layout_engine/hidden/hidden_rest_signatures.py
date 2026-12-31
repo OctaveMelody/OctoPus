@@ -39,14 +39,6 @@ def event_shape(event: MusicEvent) -> str:
 
 
 # Exact shapes retained for cases without a supported semantic rule.
-_SUSTAIN_PHRASE = (
-    "Ns", "Ns", "Ns(@slur:start", "Ns)@slur:end", "N", "E", "B",
-    "Ns", "N", "Ns", "N", "N", "B",
-    "N", "E", "E", "R", "B",
-    "R", "Nsd", "Nss",
-)
-
-
 _HIDDEN_REST_ROW_SIGNATURES: frozenset[tuple[int, tuple[str, ...]]] = frozenset(
     {
         (3, (
@@ -55,11 +47,6 @@ _HIDDEN_REST_ROW_SIGNATURES: frozenset[tuple[int, tuple[str, ...]]] = frozenset(
             "Nss)@tie:end", "Nsd", "B",
             "Ns", "Nss", "Nss", "Nss", "Ns(@slur:start", "Nss)@slur:end", "Nd", "T",
         )),
-        (4, (
-            *_SUSTAIN_PHRASE,
-            "N(@tie:start", "E@tie:inside", "B",
-            "Ns)@tie:end", "Ns", "Nsd", "Nss", "N", "E", "B",
-        )),
         (5, (
             "Nd", "Nd", "B",
             "Nd(@tie:start", "Nd()@tie:inside", "B",
@@ -67,11 +54,6 @@ _HIDDEN_REST_ROW_SIGNATURES: frozenset[tuple[int, tuple[str, ...]]] = frozenset(
             "N", "Ns", "N", "Ns(@tie:start", "B",
             "Nd)@tie:end", "R", "Ns", "B",
             "Nd", "N", "Ns", "B",
-        )),
-        (5, (
-            "Ns", "Ns", "Ns(@slur:start", "Ns)@slur:end", "N", "E", "B",
-            *_SUSTAIN_PHRASE,
-            "N(", "E", "B",
         )),
     }
 )

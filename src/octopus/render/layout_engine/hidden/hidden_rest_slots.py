@@ -81,6 +81,34 @@ def _single_attack(events: _Events) -> bool:
     return len(timed) == 1 and timed[0].kind in {MusicTokenKind.NOTE, MusicTokenKind.REST}
 
 
+def _response_entry(events: _Events) -> bool:
+    """Rest on beat one, divide beat two, then hold through beat four."""
+    own = _timed(events)
+    return (
+        len(own) == 5 and own[0].kind == MusicTokenKind.REST
+        and event_duration_fraction(own[0]) == 1
+        and all(e.kind == MusicTokenKind.NOTE for e in own[1:4])
+        and _measure_duration(own[1:3]) == 1
+        and event_duration_fraction(own[3]) == 1
+        and own[4].kind == MusicTokenKind.EXTENSION
+        and event_duration_fraction(own[4]) == 1
+    )
+
+
+def _response_peer(events: _Events) -> bool:
+    """A two-beat hold followed by a divided third beat and two final attacks."""
+    peer = _timed(events)
+    return (
+        len(peer) == 6 and peer[0].kind == MusicTokenKind.NOTE
+        and peer[1].kind == MusicTokenKind.EXTENSION
+        and _measure_duration(peer[:2]) == 2
+        and all(e.kind == MusicTokenKind.NOTE for e in peer[2:])
+        and _measure_duration(peer[2:4]) == 1
+        and event_duration_fraction(peer[4]) <= 1
+        and _measure_duration(peer) != 4
+    )
+
+
 def _needs_hidden_rest_before_barline(
     row: list[LayoutEvent],
     barline_index: int,
@@ -121,19 +149,26 @@ def _needs_hidden_rest_for_sustain_alignment(
     if target.event.index < 0 or not 0 <= target.voice < len(system.voices):
         return False
     prefix = row[: barline_index + 1]
-    if any(i.block is not None for i in prefix):
-        return False
     voice = system.voices[target.voice]
     line = target.event.span.start.line
     measures = _source_measures(voice, line)
     idx = next((j for j, (_, bar) in enumerate(measures) if bar.index == target.event.index), None)
-    if idx is None or _region_has_hidden_or_block(voice, measures[: idx + 1]):
+    if idx is None:
         return False
     group = _source_group(system, voice.voice, line)
     if group is None:
         return False
     rows = group.rows
     current = measures[idx][0]
+    response = (
+        len(rows) == 2 and idx > 0 and target.event.code == "|" and target.block is None
+        and _response_entry(current)
+    )
+    prefix_clear = not any(i.block is not None for i in prefix) and not (
+        _region_has_hidden_or_block(voice, measures[: idx + 1])
+    )
+    if not prefix_clear and not response:
+        return False
     previous = tuple(_measure_duration(e) for e, _ in measures[:idx])
     siblings: dict[Fraction, list[_Events]] = {}
     row_measures = [measures]
@@ -147,15 +182,23 @@ def _needs_hidden_rest_for_sustain_alignment(
         )
         # All rows can carry meter changes, even when they cannot be duration peers.
         row_measures.append(other)
-        if (
-            address.voice == voice.voice
-            or len(other) <= idx
-            or _region_has_hidden_or_block(sibling, other[: idx + 1])
-        ):
+        if address.voice == voice.voice or len(other) <= idx:
             continue
-        if tuple(_measure_duration(e) for e, _ in other[:idx]) == previous:
-            events = other[idx][0]
-            siblings.setdefault(_measure_duration(events), []).append(events)
+        if tuple(_measure_duration(e) for e, _ in other[:idx]) != previous:
+            continue
+        # Only the response can tolerate an authored hidden rest further back.
+        if (
+            response and address.source_line != line and previous[-1] == 4
+            and other[idx][1].code == "|" and _response_peer(other[idx][0])
+            and first_meter(_resolved_measure_meter([measures, other], idx, time_sig)) == (4, 4)
+            and not _region_has_hidden_or_block(voice, measures[idx - 1 : idx + 1])
+            and not _region_has_hidden_or_block(sibling, other[idx - 1 : idx + 1])
+        ):
+            return True
+        if not prefix_clear or _region_has_hidden_or_block(sibling, other[: idx + 1]):
+            continue
+        events = other[idx][0]
+        siblings.setdefault(_measure_duration(events), []).append(events)
     if not siblings:
         return False
     longest = max(siblings)
