@@ -61,15 +61,17 @@ def uses_compound_meter(time_sig: str) -> bool:
     return denominator == 8 and numerator > 3 and numerator % 3 == 0
 
 
-def restored_meter_bar_index(row: Sequence[LayoutEvent], *, repeat: bool) -> int | None:
-    """Find the exact unblocked 2/4 to 4/4 restoration bar, with optional repeat."""
+def restored_meter_bar_index(
+    row: Sequence[LayoutEvent], *, repeat: bool, opening: bool = False,
+) -> int | None:
+    """Select either boundary of the unblocked 2/4 passage returning to 4/4."""
     changes = [i for i, item in enumerate(row) if "'p:" in item.event.code]
-    restoring_bar = "|z'p:4/4'" if repeat else "|'p:4/4'"
-    if [row[i].event.code for i in changes] != ["|'p:2/4'", restoring_bar] or any(
-        item.block for item in row
-    ):
+    closing = "|z'p:4/4'" if repeat else "|'p:4/4'"
+    if (any(item.block for item in row)
+            or [row[i].event.code for i in changes] != ["|'p:2/4'", closing]
+            or any(row[i].event.kind != MusicTokenKind.BARLINE for i in changes)):
         return None
-    return changes[-1]
+    return changes[0] if opening else changes[1]
 
 
 def split_events_into_measures[T: (MusicEvent, LayoutEvent)](events: Sequence[T]) -> list[list[T]]:

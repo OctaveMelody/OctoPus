@@ -7,7 +7,7 @@ from itertools import chain
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent, PageMetrics
-from ..grid.grid_policies import uses_parallel_second_ending_continuation_grid
+from ..grid.grid_policies import second_ending_boundary
 from ..grid.union_grid import project_union_duration_grid
 from ..intrinsic.builder import build_legacy_intrinsic_profile
 from ..intrinsic.widths import _inside_dsb_block
@@ -87,10 +87,7 @@ def resolve_profile_widths(
     widths, profiles = _apply_dsb_ghost_substep_reserves(rows, profiles, reconciled)
     if admission.uses_merged_four_row_grid and not raw.policy.uses_compact_four_voice_grid:
         widths = project_refined_shared_measure_widths(rows, profiles, widths)
-    if uses_parallel_second_ending_continuation_grid(rows, visible_indices):
-        boundary = next(
-            i for row in rows for i, item in enumerate(row[:-1]) if "&dsb_a" in item.event.code
-        )
+    if (boundary := second_ending_boundary(rows, visible_indices)) is not None:
         source, owner = widths[0], raw.profiles[0]
         for i, profile in enumerate(profiles):
             continuation = allocate_continuation_boundary_reserve(

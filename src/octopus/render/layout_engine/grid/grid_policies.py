@@ -8,6 +8,7 @@ from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..rows.row_signatures import lyricless_hook
 from ..shared_measure.slicing import row_barline_indices
+from ..signatures import event_signature, measure_durations
 from ..streams import split_events_into_measures as split_measures
 
 _Lyrics = Mapping[tuple[int, int], Sequence[str]]
@@ -29,20 +30,21 @@ def uses_lyricless_intrinsic_entry_grid(
     row: Sequence[LayoutEvent], lyric_text_by_event: _Lyrics
 ) -> bool:
     measures = _lyricless_measures(row, lyric_text_by_event)
-    lengths = tuple(map(len, measures))
-
-    def rhythm(measure: list[LayoutEvent]) -> list[tuple[object, ...]]:
-        return [
-            (e.kind, e.duration_dots, e.duration_slashes, e.code.count("("), e.code.count(")"))
-            for e in (i.event for i in measure)
-        ]
-
+    if _alternating_count(measures):
+        return True
+    if len(measures) < 3 or measures[-1][-1].event.kind != MusicTokenKind.BARLINE:
+        return False
+    if any(i.block or "'p:" in i.event.code or i.event.kind == MusicTokenKind.HIDDEN_REST
+           for i in row):
+        return False
+    lengths = list(map(len, measures))
+    beats = measure_durations(row)
+    if lengths[0] == 2 and measures[0][-1].event.code == "|z":
+        return beats[0] == 1 and set(beats[1:]) == {4} and len(set(lengths[1:])) == 1
+    # A dense opening repeats over two equally sized, less divided answers.
     return (
-        lengths == (2, 5, 5, 5, 5)
-        and row[1].event.code == "|z"
-        or lengths == (10, 7, 10, 7)
-        and rhythm(measures[0]) == rhythm(measures[2])
-        or _alternating_count(measures) > 0
+        len(measures) == 4 and lengths[0] > lengths[1] == lengths[3] and set(beats) == {4}
+        and list(map(event_signature, measures[0])) == list(map(event_signature, measures[2]))
     )
 
 
@@ -52,46 +54,42 @@ def lyricless_alternating_extension_reserve_count(
     return _alternating_count(_lyricless_measures(row, lyric_text_by_event))
 
 
-def uses_parallel_second_ending_continuation_grid(
-    rows: Sequence[Sequence[LayoutEvent]],
-    visible_lyric_profile_indices: Sequence[int],
-) -> bool:
+def aligned_bars(rows: Sequence[Sequence[LayoutEvent]]) -> list[int]:
+    """Return shared bar columns only when the entire slot grid agrees."""
+    bars = row_barline_indices(rows[0]) if rows else []
+    return bars if all(
+        len(row) == len(rows[0]) and row_barline_indices(row) == bars for row in rows[1:]
+    ) else []
+
+
+def second_ending_boundary(
+    rows: Sequence[Sequence[LayoutEvent]], visible_lyric_profile_indices: Sequence[int],
+) -> int | None:
+    """The continuation reserve belongs to the unique shared DSB anchor."""
     if (
-        len(rows) != 4
-        or tuple(visible_lyric_profile_indices) not in {(0, 1), (1,)}
-        or len({len(row) for row in rows}) != 1
+        len(rows) != 4 or tuple(visible_lyric_profile_indices) not in {(0, 1), (1,)}
         or any(not row or row[-1].event.code != "|j" for row in rows)
         or not rows[0][0].event.code.startswith("|n[+'2'")
         or not rows[2][0].event.code.startswith("|n['2'")
         or any(not row[0].event.code.startswith("|n") for row in rows)
+        or len(bars := aligned_bars(rows)) != 9
     ):
-        return False
-    bars = row_barline_indices(rows[0])
-    if len(bars) != 9 or any(row_barline_indices(row) != bars for row in rows[1:]):
-        return False
-    anchor_positions = {
-        index for row in rows for index, item in enumerate(row[:-1]) if "&dsb_a" in item.event.code
-    }
-    return len(anchor_positions) == 1 and anchor_positions.issubset(bars)
+        return None
+    anchors = {i for row in rows for i, item in enumerate(row[:-1]) if "&dsb_a" in item.event.code}
+    return anchors.pop() if len(anchors) == 1 and anchors.issubset(bars) else None
 
 
 def uses_parallel_first_ending_bilingual_grid(
-    rows: Sequence[Sequence[LayoutEvent]],
-    associated_lyric_line_counts: Sequence[int],
+    rows: Sequence[Sequence[LayoutEvent]], associated_lyric_line_counts: Sequence[int],
 ) -> bool:
-    if (
-        len(rows) != 4
-        or tuple(associated_lyric_line_counts) != (2, 0, 2, 0)
-        or len({len(row) for row in rows}) != 1
-        or any(not row or len({item.event.span.start.line for item in row}) != 1 for row in rows)
-        or tuple(row[-1].event.code for row in rows) != ("|y]", "|y", "|y]", "|y")
-        or not any("['1'" in item.event.code for item in rows[0])
-        or not any("['1'" in item.event.code for item in rows[2])
-        or any("['1'" in item.event.code for row in (rows[1], rows[3]) for item in row)
-    ):
+    if len(rows) != 4 or tuple(associated_lyric_line_counts) != (2, 0, 2, 0):
         return False
-    bars = row_barline_indices(rows[0])
-    return len(bars) == 8 and all(row_barline_indices(row) == bars for row in rows[1:])
+    return len(aligned_bars(rows)) == 8 and all(
+        len({item.event.span.start.line for item in row}) == 1
+        and row[-1].event.code == ("|y]" if verses else "|y")
+        and any("['1'" in item.event.code for item in row) == bool(verses)
+        for row, verses in zip(rows, associated_lyric_line_counts, strict=True)
+    )
 
 
 __all__ = [
@@ -99,5 +97,6 @@ __all__ = [
     "split_measures",
     "uses_lyricless_intrinsic_entry_grid",
     "uses_parallel_first_ending_bilingual_grid",
-    "uses_parallel_second_ending_continuation_grid",
+    "aligned_bars",
+    "second_ending_boundary",
 ]

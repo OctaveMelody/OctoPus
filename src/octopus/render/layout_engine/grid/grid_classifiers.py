@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from itertools import pairwise
 
-from ....parser.ast import MusicTokenKind
-from ...core.layout_types import LayoutEvent
+from ...core.layout_types import LayoutEvent, PageMetrics
+from ..shared_measure.slicing import row_barline_indices
 from ..signatures import grid_event_signature
-from ..streams import split_events_into_measures
+from ..spacing.system_spacing import VOICE_GROUP_GUTTER
+
+_COMPACT_ORIGIN = PageMetrics().note_start_x + VOICE_GROUP_GUTTER
 
 
 def uses_compact_four_voice_grid(rows: Sequence[Sequence[LayoutEvent]], left: float) -> bool:
     """Select the compact shared grid at its exact four-voice note origin."""
-    return len(rows) == 4 and left == 83.0
+    return len(rows) == 4 and left == _COMPACT_ORIGIN
 
 
 def uses_shifted_voice_measure_grid(rows: Sequence[Sequence[LayoutEvent]]) -> bool:
@@ -20,16 +23,14 @@ def uses_shifted_voice_measure_grid(rows: Sequence[Sequence[LayoutEvent]]) -> bo
 
     if len(rows) != 2:
         return False
+    a, b = map(row_barline_indices, rows)
+    if min(len(a), len(b)) < 8:
+        return False
 
-    def signatures(row: Sequence[LayoutEvent]) -> list[tuple[object, ...]]:
-        return [
-            tuple(grid_event_signature(item) for item in measure[:-1])
-            for measure in split_events_into_measures(row)
-            if measure[-1].event.kind == MusicTokenKind.BARLINE
-        ]
+    def opening(row: Sequence[LayoutEvent], bars: list[int]) -> list[list[tuple[object, ...]]]:
+        return [list(map(grid_event_signature, row[i + 1:j])) for i, j in pairwise(bars[:4])]
 
-    first, second = map(signatures, rows)
-    return min(len(first), len(second)) >= 8 and first[:3] == second[1:4]
+    return opening(rows[0], [-1, *a]) == opening(rows[1], b)
 
 
 __all__ = ["uses_compact_four_voice_grid", "uses_shifted_voice_measure_grid"]

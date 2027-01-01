@@ -14,9 +14,9 @@ from octopus.render.layout_engine.rows.row_signatures import (
 )
 from octopus.render.layout_engine.visibility import is_synthetic_hidden_rest_placeholder
 
-from ..shared_measure.slicing import row_barline_indices
+from ..signatures import measure_durations
 from .beat_grid import TIMED_KINDS, BeatShape, four_voice_majority_beat_shape
-from .grid_policies import split_measures
+from .grid_policies import aligned_bars, split_measures
 
 Rows = Sequence[Sequence[LayoutEvent]]
 VoiceLyrics = Mapping[int, Mapping[tuple[int, int], Sequence[str]]]
@@ -63,25 +63,16 @@ def _swap_deltas(
         or any(i.block is not None for row in rows for i in row)
     ):
         return ()
-    left, right = map(split_measures, rows)
-    if len(left) != measures or len(right) != measures:
+    a, b = map(measure_durations, rows)
+    if len(a) != measures or len(b) != measures or (target and a != target):
+        return ()
+    if a[:-1] != b[:-1] or abs(a[-1] - b[-1]) != (terminal_gap or 0):
         return ()
 
-    def beats(measure: list[LayoutEvent]) -> Fraction:
-        return sum((event_duration_fraction(i.event) for i in measure), Fraction())
+    def counts(row: Sequence[LayoutEvent]) -> list[int]:
+        return [sum(i.event.kind in TIMED_KINDS for i in m) for m in split_measures(row)]
 
-    def count(measure: list[LayoutEvent]) -> int:
-        return sum(i.event.kind in TIMED_KINDS for i in measure)
-
-    a, b = tuple(map(beats, left)), tuple(map(beats, right))
-    if terminal_gap is not None:
-        if a[:-1] != b[:-1] or abs(a[-1] - b[-1]) != terminal_gap:
-            return ()
-    elif a != b:
-        return ()
-    if target and a != target:
-        return ()
-    return tuple(count(x) - count(y) for x, y in zip(left, right, strict=True))
+    return tuple(x - y for x, y in zip(*map(counts, rows), strict=True))
 
 
 def uses_two_voice_terminal_duration_swap_grid(
@@ -118,20 +109,13 @@ def synthetic_hidden_rest_pre_barline_release_index(
     row: Sequence[LayoutEvent],
 ) -> int | None:
     """Return the index of a released alignment placeholder, if present."""
-    return next(
-        (
-            index
-            for index, item in enumerate(row)
-            if is_synthetic_hidden_rest_placeholder(item.event)
-            and index > 0
-            and index + 1 < len(row)
-            and row[index - 1].event.kind in _PITCHED
-            and row[index - 1].event.duration_slashes == 1
-            and row[index + 1].event.kind == MusicTokenKind.BARLINE
-            and item.block is None
-        ),
-        None,
-    )
+    for index, item in enumerate(row[1:-1], 1):
+        previous = row[index - 1].event
+        if (is_synthetic_hidden_rest_placeholder(item.event) and item.block is None
+                and previous.kind in _PITCHED and previous.duration_slashes == 1
+                and row[index + 1].event.kind == MusicTokenKind.BARLINE):
+            return index
+    return None
 
 
 def uses_lyric_unequal_slot_duration_grid(rows: Rows, visible_lyric_rows: Sequence[bool]) -> bool:
@@ -160,11 +144,9 @@ def uses_lyric_unequal_slot_duration_grid(rows: Rows, visible_lyric_rows: Sequen
 def uses_single_lyric_unequal_slot_duration_grid(
     rows: Rows, visible_lyric_rows: Sequence[bool]
 ) -> bool:
-    if len(rows) != 2 or list(visible_lyric_rows) != [True, False]:
-        return False
-    if len({len(row) for row in rows}) == 1 or not shared_measure_durations_match(rows):
-        return False
-    if any(row[-1].event.kind != MusicTokenKind.BARLINE for row in rows):
+    if (len(rows) != 2 or tuple(visible_lyric_rows) != (True, False)
+            or len(rows[0]) == len(rows[1]) or not shared_measure_durations_match(rows)
+            or any(len(row) < 2 or row[-1].event.kind != MusicTokenKind.BARLINE for row in rows)):
         return False
     uses_slash_started_rest_tail = all(
         row[0].event.kind in _PITCHED and row[0].event.duration_slashes == 1 for row in rows
@@ -181,16 +163,8 @@ def uses_single_lyric_unequal_slot_duration_grid(
 
 
 def uses_single_lyric_compound_grid(rows: Rows, visible_lyric_rows: Sequence[bool]) -> bool:
-    if len(rows) != 2 or list(visible_lyric_rows) != [True, False]:
-        return False
-    return _aligned_bars(rows, 2)
-
-
-def _aligned_bars(rows: Rows, minimum: int) -> bool:
-    slots = row_barline_indices(rows[0])
-    return len(slots) >= minimum and all(
-        len(row) == len(rows[0]) and row_barline_indices(row) == slots for row in rows[1:]
-    )
+    return (len(rows) == 2 and tuple(visible_lyric_rows) == (True, False)
+            and len(aligned_bars(rows)) >= 2)
 
 
 __all__ = [

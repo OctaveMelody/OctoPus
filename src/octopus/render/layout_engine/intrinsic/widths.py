@@ -135,7 +135,7 @@ def intrinsic_event_width(
             width = EXTENDED_BAR_GAP if extended else BAR_GAP
         if (
             meter and row[-1].event.code != "|w"
-            and not (code == "|z'p:4/4'" and restores_repeat(row))
+            and index != restored_meter_bar_index(row, repeat=True)
             and any("'p:" in prior.event.code for prior in row[:index])
             and sum(x.event.kind in _RESTS for x in row[:-1]) < 6
             and not (row[-1].event.code == "|]/" and any(
@@ -204,8 +204,8 @@ def intrinsic_event_width(
     if "zkh" in event.decorations and not grouped:
         width += 7.2 if next_bar else 9.0
     if "ykh" in event.decorations or (
-        index and row[index - 1].event.code == "|'p:2/4'" and "&ykh" in event.code
-        and has_tie_role(row[index], "end") and restores_repeat(row)
+        "&ykh" in event.code and has_tie_role(row[index], "end")
+        and index - 1 == restored_meter_bar_index(row, repeat=True, opening=True)
     ):
         width += 7.2 if next_bar else 9.0
     # Accent-mark trailing reserves (oracle-decoded on Half-Pot-of-Yarn p1):
@@ -314,7 +314,3 @@ def assemble_intrinsic_widths(
             context=context, closed_reserve=reserved,
         ))
     return widths, release
-
-
-def restores_repeat(row: Sequence[LayoutEvent]) -> bool:
-    return restored_meter_bar_index(row, repeat=True) is not None
