@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from fractions import Fraction
 
 from ....parser.ast import MusicTokenKind
@@ -12,6 +13,7 @@ from .. import streams
 from ..duration_groups import duration_group_positions
 from ..hidden.hidden_streams import event_duration_fraction
 from ..profiles import LegacyIntrinsicProfile
+from ..rows.row_signatures import RowLyrics, ascii_lyrics, row_lyric_profiles
 from . import profile, terminal
 from .widths import IntrinsicWidthContext, assemble_intrinsic_widths
 
@@ -21,7 +23,8 @@ def build_legacy_intrinsic_profile(
     *,
     metrics: PageMetrics,
     left: float,
-    lyric_text_by_event: dict[tuple[int, int], tuple[str, ...]],
+    lyric_text_by_event: Mapping[tuple[int, int], tuple[str, ...]],
+    lyrics: RowLyrics | None = None,
     compact_latin_bilingual: bool | None = None,
     shares_barline_columns: bool = False,
 ) -> LegacyIntrinsicProfile:
@@ -36,7 +39,9 @@ def build_legacy_intrinsic_profile(
             and dual and not _has_wide_lyrics(lyric_text_by_event)
         )
     meter = streams.first_meter(metrics.time_sig)
-    lyrics, latin_clearance = profile.collect_intrinsic_lyric_inputs(row, lyric_text_by_event)
+    if lyrics is None:
+        lyrics = row_lyric_profiles(row, lyric_text_by_event)
+    latin_clearance = uses_latin_clearance(lyrics)
     members, terminals = duration_group_positions(
         row, beat_duration=streams.meter_beat_duration(metrics.time_sig)
     )
@@ -68,18 +73,13 @@ def build_legacy_intrinsic_profile(
             widths[i] -= 3.6
             widths[i + 1] += 3.6
     profile.apply_cjk_dual_verse_width_adjustments(
-        widths,
-        lyrics,
-        lyric_size=metrics.lyric_size,
+        widths, lyrics, lyric_size=metrics.lyric_size,
         enabled=_uses_cjk_dual_verse_four_four_grid(metrics, lyric_text_by_event),
     )
     if len(row) > 1 and row[0].event.code.startswith("|z") and "zkh" in row[1].event.decorations:
         widths[0] += 9.0
     profile.apply_dsb_overlay_width_corrections(
-        widths,
-        row,
-        lyrics,
-        uses_compound_meter=compound,
+        widths, row, lyrics, uses_compound_meter=compound,
         uses_latin_dual_verse_clearance=latin_clearance,
     )
     reserve = profile.apply_accidental_reserves(
@@ -101,7 +101,7 @@ def build_legacy_intrinsic_profile(
     ) + extension_release
     if not compound and terminal.compact_terminal_run(row, lyrics):
         adjustment -= 9.0
-    profile.apply_late_terminal_width_corrections(
+    transfer = profile.apply_late_terminal_width_corrections(
         widths, row, lyrics,
         lyric_verse_count=terminal.terminal_lyric_verse_count(lyrics),
         uses_normal_terminal_grid=terminal.uses_normal_terminal_grid(row),
@@ -110,25 +110,25 @@ def build_legacy_intrinsic_profile(
         ),
     )
     terminal_width += terminal.terminal_decoration_denominator_reserve(row)
-    if terminal.dual_verse_xhy_terminal_transfer_index(row, lyrics) is not None:
+    if transfer is not None:
         terminal_width += terminal.DUAL_VERSE_XHY_TERMINAL_RESERVE
-    if terminal.uses_dual_verse_internal_xhy_terminal_reserve(row, lyrics):
+    elif terminal.uses_dual_verse_internal_xhy_terminal_reserve(row, lyrics):
         terminal_width += terminal.DUAL_VERSE_INTERNAL_XHY_TERMINAL_RESERVE
     return LegacyIntrinsicProfile(
-        interval_widths=tuple(widths[:-1]),
-        raw_terminal_width=widths[-1],
-        terminal_width=terminal_width,
-        final_bar_width=final_bar_width,
-        denominator_adjustment=adjustment,
+        tuple(widths[:-1]), widths[-1], terminal_width, final_bar_width, adjustment,
     )
 
 
-def _has_wide_lyrics(lyrics: dict[tuple[int, int], tuple[str, ...]]) -> bool:
+def uses_latin_clearance(lyrics: RowLyrics) -> bool:
+    return any(len(texts) >= 2 for texts in lyrics) and ascii_lyrics(lyrics)
+
+
+def _has_wide_lyrics(lyrics: Mapping[tuple[int, int], tuple[str, ...]]) -> bool:
     return any(is_wide(c) for texts in lyrics.values() for text in texts for c in text)
 
 
 def _uses_cjk_dual_verse_four_four_grid(
-    metrics: PageMetrics, lyrics: dict[tuple[int, int], tuple[str, ...]],
+    metrics: PageMetrics, lyrics: Mapping[tuple[int, int], tuple[str, ...]],
 ) -> bool:
     return (
         streams.first_meter(metrics.time_sig) == (4, 4) and metrics.note_start_x == 83.0
@@ -138,7 +138,7 @@ def _uses_cjk_dual_verse_four_four_grid(
 
 def _group_spacing(
     row: list[LayoutEvent], members: frozenset[int], terminals: frozenset[int],
-    lyrics: list[tuple[str, ...]], compound: bool,
+    lyrics: RowLyrics, compound: bool,
 ) -> tuple[frozenset[int], frozenset[int], frozenset[int]]:
     """Resolve hook and connector positions within each measure, before width allocation."""
     effective = set(terminals)

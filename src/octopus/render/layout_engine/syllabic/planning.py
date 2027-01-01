@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from ....parser.ast import MusicTokenKind
 from ..intrinsic.terminal import compact_terminal_run
-from ..rows.row_signatures import row_lyric_profiles
 from .grace import build_syllabic_grace_state
 from .models import SyllabicProjectionPlan, SyllabicRowRequest
 from .profile import build_syllabic_profile_state
@@ -31,7 +30,7 @@ def build_syllabic_projection_plan(
 
     first = row[0].event
     leading = 9.0 if "zkh" in first.decorations else grace.leading_accidental_reserve / 2.0
-    lyrics = row_lyric_profiles(row, request.lyric_text_by_event)
+    lyrics = state.lyrics
     overlays = frozenset(i for i, item in enumerate(row[:-1]) if item.block == "bz-placeholder")
     # Cursor-based rows never advanced through a placeholder at the origin.
     if 0 in overlays and (

@@ -11,6 +11,7 @@ from ..grid.shared_grid_policies import (
 )
 from ..hidden.hidden_streams import event_duration_fraction
 from ..rows.row_signatures import (
+    ascii_lyrics,
     row_lyric_profiles,
     shared_measure_durations_match,
     shared_row_rhythm_signature,
@@ -81,7 +82,7 @@ def classify_shared_system(
             continue
         if len(rows) == 2 and not any(len(t) >= 2 and any(t) for t in verses):
             continue
-        if all(c.isascii() or c.isspace() for texts in verses for text in texts for c in text):
+        if ascii_lyrics(verses):
             ascii_rows.append(i)
     ascii_row = None
     if same_length and len(ascii_rows) == 1 and (

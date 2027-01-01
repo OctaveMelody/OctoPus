@@ -14,7 +14,7 @@ from ..keys import resolve_source_event_key_indices
 from ..profiles import LegacyIntrinsicProfile
 from ..reserves import interval_reserves as reserves
 from ..reserves.compound_reserves import apply_compound_beat_boundary_reserves
-from ..rows.row_signatures import row_lyric_profiles
+from ..rows.row_signatures import RowLyrics, row_lyric_profiles
 from ..streams import first_meter, uses_compound_meter
 from .models import SyllabicProfileState, SyllabicRowRequest
 
@@ -30,7 +30,10 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
     """Apply row reserves in order, keeping event indices for projection."""
     row, lyrics = request.row, request.lyric_text_by_event
     meter = request.metrics.time_sig
-    profile, compound, closers, half_beat_hook, tail_grid = _build_base_syllabic_profile(request)
+    hosts = row_lyric_profiles(row, lyrics)
+    profile, compound, closers, half_beat_hook, tail_grid = _build_base_syllabic_profile(
+        request, hosts
+    )
     for index in sorted(request.bz_spill_placeholder_positions):
         excess = profile.interval_widths[index] - BZ_OVERLAY_CLEARANCE
         if excess > GEOMETRY_EPSILON:
@@ -64,6 +67,7 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
                 profile.interval_widths, profile.terminal_width, add=unpaid, release=release,
             ).apply_to(profile)
     return SyllabicProfileState(
+        lyrics=hosts,
         profile=profile,
         intrinsic_width=profile.denominator + request.intrinsic_width_adjustment,
         uses_compound_meter=compound,
@@ -74,14 +78,14 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
 
 
 def _build_base_syllabic_profile(
-    request: SyllabicRowRequest,
+    request: SyllabicRowRequest, lyrics: RowLyrics,
 ) -> tuple[LegacyIntrinsicProfile, bool, frozenset[int], bool, bool]:
     """Adjust lyric and hook widths before calculating compound-meter reserves."""
     row, metrics = request.row, request.metrics
     profile = build_legacy_intrinsic_profile(
-        row, metrics=metrics, left=request.left, lyric_text_by_event=request.lyric_text_by_event
+        row, metrics=metrics, left=request.left, lyrics=lyrics,
+        lyric_text_by_event=request.lyric_text_by_event,
     )
-    lyrics = row_lyric_profiles(row, request.lyric_text_by_event)
     widths = list(profile.interval_widths)
     if request.uses_numbered_cjk_verse_label and widths:
         remaining = 20.0

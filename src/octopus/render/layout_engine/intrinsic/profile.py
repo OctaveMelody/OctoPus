@@ -15,21 +15,6 @@ from ..streams import restored_meter_bar_index
 from . import terminal
 
 
-def collect_intrinsic_lyric_inputs(
-    row: Sequence[LayoutEvent],
-    lyric_text_by_event: Mapping[tuple[int, int], tuple[str, ...]],
-) -> tuple[list[tuple[str, ...]], bool]:
-    """Collect per-event lyric text and detect all-ASCII dual-verse clearance."""
-    lyrics = [
-        lyric_text_by_event.get((item.event.span.start.line, item.event.index), ())
-        for item in row
-    ]
-    latin = any(len(texts) >= 2 for texts in lyrics) and all(
-        c.isascii() or c.isspace() for texts in lyrics for text in texts for c in text
-    )
-    return lyrics, latin
-
-
 def classify_intrinsic_lyric_flags(
     lyric_text_by_event: Mapping[tuple[int, int], tuple[str, ...]],
 ) -> tuple[bool, bool]:
@@ -148,8 +133,8 @@ def apply_late_terminal_width_corrections(
     lyric_verse_count: int,
     uses_normal_terminal_grid: bool,
     uses_terminal_double_extension_lyric_run: bool,
-) -> None:
-    """Apply late terminal-grid width corrections in their original order."""
+) -> int | None:
+    """Apply ordered corrections and return the terminal transfer's source index."""
     last_bar = None
     stacked = lyric_verse_count >= 2 and row[-1].event.code == "|w"
     for i, item in enumerate(row[:-1]):
@@ -175,7 +160,7 @@ def apply_late_terminal_width_corrections(
         widths[xhy_index] += terminal.DUAL_VERSE_XHY_INTERVAL_RESERVE
         widths[-1] += terminal.DUAL_VERSE_XHY_TERMINAL_RESERVE
     if not uses_normal_terminal_grid or lyric_verse_count != 2 or not last_bar:
-        return
+        return xhy_index
     bar = last_bar
 
     def both_verses(index: int) -> bool:
@@ -190,7 +175,7 @@ def apply_late_terminal_width_corrections(
         if (has_single_cjk_lyric_anchor(lyric_texts_by_position[bar - 1])
                 and (not any("'p:" in item.event.code for item in row)
                      or restored_meter_bar_index(row, repeat=True) is not None)):
-            return
+            return xhy_index
         release = count >= 7 and both_verses(-2) and all(
             row[i].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
             and (")" in row[i].event.code or both_verses(i))
@@ -198,6 +183,7 @@ def apply_late_terminal_width_corrections(
         )
     if release:
         widths[bar - 1] -= 1.8
+    return xhy_index
 
 
 def has_single_cjk_lyric_anchor(texts: tuple[str, ...]) -> bool:

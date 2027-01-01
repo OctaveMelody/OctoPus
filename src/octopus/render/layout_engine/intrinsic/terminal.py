@@ -17,6 +17,7 @@ from .widths import (
     terminal_event_width,
 )
 
+_PITCHED = {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
 TERMINAL_DECORATION_DENOMINATOR_RESERVE = 5.4
 _TERMINAL_CLEARANCE_DECORATIONS = frozenset({"shy", "xhy"})
 SBY_YC_PREBARLINE_COLLAPSE = 1.8
@@ -38,11 +39,8 @@ def terminal_extension_run_length(row: Sequence[LayoutEvent]) -> int:
 
 def uses_rit_extension_terminator(row: Sequence[LayoutEvent]) -> bool:
     """Return whether the terminal extension closes a ritardando construct."""
-    if len(row) < 3:
-        return False
-    terminal_event = row[-2].event
     return (
-        terminal_event.kind == MusicTokenKind.EXTENSION
+        len(row) >= 3 and row[-2].event.kind == MusicTokenKind.EXTENSION
         and ")" in row[-3].event.code
         and any("rit" in item.event.decorations for item in row)
     )
@@ -77,7 +75,7 @@ def classify_terminal_profile_widths(
             and event_duration_fraction(row[1].event) == Fraction(1, 4)
             and row[2].event.kind == MusicTokenKind.BARLINE
             and sum(item.event.kind == MusicTokenKind.BARLINE for item in row) == 3
-            and last.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
+            and last.kind in _PITCHED
             and not last.duration_dots and not last.duration_slashes
         ):
             return 16.2
@@ -91,9 +89,8 @@ def classify_terminal_profile_widths(
             closing_bar = bar == "|j"
             if rit or (run >= 2 and closing_bar):
                 return SHORT_STEP
-            if closes_hook or (closing_bar and origin):
-                return PLAIN_STEP
-            return PLAIN_STEP if run == 2 and opens_hook else SHORT_STEP
+            plain = closes_hook or (closing_bar and origin) or (run == 2 and opens_hook)
+            return PLAIN_STEP if plain else SHORT_STEP
         if last.duration_slashes and not opens_hook and "zkh" not in last.decorations:
             return SHORT_STEP
         if last.kind in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST} and not last.decorations:
@@ -105,33 +102,21 @@ def classify_terminal_profile_widths(
 
 
 def terminal_decoration_denominator_reserve(row: Sequence[LayoutEvent]) -> float:
-    """Return terminal clearance owned by a marked final note.
-
-    ``shy`` and ``xhy`` already widen the step that follows an in-measure
-    note.  When the marked note is the final timed event, the same clearance
-    belongs to the terminal denominator reserve because the following item is
-    the closing barline rather than another projected interval.
-    """
-    if len(row) < 3 or row[-1].event.kind != MusicTokenKind.BARLINE:
-        return 0.0
-    terminal_event = row[-2].event
-    if terminal_event.kind not in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}:
-        return 0.0
-    if not _TERMINAL_CLEARANCE_DECORATIONS.intersection(terminal_event.decorations):
-        return 0.0
-    return TERMINAL_DECORATION_DENOMINATOR_RESERVE
+    """At the final note the denominator owns the slide clearance instead of an interval."""
+    if len(row) >= 3 and row[-1].event.kind == MusicTokenKind.BARLINE:
+        last = row[-2].event
+        if last.kind in _PITCHED and _TERMINAL_CLEARANCE_DECORATIONS.intersection(last.decorations):
+            return TERMINAL_DECORATION_DENOMINATOR_RESERVE
+    return 0.0
 
 
-def uses_sby_yc_prebarline_collapse(
-    row: Sequence[LayoutEvent],
-    index: int,
-) -> bool:
+def uses_sby_yc_prebarline_collapse(row: Sequence[LayoutEvent], index: int) -> bool:
     """Return whether a stacked ``sby``/``yc`` note owns a short barline step."""
     if index < 0 or index + 1 >= len(row):
         return False
     event = row[index].event
     return (
-        event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
+        event.kind in _PITCHED
         and {"sby", "yc"}.issubset(event.decorations)
         and row[index + 1].event.kind == MusicTokenKind.BARLINE
     )
@@ -146,7 +131,7 @@ def sby_second_ending_zkh_transfer_indices(
         event, following = item.event, row[index + 1].event
         if sby_index is None:
             if (
-                event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
+                event.kind in _PITCHED
                 and "sby" in event.decorations and following.kind == MusicTokenKind.BARLINE
                 and following.code.startswith("|['")
             ):
@@ -169,7 +154,7 @@ def _dual_verse_xhy_indices(
     if row[-1].event.kind != MusicTokenKind.BARLINE or row[-1].event.code != "|":
         return []
     last = row[-2].event
-    if last.kind not in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}:
+    if last.kind not in _PITCHED:
         return []
     if (bool(last.decorations) if internal else "shy" not in last.decorations):
         return []
@@ -177,7 +162,7 @@ def _dual_verse_xhy_indices(
         return []
     return [
         i for i, item in enumerate(row[:-2])
-        if item.event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
+        if item.event.kind in _PITCHED
         and "xhy" in item.event.decorations
         and (not internal or row[i + 1].event.kind == MusicTokenKind.BARLINE)
     ]
@@ -219,31 +204,20 @@ def select_terminal_lyric_width(
     closes = "ykh" in last.decorations
     width = terminal_event_width(terminal_lyric_texts, default=default_width)
     width += terminal_accidental_reserve
-    if (
-        is_two_four_meter and bar == "|" and plain
-        and last.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-        and has_single_cjk_lyric_anchor(terminal_lyric_texts)
-    ):
+    if (is_two_four_meter and bar == "|" and plain and last.kind in _PITCHED
+            and has_single_cjk_lyric_anchor(terminal_lyric_texts)):
         width = SHORT_STEP
     if uses_compound_meter:
-        if (
-            bar == "|" and opens and last.duration_dots
-            and ")" in last.code and not has_any_lyric_text
-        ):
+        if (bar == "|" and opens and last.duration_dots and ")" in last.code
+                and not has_any_lyric_text):
             width = max(width, LONG_STEP)
-        if (
-            closes and last.duration_slashes
-            and terminal_lyric_texts and not any(terminal_lyric_texts)
-        ):
+        if (closes and last.duration_slashes and terminal_lyric_texts
+                and not any(terminal_lyric_texts)):
             width += 3.6
-    if first.code == "|n&hs":
-        width = SHORT_STEP
-    elif first.code == "8" and last.kind == MusicTokenKind.NOTE and plain and has_dual_verse:
-        width = SHORT_STEP
-    elif (
-        first.code.startswith("|n[") and bar == "|j]"
-        and last.kind == MusicTokenKind.HIDDEN_REST and closes
-    ):
+    if (first.code == "|n&hs"
+            or first.code == "8" and last.kind == MusicTokenKind.NOTE and plain and has_dual_verse
+            or first.code.startswith("|n[") and bar == "|j]"
+            and last.kind == MusicTokenKind.HIDDEN_REST and closes):
         width = SHORT_STEP
     if last.kind == MusicTokenKind.EXTENSION and first.duration_dots and opens:
         width = PLAIN_STEP
@@ -279,7 +253,7 @@ def compact_terminal_run(
         return False
     last = row[-2].event
     return (
-        last.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
+        last.kind in _PITCHED
         and last.pitch == 5 and last.duration_slashes == 1
         and terminal_lyric_verse_count(lyrics) == 1
         and all(texts and all(texts) for texts in lyrics[-6:-1])
@@ -300,7 +274,7 @@ def uses_terminal_double_extension_lyric_run(
         return False
     note, first_extension, second_extension = row[-4:-1]
     return (
-        note.event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
+        note.event.kind in _PITCHED
         and first_extension.event.kind == MusicTokenKind.EXTENSION
         and second_extension.event.kind == MusicTokenKind.EXTENSION
         and has_fullwidth_trailing_punctuation(lyrics[-4])

@@ -20,7 +20,7 @@ from ..profile_widths import (
 from ..profiles import LegacyIntrinsicProfile
 from ..reserves.interval_reserves import allocate_continuation_boundary_reserve
 from ..rows.refined_projection import project_refined_shared_measure_widths
-from ..rows.row_signatures import _ascii_dual_dsb, _spaced_slur
+from ..rows.row_signatures import _ascii_dual_dsb, _spaced_slur, row_lyric_profiles
 from ..rows.sparse_onsets import align_sparse_compound_measure_onsets
 from ..rows.sparse_projection import project_sparse_hidden_measure_widths
 from ..shared_measure.reconciliation import reconcile_shared_measure_widths
@@ -105,6 +105,7 @@ def _initial_widths(
     """Merge onset reserves and project sparse measures before choosing lyric authority."""
     visible_indices = raw.visible_indices
     profiles = list(raw.profiles)
+    mixed = None
     if admission.mixed_origin_four_voice_grid:
         mixed = next(i for i, row in enumerate(rows) if row[0].x != left)
         compact = build_legacy_intrinsic_profile(
@@ -115,11 +116,10 @@ def _initial_widths(
         if intervals and reserve > 0:
             intervals[-1] += reserve
         profiles[mixed] = replace(compact, interval_widths=tuple(intervals))
-        shared = share_matching_measure_profile_widths(rows, profiles)
+    shared = share_matching_measure_profile_widths(rows, profiles)
+    if mixed is not None:
         shared[mixed] = profiles[mixed]
-        profiles = shared
-    else:
-        profiles = share_matching_measure_profile_widths(rows, profiles)
+    profiles = shared
     multi_lyric_trio = (
         len(rows) == 3 and len(visible_indices) >= 2 and classification.durations_match
     )
@@ -167,9 +167,12 @@ def _initial_widths(
 def _bilingual_profile(
     row: list[LayoutEvent], lyrics: LyricTextByVoice, metrics: PageMetrics, left: float
 ) -> LegacyIntrinsicProfile:
+    texts = lyrics.get(row[0].voice, {})
+    hosts = row_lyric_profiles(row, texts)
+
     def profile(compact: bool) -> LegacyIntrinsicProfile:
         return build_legacy_intrinsic_profile(
-            row, metrics=metrics, left=left, lyric_text_by_event=dict(lyrics.get(row[0].voice, {})),
+            row, metrics=metrics, left=left, lyric_text_by_event=texts, lyrics=hosts,
             compact_latin_bilingual=compact,
         )
 

@@ -101,14 +101,8 @@ def reconcile_parallel_repeat_ending_widths(
         last = max((i for i, item in enumerate(row) if "['2'" in item.event.code), default=-1)
         if first is not None and last >= 0:
             endings.append((first, last))
-    authority = next(
-        (
-            v
-            for v in visible_lyric_profile_indices
-            if not any("['" in i.event.code for i in rows[v])
-        ),
-        None,
-    )
+    authority = next((v for v in visible_lyric_profile_indices
+                      if not any("['" in i.event.code for i in rows[v])), None)
     if len(endings) != 1 or authority is None:
         return list(widths)
     first, last = endings[0]
@@ -124,30 +118,20 @@ def transfer_non_partitioned_terminal_reserves(
     profiles: Sequence[LegacyIntrinsicProfile],
     widths: Sequence[tuple[float, ...]],
 ) -> tuple[list[LegacyIntrinsicProfile], list[tuple[float, ...]]]:
-    if (
-        len(rows) < 2
-        or len({len(row) for row in rows}) != 1
-        or not shared_measure_durations_match(rows)
-        or len(profiles) != len(rows)
-        or len(widths) != len(rows)
-        or any(len(row) < 2 for row in rows)
-    ):
-        return list(profiles), list(widths)
     adjusted, result = list(profiles), list(widths)
-    if all(
-        row[-1].event.kind == MusicTokenKind.BARLINE
-        and row[-2].event.kind == MusicTokenKind.HIDDEN_REST
-        for row in rows
-    ):
-        for i, p in enumerate(profiles):
-            moved = transfer_terminal_reserve_excess(
-                widths[i],
-                raw_terminal_reserve=p.raw_terminal_width,
-                terminal_reserve=p.terminal_width,
-            )
-            if moved.added_interval_width:
-                result[i] = moved.interval_widths
-                adjusted[i] = replace(p, terminal_width=moved.terminal_reserve)
+    if (len(rows) < 2 or len(profiles) != len(rows) or len(widths) != len(rows)
+            or len({len(row) for row in rows}) != 1 or len(rows[0]) < 2
+            or not all(row[-1].event.kind == MusicTokenKind.BARLINE
+                       and row[-2].event.kind == MusicTokenKind.HIDDEN_REST for row in rows)
+            or not shared_measure_durations_match(rows)):
+        return adjusted, result
+    for i, p in enumerate(profiles):
+        moved = transfer_terminal_reserve_excess(
+            widths[i], raw_terminal_reserve=p.raw_terminal_width, terminal_reserve=p.terminal_width,
+        )
+        if moved.added_interval_width:
+            result[i] = moved.interval_widths
+            adjusted[i] = replace(p, terminal_width=moved.terminal_reserve)
     return adjusted, result
 
 

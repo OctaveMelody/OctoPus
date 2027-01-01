@@ -15,7 +15,7 @@ from octopus.render.layout_engine.lyrics.lyric_selection import (
 )
 
 from ....parser.ast import MusicTokenKind
-from ..rows.row_signatures import row_event_onsets, row_lyric_profiles
+from ..rows.row_signatures import row_event_onsets
 from ..shared_measure.slicing import row_barline_indices
 from .models import (
     SyllabicGraceState,
@@ -133,7 +133,7 @@ def build_syllabic_grace_state(
         if item.event.index in request.grace_host_indices
     }
     widths = {i: 7.0 * counts.get(events[i].index, 0) for i in raw_graces}
-    verse_count = max(map(len, row_lyric_profiles(row, request.lyric_text_by_event)), default=0)
+    verse_count = max(map(len, profile_state.lyrics), default=0)
     stops = _grace_replacements(row, raw_graces, verse_count)
     if widths and profile_state.uses_compound_meter:
         onsets = row_event_onsets(row)

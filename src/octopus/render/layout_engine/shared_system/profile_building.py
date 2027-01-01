@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 from ....parser.ast import MusicTokenKind
@@ -21,7 +20,7 @@ from ..intrinsic.profile import dotted_continuation
 from ..intrinsic.terminal import has_fullwidth_trailing_punctuation
 from ..profiles import LegacyIntrinsicProfile
 from ..reserves.compound_reserves import apply_compound_beat_boundary_reserves
-from ..rows.row_signatures import row_lyric_profiles
+from ..rows.row_signatures import RowLyrics, row_lyric_profiles
 from ..streams import uses_compound_meter
 from .models import SharedSystemAdmission, SharedSystemClassification
 
@@ -60,7 +59,7 @@ def build_shared_raw_profiles(
     metrics: PageMetrics,
     left: float,
 ) -> SharedRawProfiles:
-    rows = list(admission.rows)
+    rows = admission.rows
     lyrics = admission.lyric_text_by_voice
     # Compound dual verses can replace the admitted lyric map after classification.
     lyric_rows = [row_lyric_profiles(row, lyrics.get(row[0].voice, {})) for row in rows]
@@ -74,14 +73,12 @@ def build_shared_raw_profiles(
         ),
         uses_shifted_voice_grid=uses_shifted_voice_measure_grid(rows),
         uses_compact_four_voice_grid=uses_compact_four_voice_grid(rows, left),
-        uses_parallel_two_voice_lyric_grid=(
-            both_sing and classification.same_rhythm
-        ),
+        uses_parallel_two_voice_lyric_grid=both_sing and classification.same_rhythm,
         uses_compound_aligned_two_voice_lyric_grid=(
             len(rows) == 2 and uses_compound_meter(metrics.time_sig)
             and classification.durations_match
             and (both_sing or uses_single_lyric_compound_grid(
-                rows, list(classification.visible_lyric_rows)
+                rows, classification.visible_lyric_rows
             ))
         ),
         uses_primary_compound_beat_grid=classification.uses_primary_compound_beat_grid,
@@ -106,16 +103,13 @@ def build_shared_raw_profiles(
 
 def _build_row_profile(
     row: list[LayoutEvent], admission: SharedSystemAdmission, policy: SharedRawProfilePolicy,
-    metrics: PageMetrics, left: float, lyric_rows: tuple[Sequence[str], ...], *, is_primary: bool,
+    metrics: PageMetrics, left: float, lyric_rows: RowLyrics, *, is_primary: bool,
 ) -> tuple[LegacyIntrinsicProfile, frozenset[int], bool, frozenset[int], frozenset[int]]:
     voice = row[0].voice
-    lyric_text_by_event = dict(admission.lyric_text_by_voice.get(voice, {}))
     lyric_gap_by_event = admission.lyric_gap_by_voice.get(voice, {})
     profile = build_legacy_intrinsic_profile(
-        row,
-        metrics=metrics,
-        left=left,
-        lyric_text_by_event=lyric_text_by_event,
+        row, metrics=metrics, left=left, lyrics=lyric_rows,
+        lyric_text_by_event=admission.lyric_text_by_voice.get(voice, {}),
         shares_barline_columns=policy.row_count > 1,
     )
     if policy.uses_primary_compound_beat_grid and is_primary:

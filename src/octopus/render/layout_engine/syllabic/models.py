@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from ...core.layout_types import LayoutEvent, PageMetrics
 from ..profiles import LegacyIntrinsicProfile
+from ..rows.row_signatures import RowLyrics
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +35,7 @@ class SyllabicRowRequest:
 
 @dataclass(frozen=True, slots=True)
 class SyllabicProfileState:
+    lyrics: RowLyrics
     profile: LegacyIntrinsicProfile
     intrinsic_width: float
     uses_compound_meter: bool

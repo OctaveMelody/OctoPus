@@ -13,14 +13,19 @@ from ...core.layout_types import LayoutEvent
 from ..hidden.hidden_streams import event_duration_fraction
 from ..signatures import event_signature, measure_durations
 
+RowLyrics = tuple[tuple[str, ...], ...]
+
+
+def ascii_lyrics(verses: Iterable[Sequence[str]]) -> bool:
+    return all(c.isascii() or c.isspace() for texts in verses for text in texts for c in text)
+
 
 def _ascii_dual_dsb(
     events: Iterable[LayoutEvent], verses: int,
     voices: Mapping[int, Mapping[tuple[int, int], tuple[str, ...]]],
 ) -> bool:
     return verses >= 2 and any("&dsb_a" in i.event.code for i in events) and all(
-        c.isascii() or c.isspace()
-        for lyrics in voices.values() for texts in lyrics.values() for text in texts for c in text
+        ascii_lyrics(lyrics.values()) for lyrics in voices.values()
     )
 
 
@@ -36,9 +41,9 @@ def _spaced_slur(
 def row_lyric_profiles(
     row: Sequence[LayoutEvent],
     texts: Mapping[tuple[int, int], Sequence[str]],
-) -> tuple[Sequence[str], ...]:
+) -> RowLyrics:
     """Keep source order and explicit empty syllables, ignoring off-row lyrics."""
-    return tuple(texts.get((i.event.span.start.line, i.event.index), ()) for i in row)
+    return tuple(tuple(texts.get((i.event.span.start.line, i.event.index), ())) for i in row)
 
 
 def lyricless_hook(
