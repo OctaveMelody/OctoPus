@@ -10,9 +10,12 @@ from octopus.normalization.grace import grace_marker_width
 
 from ...core.layout_types import LayoutEvent
 from ..grid.shared_grid_policies import singing_rows
-from ..rows.row_signatures import shared_measure_durations_match, shared_row_rhythm_signature
+from ..rows.row_signatures import (
+    shared_measure_durations,
+    shared_measure_durations_match,
+    shared_row_rhythm_signature,
+)
 from ..shared_measure.slicing import common_bar_count
-from ..signatures import measure_durations
 from ..streams import full_measure_beats
 from .models import SharedSystemAdmission, SharedSystemRequest
 
@@ -51,25 +54,22 @@ def admit_shared_system(
     if not singing <= rows_by_voice.keys():
         return None
     candidates = [row for lines in rows_by_voice.values() for row in lines.values()]
-    bars = common_bar_count(candidates)
     origins = tuple(row[0].x for row in candidates)
     mixed = any(x != request.left for x in origins)
-    # Require a full written measure for a one-bar pair, where pickups are ambiguous.
-    full = full_measure_beats(time_sig) if bars == 1 else None
-    single_measure = (
-        full is not None and full > 0 and len(rows_by_voice) == len(candidates) == 2
-        and not request.hidden_events and all(i.block is None for i in request.events)
-        and all(measure_durations(row) == (full,) for row in candidates)
-    )
-    # An explicit blank verse still owns a slot.
-    unequal = (
-        request.system_row_count == len(candidates) == 2
-        and len(candidates[0]) != len(candidates[1]) and len(set(origins)) == 1
-        and not any(texts for parts in lyrics.values() for texts in parts.values())
-        and (single_measure or (bars >= 2 and shared_measure_durations_match(candidates)))
-    )
+    # A blank verse owns a slot. A single measure must fill its meter to rule out pickups.
+    unequal = False
+    if (request.system_row_count == len(candidates) == 2 and len(set(origins)) == 1
+            and len(candidates[0]) != len(candidates[1])
+            and not any(texts for parts in lyrics.values() for texts in parts.values())):
+        durations = shared_measure_durations(candidates)
+        if durations:
+            unequal = len(durations) >= 2 or (
+                len(rows_by_voice) == 2 and not request.hidden_events
+                and all(i.block is None for i in request.events)
+                and durations[0] > 0 and durations[0] == full_measure_beats(time_sig)
+            )
     four = (
-        mixed and len(rows_by_voice) == len(candidates) == 4 and bars >= 2
+        mixed and len(rows_by_voice) == len(candidates) == 4 and common_bar_count(candidates) >= 2
         and any(singing_rows(candidates, lyrics, row_only=True))
     )
     mixed_four = (

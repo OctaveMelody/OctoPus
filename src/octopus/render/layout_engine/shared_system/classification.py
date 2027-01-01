@@ -13,10 +13,10 @@ from ..grid.shared_grid_policies import (
 from ..hidden.hidden_streams import event_duration_fraction
 from ..rows.row_signatures import (
     ascii_lyrics,
-    shared_measure_durations_match,
+    shared_measure_durations,
     shared_row_rhythm_signature,
 )
-from ..shared_measure.slicing import row_barline_indices, shared_bar_columns
+from ..shared_measure.slicing import shared_bar_columns
 from ..streams import uses_compound_meter
 from .models import SharedSystemAdmission, SharedSystemClassification, SharedSystemRequest
 
@@ -37,7 +37,8 @@ def classify_shared_system(
     )
     visible_lyric_rows = singing_rows(rows, lyric_text_by_voice, row_only=True)
     same_length = len(set(map(len, rows))) == 1
-    durations_match = shared_measure_durations_match(rows)
+    durations = shared_measure_durations(rows)
+    durations_match = durations is not None
     rhythm_signature_count = len({shared_row_rhythm_signature(row) for row in rows})
     leading_accidental = (
         len(rows) == 4 and aligned
@@ -46,8 +47,7 @@ def classify_shared_system(
         and len({event_duration_fraction(row[0].event) for row in rows}) == 1
         and all(row[-1].event.code == "|w" for row in rows)
     )
-    # Equal duration tuples already imply equal numbers of completed measures.
-    common_grid = aligned and durations_match and len(row_barline_indices(rows[0])) >= 2
+    common_grid = aligned and durations is not None and len(durations) >= 2
     single_swap = uses_two_voice_single_lyric_event_swap_grid(rows, visible_lyric_rows)
     uses_unequal_slot_duration_grid = (
         request.system_row_count == len(rows) == 2 and not same_length

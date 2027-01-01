@@ -10,7 +10,7 @@ from octopus.parser.ast import MusicTokenKind
 from octopus.render.core.layout_types import LayoutEvent
 from octopus.render.layout_engine.hidden.hidden_streams import event_duration_fraction
 from octopus.render.layout_engine.rows.row_signatures import (
-    row_lyric_profiles,
+    row_lyric_hosts,
     shared_measure_durations_match,
 )
 from octopus.render.layout_engine.visibility import is_synthetic_hidden_rest_placeholder
@@ -45,7 +45,7 @@ def singing_rows(rows: Rows, lyrics: VoiceLyrics, *, row_only: bool = False) -> 
     """Grid ownership uses the entire voice. Visible lyrics use only hosts in this row."""
     def sings(row: Sequence[LayoutEvent]) -> bool:
         texts = lyrics.get(row[0].voice, {})
-        return any(map(any, row_lyric_profiles(row, texts) if row_only else texts.values()))
+        return any(map(any, row_lyric_hosts(row, texts) if row_only else texts.values()))
 
     return tuple(map(sings, rows))
 

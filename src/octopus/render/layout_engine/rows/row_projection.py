@@ -20,7 +20,7 @@ from ..streams import _visual_rows
 from ..streams import split_events_into_measures as split_row_into_measures
 from ..visibility import is_synthetic_hidden_rest_placeholder
 from .projection import place_row
-from .row_signatures import row_lyric_profiles
+from .row_signatures import row_lyric_hosts
 
 # REF-derived cumulative x offsets for the catalog-grace template rows: the engraver
 # stamps these fixed-note-count grace brackets (the "qy" catalog pages) at fixed column
@@ -144,7 +144,7 @@ def project_short_plain_rows(
         if overflow:
             row = group[0]
             texts = (lyric_text_by_voice or {}).get(row[0].voice, {})
-            if multi_voice or adjacent_gaps or not any(map(any, row_lyric_profiles(row, texts))):
+            if multi_voice or adjacent_gaps or not any(map(any, row_lyric_hosts(row, texts))):
                 continue
             if any({"zkh", "ykh"}.intersection(item.event.decorations) for item in row):
                 continue

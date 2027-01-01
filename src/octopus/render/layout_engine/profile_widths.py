@@ -20,11 +20,10 @@ from .shared_measure import slicing
 
 def share_matching_measure_profile_widths(
     rows: Sequence[Sequence[LayoutEvent]],
-    profiles: Sequence[LegacyIntrinsicProfile],
+    profiles: Sequence[LegacyIntrinsicProfile], grid: slicing.SharedMeasures | None = None,
 ) -> list[LegacyIntrinsicProfile]:
     widths = [list(p.interval_widths) for p in profiles]
-    bars = slicing.measure_barline_indices(rows)
-    for spans in slicing.iter_shared_measure_slices(bars, strict=False):
+    for spans in (grid or slicing.SharedMeasures(rows)).prefix:
         # Final measures can omit the last interval. Compare only the covered events.
         covered = [slice(s.start, min(s.stop, len(w))) for s, w in zip(spans, widths, strict=True)]
         for group in rhythm_groups([row[s] for row, s in zip(rows, covered, strict=True)]):
@@ -52,12 +51,11 @@ def _profiles(
 def merge_shared_onset_reserves(
     rows: Sequence[Sequence[LayoutEvent]],
     profiles: Sequence[LegacyIntrinsicProfile],
-    *,
+    grid: slicing.SharedMeasures | None = None, *,
     matching_durations_only: bool = False,
 ) -> list[LegacyIntrinsicProfile]:
     widths = [list(profile.interval_widths) for profile in profiles]
-    bars = slicing.measure_barline_indices(rows)
-    for spans in slicing.iter_shared_measure_slices(bars, strict=False):
+    for spans in (grid or slicing.SharedMeasures(rows)).prefix:
         by_onset: dict[Fraction, list[tuple[int, int]]] = {}
         for v, span in enumerate(spans):
             for onset, _, i in slicing.timed_intervals(rows[v], span):

@@ -38,20 +38,21 @@ def _spaced_slur(
     )
 
 
-def row_lyric_profiles(
-    row: Sequence[LayoutEvent],
-    texts: Mapping[tuple[int, int], Sequence[str]],
-) -> RowLyrics:
+_Lyrics = Mapping[tuple[int, int], Sequence[str]]
+
+
+def row_lyric_hosts(row: Sequence[LayoutEvent], texts: _Lyrics) -> Iterable[Sequence[str]]:
+    return (texts.get((i.event.span.start.line, i.event.index), ()) for i in row)
+
+
+def row_lyric_profiles(row: Sequence[LayoutEvent], texts: _Lyrics) -> RowLyrics:
     """Keep source order and explicit empty syllables, ignoring off-row lyrics."""
-    return tuple(tuple(texts.get((i.event.span.start.line, i.event.index), ())) for i in row)
+    return tuple(map(tuple, row_lyric_hosts(row, texts)))
 
 
-def lyricless_hook(
-    row: Sequence[LayoutEvent], texts: Mapping[tuple[int, int], Sequence[str]],
-) -> bool:
-    return bool(row) and "zkh" in row[0].event.decorations and not any(
-        map(any, row_lyric_profiles(row, texts))
-    )
+def lyricless_hook(row: Sequence[LayoutEvent], texts: _Lyrics) -> bool:
+    hooked = bool(row) and "zkh" in row[0].event.decorations
+    return hooked and not any(map(any, row_lyric_hosts(row, texts)))
 
 
 def has_single_verse(profiles: Sequence[Sequence[str]]) -> bool:
@@ -76,12 +77,20 @@ def shared_row_rhythm_signature(row: Sequence[LayoutEvent]) -> tuple[object, ...
     )
 
 
+def shared_measure_durations(
+    rows: Sequence[Sequence[LayoutEvent]], *, ignore_dsb_placeholders: bool = False,
+) -> tuple[Fraction, ...] | None:
+    """An empty shared timeline is distinct from disagreement between voices."""
+    totals = (measure_durations(r, ignore_dsb_placeholders=ignore_dsb_placeholders) for r in rows)
+    first = next(totals, None)
+    return first if all(other == first for other in totals) else None
+
+
 def shared_measure_durations_match(
     rows: Sequence[Sequence[LayoutEvent]], *, ignore_dsb_placeholders: bool = False,
 ) -> bool:
-    return len({
-        measure_durations(row, ignore_dsb_placeholders=ignore_dsb_placeholders) for row in rows
-    }) == 1
+    totals = shared_measure_durations(rows, ignore_dsb_placeholders=ignore_dsb_placeholders)
+    return totals is not None
 
 
 __all__ = [

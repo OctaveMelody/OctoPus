@@ -13,7 +13,7 @@ from octopus.render.layout_engine.spacing.system_spacing import VOICE_GROUP_GUTT
 
 from ....parser.ast import MusicTokenKind
 from ..grid.shared_grid_policies import synthetic_hidden_rest_pre_barline_release_index
-from ..rows.row_signatures import row_lyric_profiles
+from ..rows.row_signatures import row_lyric_hosts
 from .dsb_continuation_widths import compute_dsb_continuation_widths
 from .dsb_gap_reserves import apply_dsb_gap_reserves
 from .dsb_multiblock_widths import hook_grid_rejected
@@ -95,7 +95,7 @@ def build_shared_projection_plan(
             if pair is None:
                 continue
             lyrics = request.lyric_text_by_voice.get(row[0].voice, {})
-            if any(map(any, row_lyric_profiles(row[pair + 2:], lyrics))):
+            if any(map(any, row_lyric_hosts(row[pair + 2:], lyrics))):
                 denominator -= 9.0
                 break
     right = float(request.metrics.width - request.metrics.margin_right + 3)

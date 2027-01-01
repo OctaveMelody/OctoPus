@@ -59,6 +59,15 @@ def iter_shared_measure_slices(
     return zip(*(measure_spans(indices) for indices in bar_indices), strict=strict)
 
 
+class SharedMeasures:
+    """One width pass can share a prefix even when full-grid projection is unsafe."""
+
+    def __init__(self, rows: Sequence[Sequence[LayoutEvent]]) -> None:
+        self.bars = measure_barline_indices(rows)
+        self.prefix = tuple(iter_shared_measure_slices(self.bars, strict=False))
+        self.complete = self.prefix if len(set(map(len, self.bars))) == 1 else ()
+
+
 def select_target_measure_index(
     slices: Sequence[slice], widths: Sequence[Sequence[float]]
 ) -> int:

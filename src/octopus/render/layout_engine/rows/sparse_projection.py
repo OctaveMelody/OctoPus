@@ -11,7 +11,7 @@ from ...core.layout_types import LayoutEvent, PageMetrics
 from ..hidden.hidden_streams import event_duration_fraction
 from ..intrinsic.builder import build_legacy_intrinsic_profile
 from ..profiles import LegacyIntrinsicProfile
-from ..shared_measure.slicing import measure_barline_indices, measure_spans, row_barline_indices
+from ..shared_measure.slicing import SharedMeasures, measure_spans, row_barline_indices
 from ..signatures import duration_boundaries
 from ..visibility import is_synthetic_hidden_rest_placeholder
 from .projection import place_row
@@ -110,58 +110,44 @@ def _partition_centered_authority_widths(
 
 def project_sparse_hidden_measure_widths(
     rows: list[list[LayoutEvent]],
-    widths: list[tuple[float, ...]],
+    widths: list[tuple[float, ...]], grid: SharedMeasures | None = None,
 ) -> list[tuple[float, ...]]:
     if len({len(row) for row in rows}) == 1:
         return widths
-    spans = [measure_spans(bars) for bars in measure_barline_indices(rows)]
-    if not spans or len({len(row) for row in spans}) != 1:
-        return widths
-
     projected = [list(items) for items in widths]
-    for measure in zip(*spans, strict=True):
+    for measure in (grid or SharedMeasures(rows)).complete:
         parts = []
         for row, span in zip(rows, measure, strict=True):
             first = span.start + int(row[span.start].event.kind == MusicTokenKind.BARLINE)
             parts.append((first, row[first:span.stop]))
 
-        for voice_index, (content_start, content) in enumerate(parts):
-            if len(content) < 2:
+        # Only the longest eligible voice can supply extra subdivisions. Ties keep row order.
+        sizes = [len(items) for _, items in parts]
+        hidden = [i for i, (_, items) in enumerate(parts)
+                  if items and items[-1].event.kind == MusicTokenKind.HIDDEN_REST]
+        if not hidden:
+            continue
+        longest = sizes.index(max(sizes))
+        hidden_owner = max(hidden, key=sizes.__getitem__)
+        onsets = [row_event_onsets(items) for _, items in parts]
+        for i, (start, content) in enumerate(parts):
+            v = longest if i in hidden else hidden_owner
+            if sizes[i] < 2 or sizes[v] < sizes[i] + 3:
                 continue
-            current_has_hidden_tail = content[-1].event.kind == MusicTokenKind.HIDDEN_REST
-            candidates = (
-                i for i, (_, items) in enumerate(parts)
-                if len(items) >= len(content) + 3
-                and (current_has_hidden_tail or items[-1].event.kind == MusicTokenKind.HIDDEN_REST)
-            )
-            v = max(candidates, key=lambda i: len(parts[i][1]), default=None)
-            if v is None:
+            source = projected[v][parts[v][0]:measure[v].stop]
+            cuts: list[int] = []
+            for item, beat in zip(content, onsets[i], strict=True):
+                index = bisect_right(onsets[v], beat) - 1
+                if i in hidden and item is content[-1]:
+                    index = sizes[v] - 2
+                cuts.append(max(index, cuts[-1] + 1) if cuts else index)
+            if cuts[-1] >= sizes[v]:
                 continue
-            begin, authority = parts[v]
-            authority_widths = projected[v][begin:measure[v].stop]
-            authority_onsets = row_event_onsets(authority)
-            mapped_indices: list[int] = []
-            for item, beat in zip(content, row_event_onsets(content), strict=True):
-                index = bisect_right(authority_onsets, beat) - 1
-                if item is content[-1] and current_has_hidden_tail:
-                    index = len(authority) - 2
-                if mapped_indices:
-                    index = max(index, mapped_indices[-1] + 1)
-                if index >= len(authority):
-                    break
-                mapped_indices.append(index)
-            if len(mapped_indices) != len(content):
-                continue
-
-            boundaries = [*mapped_indices, len(authority)]
-            replacement = [
-                sum(authority_widths[left:right]) for left, right in pairwise(boundaries)
-            ]
-            span = measure[voice_index]
-            if span.start != content_start:
+            cuts.append(sizes[v])
+            replacement = [sum(source[a:b]) for a, b in pairwise(cuts)]
+            if measure[i].start != start:
                 replacement.insert(0, projected[v][measure[v].start])
-            if len(replacement) == span.stop - span.start:
-                projected[voice_index][span] = replacement
+            projected[i][measure[i]] = replacement
     return [tuple(items) for items in projected]
 
 

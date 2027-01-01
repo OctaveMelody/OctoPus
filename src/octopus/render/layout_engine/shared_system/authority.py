@@ -24,7 +24,7 @@ from ..rows.row_signatures import _ascii_dual_dsb, _spaced_slur, row_lyric_profi
 from ..rows.sparse_onsets import align_sparse_compound_measure_onsets
 from ..rows.sparse_projection import project_sparse_hidden_measure_widths
 from ..shared_measure.reconciliation import reconcile_shared_measure_widths
-from ..shared_measure.slicing import row_barline_indices
+from ..shared_measure.slicing import SharedMeasures, row_barline_indices
 from ..streams import uses_compound_meter
 from .models import LyricTextByVoice, SharedSystemAdmission, SharedSystemClassification
 from .profile_building import SharedRawProfiles
@@ -116,7 +116,8 @@ def _initial_widths(
         if intervals and reserve > 0:
             intervals[-1] += reserve
         profiles[mixed] = replace(compact, interval_widths=tuple(intervals))
-    shared = share_matching_measure_profile_widths(rows, profiles)
+    grid = SharedMeasures(rows)
+    shared = share_matching_measure_profile_widths(rows, profiles, grid)
     if mixed is not None:
         shared[mixed] = profiles[mixed]
     profiles = shared
@@ -126,23 +127,22 @@ def _initial_widths(
     uses_shifted_onset = (
         len(rows) == 2 and left == 125.0 and visible_indices == (0, 1)
         and classification.durations_match
-        and row_barline_indices(rows[0]) != row_barline_indices(rows[1])
+        and grid.bars[0] != grid.bars[1]
     )
     if multi_lyric_trio or uses_shifted_onset:
         profiles = merge_shared_onset_reserves(
-            rows, profiles, matching_durations_only=uses_shifted_onset
+            rows, profiles, grid, matching_durations_only=uses_shifted_onset
         )
     # A single bar has no inter-bar slot. Keep the original interval count
     # for the duration union, even when a dotted pair spans several notes.
     single_bar_union = (
-        classification.uses_unequal_slot_duration_grid and len(row_barline_indices(rows[0])) == 1
+        classification.uses_unequal_slot_duration_grid and len(grid.bars[0]) == 1
     )
     reconciled = (
         [profile.interval_widths for profile in profiles]
         if single_bar_union
         else reconcile_shared_measure_widths(
-            rows,
-            profiles,
+            rows, profiles, grid=grid,
             punctuation_indices_by_row=list(raw.punctuation_indices_by_row),
             terminal_punctuation_by_row=list(raw.terminal_punctuation_by_row),
             skip_indices_by_row=list(raw.skip_indices_by_row),
@@ -155,9 +155,9 @@ def _initial_widths(
     )
 
     profiles, reconciled = transfer_non_partitioned_terminal_reserves(rows, profiles, reconciled)
-    reconciled = project_sparse_hidden_measure_widths(rows, reconciled)
+    reconciled = project_sparse_hidden_measure_widths(rows, reconciled, grid)
     if classification.uses_unequal_slot_duration_grid:
-        reconciled = project_union_duration_grid(rows, profiles, reconciled)
+        reconciled = project_union_duration_grid(rows, profiles, reconciled, grid)
     reconciled = reconcile_parallel_repeat_ending_widths(
         rows, reconciled, visible_lyric_profile_indices=visible_indices
     )

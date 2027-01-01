@@ -15,11 +15,7 @@ from ..hidden.hidden_streams import event_duration_fraction
 from ..profiles import LegacyIntrinsicProfile
 from ..width_partition import partition_shared_measure_widths
 from .policies import apply_measure_slack, find_punctuation_reserve
-from .slicing import (
-    iter_shared_measure_slices,
-    measure_barline_indices,
-    select_target_measure_index,
-)
+from .slicing import SharedMeasures, select_target_measure_index
 
 _NOTE = Kind.NOTE
 _HELD_NOTE = (_NOTE, Kind.EXTENSION, Kind.EXTENSION)
@@ -30,6 +26,7 @@ def reconcile_shared_measure_widths(
     rows: list[list[LayoutEvent]],
     profiles: list[LegacyIntrinsicProfile],
     *,
+    grid: SharedMeasures | None = None,
     punctuation_indices_by_row: list[frozenset[int]] | None = None,
     terminal_punctuation_by_row: list[bool] | None = None,
     skip_indices_by_row: list[frozenset[int]] | None = None,
@@ -43,8 +40,8 @@ def reconcile_shared_measure_widths(
         for item in row:
             item.shared_beat_column = None
     widths = [list(profile.interval_widths) for profile in profiles]
-    bar_indices = measure_barline_indices(rows)
-    if not bar_indices or len({len(indices) for indices in bar_indices}) != 1:
+    measures = (grid or SharedMeasures(rows)).complete
+    if not measures:
         return [tuple(items) for items in widths]
     empty: list[frozenset[int]] = [frozenset()] * len(rows)
     punctuation = punctuation_indices_by_row or empty
@@ -54,12 +51,8 @@ def reconcile_shared_measure_widths(
     shifted, compact = uses_shifted_voice_grid, uses_compact_four_voice_grid
     dedicated = shifted or compact or allows_partial_boundaries or allows_shorter_measure_projection
     if len(rows) == len(profiles) == 2 and not dedicated:
-        _merge_compatible_singleton_onset_widths(
-            rows, widths, bar_indices,
-            terminal_punctuation_by_row=terminal,
-            skip_connector_indices_by_row=connectors,
-        )
-    for ordinal, slices in enumerate(iter_shared_measure_slices(bar_indices)):
+        _merge_compatible_singleton_onset_widths(rows, widths, measures, terminal, connectors)
+    for ordinal, slices in enumerate(measures):
         owner = select_target_measure_index(slices, widths)
         span = slices[owner]
         punct, reserve = find_punctuation_reserve(slices, owner, punctuation, connectors)
@@ -72,7 +65,7 @@ def reconcile_shared_measure_widths(
         content = source_row[first:]
         source = [item.event for item in content]
         dotted = bool(source and source[0].duration_dots)
-        final = ordinal == len(bar_indices[0]) - 1
+        final = ordinal == len(measures) - 1
         for v, part in enumerate(slices):
             original = widths[v][part]
             deficit = total - sum(original)
@@ -161,8 +154,7 @@ _MIXED_ENTRIES = {"|", "|w", "|y"}
 def _merge_compatible_singleton_onset_widths(
     rows: list[list[LayoutEvent]],
     widths: list[list[float]],
-    bar_indices: Sequence[Sequence[int]],
-    *,
+    measures: Sequence[tuple[slice, ...]],
     terminal_punctuation_by_row: Sequence[bool],
     skip_connector_indices_by_row: Sequence[frozenset[int]],
 ) -> None:
@@ -172,11 +164,9 @@ def _merge_compatible_singleton_onset_widths(
     require identical preceding measure lengths and a one-beat difference here.
     Only the latter assign beat-column ownership.
     """
-    if len(rows) != 2 or not bar_indices or len({len(b) for b in bar_indices}) != 1:
-        return
     onsets = [Fraction(), Fraction()]
     prior_match = True
-    for ordinal, slices in enumerate(iter_shared_measure_slices(bar_indices)):
+    for ordinal, slices in enumerate(measures):
         durations = []
         for v, span in enumerate(slices):
             items = rows[v][span]
@@ -193,7 +183,7 @@ def _merge_compatible_singleton_onset_widths(
         prior_match &= not difference
         count = slices[0].stop - slices[0].start - 1
         if (count < 1 or not aligned
-                or ordinal == len(bar_indices[0]) - 1 and any(terminal_punctuation_by_row[:2])
+                or ordinal == len(measures) - 1 and any(terminal_punctuation_by_row[:2])
                 or count > 1 and (not preceding_equal or difference != 1)):
             continue
         codes = {r[s.start].event.code for r, s in zip(rows, slices, strict=True)}

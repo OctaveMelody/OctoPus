@@ -25,14 +25,14 @@ def _include_aligned_lyricless_voice_authorities(
 ) -> None:
     visible = state.visible_events_by_voice
     texts = state.shared_lyric_text_by_voice
-    if not texts:
+    if not texts or all(i in texts for i in range(len(rows))):
         return
     left = state.system_note_start_x
     # Counts are frozen. Newly aligned rows can still match later voices.
     counts = {len(visible[i]) for i in texts}
     rhythms = [shared_row_rhythm_signature(row) for row in rows]
-    distinct = len(set(rhythms)) == len(rows)
-    slots = [(len(row), row_barline_indices(row)) for row in rows]
+    distinct = len(rows) >= 3 and len(set(rhythms)) == len(rows)
+    slots = [(len(row), row_barline_indices(row)) for row in rows] if distinct else []
     mixed = any(item.x != left for row in rows for item in row if item.slot == 0)
     compact = uses_compact_four_voice_grid(rows, left)
     for i, row in enumerate(rows):
@@ -43,13 +43,9 @@ def _include_aligned_lyricless_voice_authorities(
         if len(rows) >= 3:
             aligned |= same_rhythm or (distinct and any(slots[i] == slots[j] for j in texts))
         elif len(rows) == 2 and len(texts) == 1:
-            aligned |= (
-                ascii_dual
-                or same_rhythm
-                and (
-                    uses_compound_meter(metrics.time_sig)
-                    or any(_spaced_slur(visible[j], words) for j, words in texts.items())
-                )
+            aligned |= ascii_dual or same_rhythm and (
+                uses_compound_meter(metrics.time_sig)
+                or any(_spaced_slur(visible[j], words) for j, words in texts.items())
             )
         if aligned:
             texts[i] = {}
