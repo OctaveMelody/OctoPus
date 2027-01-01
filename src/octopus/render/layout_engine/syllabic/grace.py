@@ -6,6 +6,7 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 from fractions import Fraction
 
+from octopus.normalization.grace import GRACE_NOTE_WIDTH, grace_marker_width
 from octopus.render.core.layout_types import LayoutEvent
 from octopus.render.layout_engine.hidden.hidden_streams import (
     event_duration_fraction as _event_duration_fraction,
@@ -118,10 +119,8 @@ def build_syllabic_grace_state(
             i + 1 for i, e in enumerate(events[:-1]) if "&dsb_a" in e.code and "&bz" not in e.code
         }
     width += 14.4 * len(anchors)
-    counts = {
-        host: sum(ch in "1234567" for ch in raw) for host, raw in request.grace_raw_by_host.items()
-    }
-    if lyricless and 1 in counts.values():
+    reservations = {i: grace_marker_width(raw) for i, raw in request.grace_raw_by_host.items()}
+    if lyricless and GRACE_NOTE_WIDTH in reservations.values():
         width += 9.0
     if first.index in request.grace_host_indices and first.duration_dots:
         width -= 9.0
@@ -132,7 +131,7 @@ def build_syllabic_grace_state(
         for i, item in enumerate(row[:-1])
         if item.event.index in request.grace_host_indices
     }
-    widths = {i: 7.0 * counts.get(events[i].index, 0) for i in raw_graces}
+    widths = {i: float(reservations.get(events[i].index, 0)) for i in raw_graces}
     verse_count = max(map(len, profile_state.lyrics), default=0)
     stops = _grace_replacements(row, raw_graces, verse_count)
     if widths and profile_state.uses_compound_meter:

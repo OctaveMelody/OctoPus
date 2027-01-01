@@ -10,6 +10,7 @@ from octopus.parser.ast import MusicTokenKind
 from octopus.render.core.layout_types import LayoutEvent
 from octopus.render.layout_engine.hidden.hidden_streams import event_duration_fraction
 from octopus.render.layout_engine.rows.row_signatures import (
+    row_lyric_profiles,
     shared_measure_durations_match,
 )
 from octopus.render.layout_engine.visibility import is_synthetic_hidden_rest_placeholder
@@ -40,8 +41,13 @@ def uses_four_beat_refinement_grid(rows: Rows) -> bool:
     return False
 
 
-def singing_rows(rows: Rows, lyrics: VoiceLyrics) -> tuple[bool, ...]:
-    return tuple(any(map(any, lyrics.get(row[0].voice, {}).values())) for row in rows)
+def singing_rows(rows: Rows, lyrics: VoiceLyrics, *, row_only: bool = False) -> tuple[bool, ...]:
+    """Grid ownership uses the entire voice. Visible lyrics use only hosts in this row."""
+    def sings(row: Sequence[LayoutEvent]) -> bool:
+        texts = lyrics.get(row[0].voice, {})
+        return any(map(any, row_lyric_profiles(row, texts) if row_only else texts.values()))
+
+    return tuple(map(sings, rows))
 
 
 def majority_partition(rows: Rows, lyrics: VoiceLyrics) -> BeatShape | None:
@@ -119,26 +125,21 @@ def synthetic_hidden_rest_pre_barline_release_index(
 
 
 def uses_lyric_unequal_slot_duration_grid(rows: Rows, visible_lyric_rows: Sequence[bool]) -> bool:
-    if len(rows) != 2 or list(visible_lyric_rows) != [True, True]:
+    if len(rows) != 2 or tuple(visible_lyric_rows) != (True, True):
         return False
     first, second = (row[0].event for row in rows)
     left, right = (row[-2].event for row in rows)
     rest = MusicTokenKind.REST
     if right.kind in _PITCHED and ")" in right.code and right.duration_slashes == 2:
-        if first.code == second.code:
-            return True
-        if first.kind in {rest, MusicTokenKind.HIDDEN_REST} and second.kind in _PITCHED:
-            return True
-        if all(e.kind in _PITCHED and "(" in e.code for e in (first, second)):
-            return True
+        return (
+            first.code == second.code
+            or (first.kind in {rest, MusicTokenKind.HIDDEN_REST} and second.kind in _PITCHED)
+            or all(e.kind in _PITCHED and "(" in e.code for e in (first, second))
+        )
     if all(e.kind == rest and e.code == "0" for e in (first, second)):
         return (left.kind == rest) != (right.kind == rest)
-    return (
-        first.kind in _PITCHED
-        and "(" in first.code
-        and second.kind == right.kind == rest
-        and left.kind in _PITCHED
-    )
+    return (first.kind in _PITCHED and "(" in first.code
+            and second.kind == right.kind == rest and left.kind in _PITCHED)
 
 
 def uses_single_lyric_unequal_slot_duration_grid(
@@ -148,18 +149,15 @@ def uses_single_lyric_unequal_slot_duration_grid(
             or len(rows[0]) == len(rows[1]) or not shared_measure_durations_match(rows)
             or any(len(row) < 2 or row[-1].event.kind != MusicTokenKind.BARLINE for row in rows)):
         return False
-    uses_slash_started_rest_tail = all(
-        row[0].event.kind in _PITCHED and row[0].event.duration_slashes == 1 for row in rows
-    ) and all(
-        row[-2].event.kind in {MusicTokenKind.REST, MusicTokenKind.EXTENSION}
-        and row[-2].event.code == "-"
-        for row in rows
+    starts = [row[0].event for row in rows]
+    ends = [row[-2].event for row in rows]
+    if all(e.kind in _PITCHED and e.duration_slashes == 1 for e in starts) and all(
+        e.kind in {MusicTokenKind.REST, MusicTokenKind.EXTENSION} and e.code == "-" for e in ends
+    ):
+        return True
+    return starts[0].code == starts[1].code and all(
+        e.kind in _PITCHED and "." in e.code and ")" in e.code for e in ends
     )
-    uses_matching_dotted_closers = rows[0][0].event.code == rows[1][0].event.code and all(
-        row[-2].event.kind in _PITCHED and "." in row[-2].event.code and ")" in row[-2].event.code
-        for row in rows
-    )
-    return uses_slash_started_rest_tail or uses_matching_dotted_closers
 
 
 def uses_single_lyric_compound_grid(rows: Rows, visible_lyric_rows: Sequence[bool]) -> bool:

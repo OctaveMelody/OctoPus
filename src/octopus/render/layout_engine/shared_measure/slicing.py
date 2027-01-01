@@ -15,6 +15,18 @@ def row_barline_indices(row: Sequence[LayoutEvent]) -> list[int]:
     return [index for index, item in enumerate(row) if item.event.kind == MusicTokenKind.BARLINE]
 
 
+def shared_bar_columns(rows: Sequence[Sequence[LayoutEvent]]) -> list[int] | None:
+    """Distinguish matching rows without bars from incompatible slot grids."""
+    grids = {(len(row), tuple(row_barline_indices(row))) for row in rows}
+    return list(grids.pop()[1]) if len(grids) == 1 else None
+
+
+def common_bar_count(rows: Sequence[Sequence[LayoutEvent]]) -> int:
+    """Count completed measures only when every row has the same number."""
+    counts = {len(row_barline_indices(row)) for row in rows}
+    return counts.pop() if len(counts) == 1 else 0
+
+
 def measure_barline_indices(
     rows: Sequence[Sequence[LayoutEvent]],
 ) -> list[list[int]]:
@@ -41,10 +53,10 @@ def timed_intervals(
 
 
 def iter_shared_measure_slices(
-    bar_indices: Sequence[Sequence[int]],
+    bar_indices: Sequence[Sequence[int]], *, strict: bool = True,
 ) -> Iterator[tuple[slice, ...]]:
-    """Each row starts its next interval at its own preceding barline."""
-    return zip(*(measure_spans(indices) for indices in bar_indices), strict=True)
+    """Start at each preceding barline. Non-strict sharing leaves unmatched tails alone."""
+    return zip(*(measure_spans(indices) for indices in bar_indices), strict=strict)
 
 
 def select_target_measure_index(

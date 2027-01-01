@@ -6,6 +6,8 @@ from dataclasses import replace
 from fractions import Fraction
 from typing import TypeAlias
 
+from octopus.normalization.grace import grace_marker_width
+
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..beat_grid_engine.grace import (
@@ -86,7 +88,7 @@ def shared_grace_plan(
                     expiry = (onset // tied_expiry_beat + 1) * tied_expiry_beat
             reserve = SharedGraceReserve(
                 onset=onset,
-                width=7.0 * sum(c in "1234567" for c in raw),
+                width=float(grace_marker_width(raw)),
                 expiry=expiry,
                 tied="~" in host.code,
                 expires_in_host_voice=grace_expires_in_host_voice(host),

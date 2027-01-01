@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
+from ..grid.shared_grid_policies import singing_rows
 from ..profiles import LegacyIntrinsicProfile
-from ..rows.row_signatures import row_lyric_profiles
 from ..streams import first_meter
 from .dsb_union_common import _measure_groups
 from .models import LyricTextByVoice
@@ -51,10 +51,7 @@ def apply_trailing_dsb_sustain_reserve(
         return reconciled_widths
     adjusted = [list(widths) for widths in reconciled_widths]
     if meter == (2, 4):
-        singing = tuple(
-            any(map(any, row_lyric_profiles(row, lyric_text_by_voice.get(row[0].voice, {}))))
-            for row in rows
-        )
+        singing = singing_rows(rows, lyric_text_by_voice, row_only=True)
         if singing != (True, False, True, False):
             return reconciled_widths
         row = rows[voice]

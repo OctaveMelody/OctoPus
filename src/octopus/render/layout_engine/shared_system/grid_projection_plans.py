@@ -6,14 +6,13 @@ from collections.abc import Sequence
 
 from octopus.render.core.layout_types import LayoutEvent, PageMetrics
 from octopus.render.layout_engine.grid.beat_grid import (
-    SharedGridRow,
     compression_scale,
     project_shared_grid,
 )
 from octopus.render.layout_engine.grid.shared_grid_policies import majority_partition
 
 from .alternating_dsb_shadow_grid import build_trailing_dsb_shadow_grid
-from .dsb_shadow_grid import build_interior_dsb_shadow_grid
+from .dsb_shadow_grid import build_interior_dsb_shadow_grid, visible_grid_rows
 from .models import LyricTextByVoice, SharedProjectionPlan, SharedProjectionRequest
 
 
@@ -30,14 +29,9 @@ def build_grid_plan(
     denominators: tuple[float, ...] = ()
     projection = None
     if direct:
-        sources = tuple(
-            SharedGridRow(
-                row[0].voice, tuple(i.event for i in row), grid_lyrics.get(row[0].voice, {})
-            )
-            for row in rows
-        )
         projection = project_shared_grid(
-            sources, majority_beat_shape=majority_partition(rows, grid_lyrics)
+            visible_grid_rows(rows, grid_lyrics),
+            majority_beat_shape=majority_partition(rows, grid_lyrics),
         )
     if projection is not None and projection.barline_x_offsets:
         lyrics = grid_lyrics

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ....parser.ast import MusicTokenKind
 from ..grid.shared_grid_policies import (
+    singing_rows,
     uses_lyric_unequal_slot_duration_grid,
     uses_single_lyric_unequal_slot_duration_grid,
     uses_two_voice_four_measure_compound_event_swap_grid,
@@ -12,11 +13,10 @@ from ..grid.shared_grid_policies import (
 from ..hidden.hidden_streams import event_duration_fraction
 from ..rows.row_signatures import (
     ascii_lyrics,
-    row_lyric_profiles,
     shared_measure_durations_match,
     shared_row_rhythm_signature,
 )
-from ..shared_measure.slicing import row_barline_indices
+from ..shared_measure.slicing import row_barline_indices, shared_bar_columns
 from ..streams import uses_compound_meter
 from .models import SharedSystemAdmission, SharedSystemClassification, SharedSystemRequest
 
@@ -30,65 +30,49 @@ def classify_shared_system(
     """Classify the original lyric owners before any compound verse substitution."""
     rows = admission.rows
     lyric_text_by_voice = admission.lyric_text_by_voice
-    row_origins = {row[0].x for row in rows if row}
-    uses_directive_origin_grid = len(row_origins) == 1 and all(
+    aligned = len({row[0].x for row in rows if row}) == 1
+    uses_directive_origin_grid = aligned and all(
         row[0].event.kind == MusicTokenKind.BARLINE and row[0].event.code.startswith("|n'p:")
         for row in rows
     )
-    row_lyrics = [lyric_text_by_voice.get(row[0].voice, {}) for row in rows]
-    visible_lyric_rows = tuple(
-        any(map(any, row_lyric_profiles(row, lyrics)))
-        for row, lyrics in zip(rows, row_lyrics, strict=True)
-    )
-    bar_slots = {tuple(row_barline_indices(row)) for row in rows}
-    bar_counts = set(map(len, bar_slots))
-    same_length = len({len(row) for row in rows}) == 1
-    aligned = len(row_origins) == 1
+    visible_lyric_rows = singing_rows(rows, lyric_text_by_voice, row_only=True)
+    same_length = len(set(map(len, rows))) == 1
     durations_match = shared_measure_durations_match(rows)
     rhythm_signature_count = len({shared_row_rhythm_signature(row) for row in rows})
-    shared_leading_accidental_reserve = (
-        2.0 * 3.6
-        if len(rows) == 4
-        and aligned
+    leading_accidental = (
+        len(rows) == 4 and aligned
         and all(row[0].event.code.count("(") >= 2 for row in rows)
         and sum(row[0].event.accidental is not None for row in rows) == 1
         and len({event_duration_fraction(row[0].event) for row in rows}) == 1
         and all(row[-1].event.code == "|w" for row in rows)
-        else 0.0
     )
-    common_grid = (
-        len(bar_counts) == 1 and min(bar_counts, default=0) >= 2 and aligned and durations_match
-    )
+    # Equal duration tuples already imply equal numbers of completed measures.
+    common_grid = aligned and durations_match and len(row_barline_indices(rows[0])) >= 2
     single_swap = uses_two_voice_single_lyric_event_swap_grid(rows, visible_lyric_rows)
     uses_unequal_slot_duration_grid = (
-        request.system_row_count == 2
-        and len(rows) == 2
+        request.system_row_count == len(rows) == 2 and not same_length
+        and rows[0][0].voice != rows[1][0].voice
         and (
             not any(visible_lyric_rows)
             or uses_lyric_unequal_slot_duration_grid(rows, visible_lyric_rows)
             or uses_single_lyric_unequal_slot_duration_grid(rows, visible_lyric_rows)
             or single_swap
         )
-        and len({row[0].voice for row in rows}) == 2
-        and not same_length
         # The admitted one-bar pair also needs the union when the last beat splits.
         and (common_grid or admission.allows_two_voice_unequal_slot_grid)
     )
     # Authority uses the whole voice. Visibility above is restricted to row hosts.
-    ascii_rows = []
-    for i, lyrics in enumerate(row_lyrics):
-        verses = lyrics.values()
-        if not any(map(any, verses)):
-            continue
-        if len(rows) == 2 and not any(len(t) >= 2 and any(t) for t in verses):
-            continue
-        if ascii_lyrics(verses):
-            ascii_rows.append(i)
+    min_verses = 2 if len(rows) == 2 else 1
+    ascii_rows = [
+        i for i, row in enumerate(rows)
+        if (verses := lyric_text_by_voice.get(row[0].voice, {}).values())
+        and any(len(t) >= min_verses and any(t) for t in verses) and ascii_lyrics(verses)
+    ]
     ascii_row = None
     if same_length and len(ascii_rows) == 1 and (
         (len(rows) == 2 and rhythm_signature_count == 1)
-        or (sum(visible_lyric_rows) == 1 and len(bar_slots) == 1
-            and 1 < rhythm_signature_count < len(rows))
+        or (sum(visible_lyric_rows) == 1 and 1 < rhythm_signature_count < len(rows)
+            and shared_bar_columns(rows) is not None)
     ):
         ascii_row = ascii_rows[0]
     compound_primary = (
@@ -124,7 +108,7 @@ def classify_shared_system(
         same_rhythm=rhythm_signature_count == 1,
         durations_match=durations_match,
         ascii_row=ascii_row,
-        shared_leading_accidental_reserve=shared_leading_accidental_reserve,
+        shared_leading_accidental_reserve=2.0 * 3.6 if leading_accidental else 0.0,
         uses_directive_origin_grid=uses_directive_origin_grid,
         uses_unequal_slot_duration_grid=uses_unequal_slot_duration_grid,
         uses_primary_compound_beat_grid=uses_primary_compound_beat_grid,

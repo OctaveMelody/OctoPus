@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..rows.row_signatures import lyricless_hook
-from ..shared_measure.slicing import row_barline_indices
+from ..shared_measure.slicing import shared_bar_columns
 from ..signatures import event_signature, measure_durations
 from ..streams import split_events_into_measures as split_measures
 
@@ -56,10 +56,7 @@ def lyricless_alternating_extension_reserve_count(
 
 def aligned_bars(rows: Sequence[Sequence[LayoutEvent]]) -> list[int]:
     """Return shared bar columns only when the entire slot grid agrees."""
-    bars = row_barline_indices(rows[0]) if rows else []
-    return bars if all(
-        len(row) == len(rows[0]) and row_barline_indices(row) == bars for row in rows[1:]
-    ) else []
+    return shared_bar_columns(rows) or []
 
 
 def second_ending_boundary(

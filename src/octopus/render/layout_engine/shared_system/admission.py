@@ -6,13 +6,12 @@ from collections.abc import Mapping
 from math import isfinite
 from types import MappingProxyType
 
-from ....parser.ast import MusicTokenKind
+from octopus.normalization.grace import grace_marker_width
+
 from ...core.layout_types import LayoutEvent
-from ..rows.row_signatures import (
-    row_lyric_profiles,
-    shared_measure_durations_match,
-    shared_row_rhythm_signature,
-)
+from ..grid.shared_grid_policies import singing_rows
+from ..rows.row_signatures import shared_measure_durations_match, shared_row_rhythm_signature
+from ..shared_measure.slicing import common_bar_count
 from ..signatures import measure_durations
 from ..streams import full_measure_beats
 from .models import SharedSystemAdmission, SharedSystemRequest
@@ -21,13 +20,10 @@ from .models import SharedSystemAdmission, SharedSystemRequest
 def _freeze[K, V](
     source: Mapping[int, Mapping[K, V]], voices: set[int] | None = None
 ) -> Mapping[int, Mapping[K, V]]:
-    return MappingProxyType(
-        {
-            v: MappingProxyType(dict(values))
-            for v, values in source.items()
-            if voices is None or v in voices
-        }
-    )
+    return MappingProxyType({
+        v: MappingProxyType(dict(values)) for v, values in source.items()
+        if voices is None or v in voices
+    })
 
 
 def first_onset_grace_width(
@@ -55,51 +51,38 @@ def admit_shared_system(
     if not singing <= rows_by_voice.keys():
         return None
     candidates = [row for lines in rows_by_voice.values() for row in lines.values()]
-    counts = {sum(i.event.kind == MusicTokenKind.BARLINE for i in row) for row in candidates}
-    common_bars = len(counts) == 1 and min(counts) >= 2
+    bars = common_bar_count(candidates)
     origins = tuple(row[0].x for row in candidates)
     mixed = any(x != request.left for x in origins)
-    # One bar gives no evidence about pickups, so require a complete written measure.
-    full = full_measure_beats(time_sig) if counts == {1} else None
+    # Require a full written measure for a one-bar pair, where pickups are ambiguous.
+    full = full_measure_beats(time_sig) if bars == 1 else None
     single_measure = (
-        full is not None
-        and full > 0
-        and len(rows_by_voice) == len(candidates) == 2
-        and not request.hidden_events
-        and all(item.block is None for item in request.events)
+        full is not None and full > 0 and len(rows_by_voice) == len(candidates) == 2
+        and not request.hidden_events and all(i.block is None for i in request.events)
         and all(measure_durations(row) == (full,) for row in candidates)
     )
-    # Preserve the distinction between an empty lyric map and an explicit blank verse.
+    # An explicit blank verse still owns a slot.
     unequal = (
-        request.system_row_count == 2
-        and len(candidates) == 2
-        and len(candidates[0]) != len(candidates[1])
-        and len(set(origins)) == 1
+        request.system_row_count == len(candidates) == 2
+        and len(candidates[0]) != len(candidates[1]) and len(set(origins)) == 1
         and not any(texts for parts in lyrics.values() for texts in parts.values())
-        and (single_measure or (common_bars and shared_measure_durations_match(candidates)))
+        and (single_measure or (bars >= 2 and shared_measure_durations_match(candidates)))
     )
     four = (
-        mixed
-        and len(rows_by_voice) == len(candidates) == 4
-        and common_bars
-        and any(
-            any(map(any, row_lyric_profiles(r, lyrics.get(r[0].voice, {})))) for r in candidates
-        )
+        mixed and len(rows_by_voice) == len(candidates) == 4 and bars >= 2
+        and any(singing_rows(candidates, lyrics, row_only=True))
     )
     mixed_four = (
-        four
-        and origins[0] != request.left
-        and origins.count(request.left) == 3
+        four and origins[0] != request.left and origins.count(request.left) == 3
         and shared_measure_durations_match(candidates, ignore_dsb_placeholders=True)
     )
+
+    def opening_grace(item: LayoutEvent) -> int:
+        markers = request.grace_raw_by_voice.get(item.voice, {})
+        return grace_marker_width(markers.get(item.event.index, ""))
+
     grace_width = first_onset_grace_width(
-        request.left, origins,
-        tuple(
-            7.0 * sum(c in "1234567" for c in request.grace_raw_by_voice.get(
-                row[0].voice, {}
-            ).get(row[0].event.index, ""))
-            for row in candidates
-        ),
+        request.left, origins, tuple(opening_grace(row[0]) for row in candidates),
     )
     grace_anchor = four and grace_width > 0 and shared_measure_durations_match(candidates)
     if mixed and not (mixed_four or grace_anchor):

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from fractions import Fraction
 
 from octopus.render.core.layout_types import LayoutEvent, PageMetrics
 from octopus.render.layout_engine.grid.beat_grid import TIMED_KINDS
@@ -14,14 +13,13 @@ from octopus.render.layout_engine.grid.shared_grid_policies import (
     uses_two_voice_single_lyric_event_swap_grid,
     uses_two_voice_terminal_duration_swap_grid,
 )
-from octopus.render.layout_engine.hidden.hidden_streams import (
-    event_duration_fraction as duration_fraction,
-)
 from octopus.render.layout_engine.rows.sparse_projection import (
     project_sparse_leading_rows_from_continuation,
 )
 
 from ....parser.ast import MusicTokenKind
+from ..shared_measure.slicing import common_bar_count
+from ..signatures import measure_durations
 from ..streams import full_measure_beats as _full_measure_beats
 from .admission import admit_shared_system
 from .authority import resolve_profile_widths
@@ -152,15 +150,13 @@ def _eligible_for_grid_owned_projection(
         return False
     # Spans, annotations and grace groups take no column. A BZ tail is a real bar,
     # while synthetic DSB events require their own paired shadow topology.
-    counts: set[int] = set()
     for row in rows:
         # An unquoted leading grace may already have moved the legacy origin.
         if row[0].x not in (left, left + row[0].event.grace_reservation):
             return False
         if any(i.event.kind not in GRID_KINDS or i.block not in (None, "bz-tail") for i in row):
             return False
-        counts.add(sum(i.event.kind == MusicTokenKind.BARLINE for i in row))
-    if len(counts) != 1 or min(counts) < 2:
+    if common_bar_count(rows) < 2:
         return False
     if len(rows) >= 4:
         return True
@@ -168,20 +164,10 @@ def _eligible_for_grid_owned_projection(
     full_measure = _full_measure_beats(time_sig)
     if full_measure is None:
         return False
-    opening = {_first_measure_beats(row) for row in rows}
+    opening = {measure_durations(row)[0] for row in rows}
     return opening == {full_measure} or (
         len(rows) == 3 and len(opening) == 1 and 0 < min(opening) < full_measure
     )
-
-
-def _first_measure_beats(row: list[LayoutEvent]) -> Fraction:
-    """Timed duration (quarter beats) before the row's first barline."""
-    total = Fraction(0, 1)
-    for item in row:
-        if item.event.kind == MusicTokenKind.BARLINE:
-            break
-        total += duration_fraction(item.event)
-    return total
 
 
 __all__ = ["SharedSystemPipelineRequest", "run_shared_system_pipeline"]

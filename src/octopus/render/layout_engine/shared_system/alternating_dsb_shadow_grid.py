@@ -5,7 +5,7 @@ from __future__ import annotations
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
 from ..grid.beat_grid import TIMED_KINDS
-from ..shared_measure.slicing import row_barline_indices
+from ..shared_measure.slicing import row_barline_indices, shared_bar_columns
 from .dsb_shadow_grid import _blocks, _project
 from .models import DsbShadowGridProjection, LyricTextByVoice
 
@@ -44,7 +44,7 @@ def build_trailing_dsb_shadow_grid(
         for row in rows
     }
     if block.bars == 2:
-        if len({(len(row), tuple(row_barline_indices(row))) for row in rows}) != 1:
+        if shared_bar_columns(rows) is None:
             return None
         for index, row in enumerate(rows):
             verses = filtered[row[0].voice].values()

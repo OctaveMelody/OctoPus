@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Iterator
 from itertools import accumulate, pairwise
 
+from octopus.normalization.grace import grace_note_count
+
 from ....parser.ast import DURATION_BEARING_KINDS, MusicTokenKind
 from ...core.layout_types import LayoutEvent, LayoutMark
 from ...core.layout_widths import event_duration_weight
@@ -208,7 +210,7 @@ def apply_catalog_grace_row_template(
         if raw is None:
             return
         side = "h" if raw.startswith("[h") else "q"
-        grace_signature.append((side, sum(c in "1234567" for c in raw)))
+        grace_signature.append((side, grace_note_count(raw)))
     if barline_indices == [4, 9, 14] and grace_signature == [
         ("q", 1), ("q", 1), ("h", 1), ("h", 1),
     ] * 3:

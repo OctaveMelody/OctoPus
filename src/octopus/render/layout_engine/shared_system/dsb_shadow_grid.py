@@ -99,6 +99,15 @@ def build_interior_dsb_shadow_grid(
     return None
 
 
+def visible_grid_rows(
+    rows: list[list[LayoutEvent]], lyrics: LyricTextByVoice,
+) -> tuple[SharedGridRow, ...]:
+    return tuple(
+        SharedGridRow(row[0].voice, tuple(i.event for i in row), lyrics.get(row[0].voice, {}))
+        for row in rows
+    )
+
+
 def _project(
     rows: list[list[LayoutEvent]],
     blocks: list[_Block],
@@ -117,10 +126,7 @@ def _project(
     if mixed and not starts:
         return None
     closes = {b.close for b in blocks if b.close < final}
-    visible = [
-        SharedGridRow(row[0].voice, tuple(i.event for i in row), lyrics.get(row[0].voice, {}))
-        for row in rows
-    ]
+    visible = visible_grid_rows(rows, lyrics)
     first_voice = max(row.voice_index for row in visible) + 1
     shadows = [
         SharedGridRow(

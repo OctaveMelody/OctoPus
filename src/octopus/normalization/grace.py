@@ -15,6 +15,12 @@ from octopus.normalization.types import MusicEvent
 from octopus.parser.ast import TIMED_EVENT_KINDS as TIMED_EVENT_KINDS
 from octopus.parser.ast import MusicTokenKind
 
+GRACE_NOTE_WIDTH = 7
+
+
+def grace_note_count(raw: str) -> int:
+    return sum(ch in "1234567" for ch in raw)
+
 
 def grace_marker_width(raw: str) -> int:
     """Stretched-space width reserved by one unquoted grace marker.
@@ -24,7 +30,7 @@ def grace_marker_width(raw: str) -> int:
     host note.  Quoted markers (``"[n]"``) are annotations, not grace groups,
     and never reach this helper.
     """
-    return 7 * sum(ch in "1234567" for ch in raw)
+    return GRACE_NOTE_WIDTH * grace_note_count(raw)
 
 
 def attach_grace_reservations(events: list[MusicEvent]) -> list[MusicEvent]:

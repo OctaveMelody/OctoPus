@@ -15,7 +15,7 @@ from .rows.row_signatures import (
     shared_measure_durations_match,
     shared_row_rhythm_signature,
 )
-from .shared_measure.slicing import measure_barline_indices, measure_spans, timed_intervals
+from .shared_measure import slicing
 
 
 def share_matching_measure_profile_widths(
@@ -23,7 +23,8 @@ def share_matching_measure_profile_widths(
     profiles: Sequence[LegacyIntrinsicProfile],
 ) -> list[LegacyIntrinsicProfile]:
     widths = [list(p.interval_widths) for p in profiles]
-    for spans in _common_measures(rows):
+    bars = slicing.measure_barline_indices(rows)
+    for spans in slicing.iter_shared_measure_slices(bars, strict=False):
         # Final measures can omit the last interval. Compare only the covered events.
         covered = [slice(s.start, min(s.stop, len(w))) for s, w in zip(spans, widths, strict=True)]
         for group in rhythm_groups([row[s] for row, s in zip(rows, covered, strict=True)]):
@@ -42,11 +43,6 @@ def rhythm_groups(rows: Sequence[Sequence[LayoutEvent]]) -> list[list[int]]:
     return list(groups.values())
 
 
-def _common_measures(rows: Sequence[Sequence[LayoutEvent]]) -> zip[tuple[slice, ...]]:
-    # A longer voice keeps its unmatched tail.
-    return zip(*(measure_spans(b) for b in measure_barline_indices(rows)), strict=False)
-
-
 def _profiles(
     profiles: Sequence[LegacyIntrinsicProfile], widths: list[list[float]]
 ) -> list[LegacyIntrinsicProfile]:
@@ -60,10 +56,11 @@ def merge_shared_onset_reserves(
     matching_durations_only: bool = False,
 ) -> list[LegacyIntrinsicProfile]:
     widths = [list(profile.interval_widths) for profile in profiles]
-    for spans in _common_measures(rows):
+    bars = slicing.measure_barline_indices(rows)
+    for spans in slicing.iter_shared_measure_slices(bars, strict=False):
         by_onset: dict[Fraction, list[tuple[int, int]]] = {}
         for v, span in enumerate(spans):
-            for onset, _, i in timed_intervals(rows[v], span):
+            for onset, _, i in slicing.timed_intervals(rows[v], span):
                 if i < len(widths[v]):
                     by_onset.setdefault(onset, []).append((v, i))
         for members in by_onset.values():
@@ -87,13 +84,9 @@ def reconcile_parallel_repeat_ending_widths(
     *,
     visible_lyric_profile_indices: Sequence[int],
 ) -> list[tuple[float, ...]]:
-    if (
-        len(rows) != 4
-        or len(visible_lyric_profile_indices) != 2
-        or len({len(row) for row in rows}) != 1
-    ):
+    if len(rows) != 4 or len(visible_lyric_profile_indices) != 2:
         return list(widths)
-    if len(set(map(tuple, measure_barline_indices(rows)))) != 1:
+    if slicing.shared_bar_columns(rows) is None:
         return list(widths)
     endings = []
     for row in rows:
