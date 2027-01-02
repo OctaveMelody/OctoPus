@@ -7,44 +7,26 @@ from functools import partial
 from itertools import accumulate, chain, pairwise
 
 from octopus.parser.ast import MusicTokenKind
-from octopus.render.core.layout_types import (
-    GEOMETRY_EPSILON,
-    LayoutEvent,
-    LayoutPage,
-)
+from octopus.render.core.layout_types import GEOMETRY_EPSILON, LayoutEvent, LayoutPage
 from octopus.render.core.source_timing import project_source_onset, source_onsets
-from octopus.render.layout_engine.group_projection import project_voice_groups
-from octopus.render.layout_engine.hidden.hidden_stream_layout import reproject_temporary_events
-from octopus.render.layout_engine.hidden.hidden_streams import event_duration_fraction
-from octopus.render.layout_engine.lyrics.lyric_selection import (
-    _source_rows,
-)
-from octopus.render.layout_engine.lyrics.lyric_selection import (
-    associate_lyrics as _associate_lyrics,
-)
-from octopus.render.layout_engine.lyrics.lyrics import (
-    _layout_empty_standalone_lyric_spacers,
-    _layout_lyrics,
-)
-from octopus.render.layout_engine.parallel_sustain import align_parallel_sustain_sentinel_rows
-from octopus.render.layout_engine.rows.row_projection import project_short_plain_rows
-from octopus.render.layout_engine.rows.row_signatures import shared_measure_durations_match
-from octopus.render.layout_engine.shared_system.hidden_projection import (
-    reproject_hidden_dsb_events,
-)
-from octopus.render.layout_engine.shared_system.models import SharedSystemRequest
-from octopus.render.layout_engine.streams import split_events_into_measures
-from octopus.render.layout_engine.streams import uses_compound_meter as _uses_compound_meter
-from octopus.render.layout_engine.system_lyric_authority import (
-    _collect_system_lyric_authorities,
-)
-from octopus.render.layout_engine.visibility import is_synthetic_hidden_rest_placeholder
-from octopus.render.layout_engine.voice import _layout_system_voices
-from octopus.render.layout_engine.voice_braces import (
-    collect_voice_braces as _collect_voice_braces,
-)
 
+from .group_projection import project_voice_groups
+from .hidden.hidden_stream_layout import reproject_temporary_events
+from .hidden.hidden_streams import event_duration_fraction
+from .lyrics.lyric_selection import _source_rows, associate_lyrics
+from .lyrics.lyrics import _layout_empty_standalone_lyric_spacers, _layout_lyrics
+from .parallel_sustain import align_parallel_sustain_sentinel_rows
+from .rows.row_projection import project_short_plain_rows
+from .rows.row_signatures import row_event_onsets, shared_measure_durations_match
+from .shared_system.hidden_projection import reproject_hidden_dsb_events
+from .shared_system.models import SharedSystemRequest
+from .streams import split_events_into_measures
+from .streams import uses_compound_meter as _uses_compound_meter
+from .system_lyric_authority import _collect_system_lyric_authorities
 from .system_state import _SystemLayoutState
+from .visibility import is_synthetic_hidden_rest_placeholder as is_padding
+from .voice import _layout_system_voices
+from .voice_braces import collect_voice_braces as _collect_voice_braces
 
 
 def _layout_system(
@@ -59,21 +41,15 @@ def _layout_system(
     if not any(state.visible_events_by_voice.values()):
         _layout_empty_standalone_lyric_spacers(layout, lyrics, carry)
         return carry
-    system_event_start = len(layout.events)
-    hidden_event_start = len(layout.hidden_events)
+    start, hidden_start = len(layout.events), len(layout.hidden_events)
     lyric_start = len(layout.lyrics)
     _layout_system_voices(layout, state)
-    events = layout.events[system_event_start:]
-    hidden = layout.hidden_events[hidden_event_start:]
+    events = layout.events[start:]
+    hidden = layout.hidden_events[hidden_start:]
     # Projection moves these events in place. Keep source rows distinct from visual chunks.
     by_line = _source_rows(events)
-    # The shared-grid width must see the same lyric association the reference
-    # renders: every C line attaches to the nearest preceding music line of
-    # the whole system, stacking as verses on that row (oracle-verified
-    # 2026-07-25 on AuldLangSyne-Choir p1 grids 0-1 and Edelweiss-Choir p3:
-    # C1+C5 render under one Q row and drive its overflow, while the per-voice
-    # model assignment Cn->Qn puts them on the wrong grid rows).
-    associations = _associate_lyrics(system.music_line_numbers, lyrics)
+    # Each C line belongs to the nearest preceding Q line, even across voice numbers.
+    associations = associate_lyrics(system.music_line_numbers, lyrics)
     grid_lyrics, verses, ascii_dual = _collect_system_lyric_authorities(
         layout, state, events, by_line, associations,
     )
@@ -86,10 +62,8 @@ def _layout_system(
         grid_lyric_text_by_voice=grid_lyrics,
     )
     compound = _uses_compound_meter(metrics.time_sig)
-    plans = project_voice_groups(
-        request, metrics, system.voice_groups, verses,
-        compound or ascii_dual,
-    )
+    groups = system.voice_groups
+    plans = project_voice_groups(request, metrics, groups, verses, compound or ascii_dual)
     align_parallel_sustain_sentinel_rows(events)
     reproject_hidden_dsb_events(hidden, plans)
     short = partial(project_short_plain_rows, right=state.right, lyric_text_by_voice=grid_lyrics)
@@ -99,16 +73,16 @@ def _layout_system(
         for i, voice in enumerate(voices):
             if voice.voice == 0:
                 short([e for e in events if e.voice == i], left=metrics.note_start_x)
-        for group in system.voice_groups:
+        for group in groups:
             if len(group.rows) >= 2 and all(row.voice != 0 for row in group.rows):
                 lines = set(group.source_lines)
                 members = [e for e in events if e.event.span.start.line in lines]
                 short(members, left=left, marks=layout.marks, multi_voice=True)
     pending: list[tuple[_Timeline, _Timeline]] = []
-    for group in system.voice_groups:
+    for group in groups:
         if group.is_multi_voice:
             rows = [by_line.get(line, []) for line in group.source_lines]
-            _align_measures(rows, hidden, compound, pending)
+            _align_measures(rows, hidden, compound, pending, lyricless=not lyrics)
     reproject_temporary_events(
         system, events, hidden,
         page_index=state.page_index, metrics=metrics,
@@ -130,9 +104,13 @@ def _layout_system(
 _Timeline = list[tuple[Fraction, LayoutEvent]]
 
 
+def _share_interior_onset(a: list[LayoutEvent], b: list[LayoutEvent]) -> bool:
+    return not set(row_event_onsets(a)[1:-1]).isdisjoint(row_event_onsets(b)[1:-1])
+
+
 def _align_measures(
     rows: list[list[LayoutEvent]], hidden: list[LayoutEvent], compound: bool,
-    pending: list[tuple[_Timeline, _Timeline]],
+    pending: list[tuple[_Timeline, _Timeline]], *, lyricless: bool,
 ) -> None:
     """Share measure boundaries and place equal written onsets in one column."""
     barline, spacer = MusicTokenKind.BARLINE, MusicTokenKind.HIDDEN_REST
@@ -146,13 +124,23 @@ def _align_measures(
     if len(set(map(len, parts))) != 1:
         return
     blocks = {i.block for row in rows for i in row if i.block}
-    # Only generated padding can complete unequal measures for alignment.
+    measures = list(zip(*parts, strict=True))
+    padded = {n for n, mm in enumerate(measures) if any(
+        len(m) > 1 and is_padding(m[-2].event) for m in mm
+    )}
+    # Plain pairs can share written bars without manufacturing time or an editor slot.
+    plain = len(rows) == 2 and lyricless and not (compound or blocks or hidden) and all(
+        len(m) > 1 and m[-1].event.code == "|" and all(
+            not (i.event.accidental or i.event.grace_reservation or i.event.decorations)
+            and (i.event.kind != spacer or i is m[-2] and is_padding(i.event))
+            for i in m[:-1]
+        ) for row in parts for m in row
+    )
+    # An opening attack alone cannot establish shared boundaries in unequal measures.
     fixed = bool(blocks - {"dsb-tail"}) or any(
-        not shared_measure_durations_match(mm)
-        and (len(rows) != 2 or not any(
-            len(m) > 1 and is_synthetic_hidden_rest_placeholder(m[-2].event) for m in mm
-        ))
-        for mm in zip(*parts, strict=True)
+        (len(rows) != 2 or n not in padded) and not shared_measure_durations_match(mm)
+        and (not plain or not _share_interior_onset(mm[0], mm[1]))
+        for n, mm in enumerate(measures)
     )
     # Only complete leading measures with matching written boundaries can borrow peer columns.
     leading: dict[int, list[_Timeline]] = {}
@@ -161,11 +149,11 @@ def _align_measures(
                  and i.event.span.start.line == row[0].event.span.start.line
                  and i.event.span.start.offset < row[0].event.span.start.offset]
         for n, block in enumerate(split_events_into_measures(upper)):
-            if (n >= len(parts[0]) or block[-1].event.kind != barline
-                    or not shared_measure_durations_match([block, *(part[n] for part in parts)])):
+            if (n >= len(measures) or block[-1].event.kind != barline
+                    or not shared_measure_durations_match([block, *measures[n]])):
                 break
             leading.setdefault(n, []).append(source_onsets(block))
-    for n, measure in enumerate(zip(*parts, strict=True)):
+    for n, measure in enumerate(measures):
         simple = not compound
         for row in measure:
             if meter := row[-1].event.code.partition("'p:")[2]:
@@ -213,16 +201,16 @@ def _align_measures(
                or any(o >= end or i.event.kind in (barline, spacer) for o, i in line[:-1])
                for line in overlays):
             continue
-        # Check distinct onset order before a leading voice borrows subdivision columns.
         beats = sorted(by_time)
-        visible = [[i.x for i in by_time[o] if i.event.kind != spacer] for o in beats]
-        padded = any(is_synthetic_hidden_rest_placeholder(m[-2].event) for m in measure)
-        ordered = [xs[0] for xs in visible if xs] if padded or n in leading else []
-        equal = all(not xs or max(xs) - min(xs) <= GEOMETRY_EPSILON for xs in visible)
-        for line in overlays:
-            grid = [(o, i) for o in beats for i in by_time[o] if i.event.kind != spacer]
-            pending.append((line, grid))
-        if equal and all(x + GEOMETRY_EPSILON < y for x, y in pairwise(ordered)):
+        visible = {o: [i for i in by_time[o] if i.event.kind != spacer] for o in beats}
+        if overlays:
+            grid = [(o, i) for o, items in visible.items() for i in items]
+            pending.extend((line, grid) for line in overlays)
+        xs = [[i.x for i in items] for items in visible.values() if items]
+        equal = all(max(col) - min(col) <= GEOMETRY_EPSILON for col in xs)
+        ordered = (col[0] for col in xs)
+        if equal and (not (plain or n in padded or n in leading)
+                      or all(x + GEOMETRY_EPSILON < y for x, y in pairwise(ordered))):
             continue
         columns = {beat: i for i, beat in enumerate(beats)}
         # Share each existing gap across the onset intervals it covers.
@@ -269,7 +257,7 @@ def _align_measures(
                 steps[i + 1] += steps[i] - gap
                 steps[i] = gap
         # A silent final column needs no gap to the bar when restoring onset order.
-        if equal and all(is_synthetic_hidden_rest_placeholder(i.event) for i in by_time[beats[-2]]):
+        if equal and all(is_padding(i.event) for i in by_time[beats[-2]]):
             steps[-1] = 0.0
         unit = width / sum(steps)
         for beat, pos in zip(beats, accumulate(steps, initial=0.0), strict=True):
