@@ -59,7 +59,7 @@ def build_shared_raw_profiles(
     metrics: PageMetrics,
     left: float,
 ) -> SharedRawProfiles:
-    rows = admission.rows
+    rows = admission.grid.rows
     lyrics = admission.lyric_text_by_voice
     # Compound dual verses can replace the admitted lyric map after classification.
     lyric_rows = [row_lyric_profiles(row, lyrics.get(row[0].voice, {})) for row in rows]

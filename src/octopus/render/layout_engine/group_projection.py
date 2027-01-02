@@ -7,9 +7,9 @@ from dataclasses import replace
 
 from octopus.normalization.types import VoiceGroupModel
 from octopus.render.core.layout_types import LayoutEvent, PageMetrics
+from octopus.render.layout_engine.grid.shared_grid_policies import GRID_KINDS
 from octopus.render.layout_engine.shared_system.models import SharedSystemRequest
 from octopus.render.layout_engine.shared_system.pipeline import (
-    GRID_KINDS,
     SharedSystemPipelineRequest,
     run_shared_system_pipeline,
 )

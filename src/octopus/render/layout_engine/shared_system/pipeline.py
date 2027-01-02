@@ -4,23 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from octopus.render.core.layout_types import LayoutEvent, PageMetrics
-from octopus.render.layout_engine.grid.beat_grid import TIMED_KINDS
-from octopus.render.layout_engine.grid.shared_grid_policies import (
-    singing_rows,
-    uses_four_beat_refinement_grid,
-    uses_lyric_unequal_slot_duration_grid,
-    uses_two_voice_single_lyric_event_swap_grid,
-    uses_two_voice_terminal_duration_swap_grid,
-)
+from octopus.render.core.layout_types import PageMetrics
+from octopus.render.layout_engine.grid.shared_grid_policies import uses_four_beat_refinement_grid
 from octopus.render.layout_engine.rows.sparse_projection import (
     project_sparse_leading_rows_from_continuation,
 )
 
-from ....parser.ast import MusicTokenKind
-from ..shared_measure.slicing import common_bar_count
-from ..signatures import measure_durations
-from ..streams import full_measure_beats as _full_measure_beats
 from .admission import admit_shared_system
 from .authority import resolve_profile_widths
 from .classification import classify_shared_system
@@ -37,11 +26,6 @@ from .projection import (
     project_shared_system,
     relative_origin_offset,
 )
-
-GRID_KINDS = TIMED_KINDS | {
-    MusicTokenKind.BARLINE, MusicTokenKind.SPAN_START, MusicTokenKind.SPAN_END,
-    MusicTokenKind.ANNOTATION, MusicTokenKind.GRACE_GROUP,
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,23 +49,10 @@ def run_shared_system_pipeline(
     )
     if classification is None:
         return None
-    rows = list(admission.rows)
-    grid_lyrics = system.grid_lyric_text_by_voice or admission.lyric_text_by_voice
-    direct = False
-    if _eligible_for_grid_owned_projection(rows, left=left, time_sig=metrics.time_sig):
-        # Interior spacers reserve width without consuming playback time.
-        direct = len(rows) >= 4 or (
-            classification.durations_match
-            and not any(i.event.kind == MusicTokenKind.HIDDEN_REST for row in rows for i in row)
-        )
-        if not direct and len(rows) == 2:
-            singing = singing_rows(rows, grid_lyrics)
-            direct = (
-                uses_lyric_unequal_slot_duration_grid(rows, singing)
-                or uses_two_voice_single_lyric_event_swap_grid(rows, singing)
-                or uses_two_voice_terminal_duration_swap_grid(rows, singing)
-            )
+    rows = list(admission.grid.rows)
     lyrics = admission.lyric_text_by_voice
+    grid_lyrics = system.grid_lyric_text_by_voice or lyrics
+    direct = admission.grid.direct(left, metrics.time_sig, grid_lyrics)
     plan = build_grid_plan(
         rows, metrics, left, direct=direct, hidden=system.hidden_events,
         lyrics=lyrics, grid_lyrics=grid_lyrics,
@@ -137,37 +108,6 @@ def run_shared_system_pipeline(
             lyric_text_by_voice={voice: dict(text) for voice, text in lyrics.items()},
         )
     return plan
-
-
-def _eligible_for_grid_owned_projection(
-    rows: list[list[LayoutEvent]],
-    *,
-    left: float,
-    time_sig: str = "",
-) -> bool:
-    """Require distinct sources and a common bar topology before assigning grid columns."""
-    if len(rows) < 2 or not all(rows) or len({row[0].voice for row in rows}) != len(rows):
-        return False
-    # Spans, annotations and grace groups take no column. A BZ tail is a real bar,
-    # while synthetic DSB events require their own paired shadow topology.
-    for row in rows:
-        # An unquoted leading grace may already have moved the legacy origin.
-        if row[0].x not in (left, left + row[0].event.grace_reservation):
-            return False
-        if any(i.event.kind not in GRID_KINDS or i.block not in (None, "bz-tail") for i in row):
-            return False
-    if common_bar_count(rows) < 2:
-        return False
-    if len(rows) >= 4:
-        return True
-    # Two-row pickups keep intrinsic spacing.
-    full_measure = _full_measure_beats(time_sig)
-    if full_measure is None:
-        return False
-    opening = {measure_durations(row)[0] for row in rows}
-    return opening == {full_measure} or (
-        len(rows) == 3 and len(opening) == 1 and 0 < min(opening) < full_measure
-    )
 
 
 __all__ = ["SharedSystemPipelineRequest", "run_shared_system_pipeline"]

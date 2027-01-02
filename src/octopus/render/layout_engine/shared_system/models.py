@@ -10,6 +10,7 @@ from types import MappingProxyType
 from octopus.render.core.layout_types import LayoutEvent, PageMetrics
 from octopus.render.layout_engine.grid.beat_grid import GridEventKey, SharedGridProjection
 
+from ..grid.shared_grid_policies import GridTiming
 from ..profiles import LegacyIntrinsicProfile, SharedGraceReserve
 
 LyricTextByVoice = Mapping[int, Mapping[tuple[int, int], tuple[str, ...]]]
@@ -31,7 +32,7 @@ class SharedSystemRequest:
 
 @dataclass(frozen=True, slots=True)
 class SharedSystemAdmission:
-    rows: tuple[list[LayoutEvent], ...]
+    grid: GridTiming
     voice_rows: tuple[list[list[LayoutEvent]], ...]
     lyric_text_by_voice: LyricTextByVoice
     lyric_gap_by_voice: LyricGapByVoice

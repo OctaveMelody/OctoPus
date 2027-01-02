@@ -7,13 +7,10 @@ from ..grid.shared_grid_policies import (
     singing_rows,
     uses_lyric_unequal_slot_duration_grid,
     uses_single_lyric_unequal_slot_duration_grid,
-    uses_two_voice_four_measure_compound_event_swap_grid,
-    uses_two_voice_single_lyric_event_swap_grid,
 )
 from ..hidden.hidden_streams import event_duration_fraction
 from ..rows.row_signatures import (
     ascii_lyrics,
-    shared_measure_durations,
     shared_row_rhythm_signature,
 )
 from ..shared_measure.slicing import shared_bar_columns
@@ -28,7 +25,8 @@ def classify_shared_system(
     primary_system_verse_count: int,
 ) -> SharedSystemClassification | None:
     """Classify the original lyric owners before any compound verse substitution."""
-    rows = admission.rows
+    grid = admission.grid
+    rows = grid.rows
     lyric_text_by_voice = admission.lyric_text_by_voice
     aligned = len({row[0].x for row in rows if row}) == 1
     uses_directive_origin_grid = aligned and all(
@@ -37,8 +35,6 @@ def classify_shared_system(
     )
     visible_lyric_rows = singing_rows(rows, lyric_text_by_voice, row_only=True)
     same_length = len(set(map(len, rows))) == 1
-    durations = shared_measure_durations(rows)
-    durations_match = durations is not None
     rhythm_signature_count = len({shared_row_rhythm_signature(row) for row in rows})
     leading_accidental = (
         len(rows) == 4 and aligned
@@ -47,16 +43,16 @@ def classify_shared_system(
         and len({event_duration_fraction(row[0].event) for row in rows}) == 1
         and all(row[-1].event.code == "|w" for row in rows)
     )
-    common_grid = aligned and durations is not None and len(durations) >= 2
-    single_swap = uses_two_voice_single_lyric_event_swap_grid(rows, visible_lyric_rows)
+    common_grid = aligned and grid.match and len(grid.durations[0]) >= 2
+    swap = grid.swap(visible_lyric_rows)
     uses_unequal_slot_duration_grid = (
         request.system_row_count == len(rows) == 2 and not same_length
         and rows[0][0].voice != rows[1][0].voice
         and (
             not any(visible_lyric_rows)
             or uses_lyric_unequal_slot_duration_grid(rows, visible_lyric_rows)
-            or uses_single_lyric_unequal_slot_duration_grid(rows, visible_lyric_rows)
-            or single_swap
+            or uses_single_lyric_unequal_slot_duration_grid(grid, visible_lyric_rows)
+            or swap == "single"
         )
         # The admitted one-bar pair also needs the union when the last beat splits.
         and (common_grid or admission.allows_two_voice_unequal_slot_grid)
@@ -76,11 +72,11 @@ def classify_shared_system(
     ):
         ascii_row = ascii_rows[0]
     compound_primary = (
-        visible_lyric_rows == (True, False) and durations_match and uses_compound_meter(time_sig)
+        visible_lyric_rows == (True, False) and grid.match and uses_compound_meter(time_sig)
     )
     uses_primary_compound_beat_grid = (
         compound_primary and all(row[0].event.kind == MusicTokenKind.HIDDEN_REST for row in rows)
-    ) or uses_two_voice_four_measure_compound_event_swap_grid(rows, visible_lyric_rows)
+    ) or swap == "compound"
     uses_primary_dual_verse_compound_grid = compound_primary and primary_system_verse_count >= 2
     if len(lyric_text_by_voice) < 2:
         aligned_quartet = len(rows) == 4 and same_length and common_grid
@@ -90,7 +86,7 @@ def classify_shared_system(
             or len(lyric_text_by_voice) == 1 and (
                 uses_primary_compound_beat_grid
                 or ascii_row is not None
-                or single_swap
+                or swap == "single"
                 or uses_directive_origin_grid and rhythm_signature_count == 1
             )
         ):
@@ -106,7 +102,7 @@ def classify_shared_system(
     return SharedSystemClassification(
         visible_lyric_rows=visible_lyric_rows,
         same_rhythm=rhythm_signature_count == 1,
-        durations_match=durations_match,
+        durations_match=grid.match,
         ascii_row=ascii_row,
         shared_leading_accidental_reserve=2.0 * 3.6 if leading_accidental else 0.0,
         uses_directive_origin_grid=uses_directive_origin_grid,

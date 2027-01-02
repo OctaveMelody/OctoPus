@@ -9,9 +9,8 @@ from types import MappingProxyType
 from octopus.normalization.grace import grace_marker_width
 
 from ...core.layout_types import LayoutEvent
-from ..grid.shared_grid_policies import singing_rows
+from ..grid.shared_grid_policies import GridTiming, singing_rows
 from ..rows.row_signatures import (
-    shared_measure_durations,
     shared_measure_durations_match,
     shared_row_rhythm_signature,
 )
@@ -56,18 +55,6 @@ def admit_shared_system(
     candidates = [row for lines in rows_by_voice.values() for row in lines.values()]
     origins = tuple(row[0].x for row in candidates)
     mixed = any(x != request.left for x in origins)
-    # A blank verse owns a slot. A single measure must fill its meter to rule out pickups.
-    unequal = False
-    if (request.system_row_count == len(candidates) == 2 and len(set(origins)) == 1
-            and len(candidates[0]) != len(candidates[1])
-            and not any(texts for parts in lyrics.values() for texts in parts.values())):
-        durations = shared_measure_durations(candidates)
-        if durations:
-            unequal = len(durations) >= 2 or (
-                len(rows_by_voice) == 2 and not request.hidden_events
-                and all(i.block is None for i in request.events)
-                and durations[0] > 0 and durations[0] == full_measure_beats(time_sig)
-            )
     four = (
         mixed and len(rows_by_voice) == len(candidates) == 4 and common_bar_count(candidates) >= 2
         and any(singing_rows(candidates, lyrics, row_only=True))
@@ -100,11 +87,8 @@ def admit_shared_system(
     rows = (
         [r for group in voice_rows for r in group] if merged else [group[0] for group in voice_rows]
     )
-    if (
-        sizes
-        and sizes[-1] > 1
-        and (not (leading or merged) or not shared_measure_durations_match(rows))
-    ):
+    grid = GridTiming(rows)
+    if sizes and sizes[-1] > 1 and (not (leading or merged) or not grid.match):
         return None
     if (
         mixed
@@ -113,9 +97,21 @@ def admit_shared_system(
         and not any("'p:" in item.event.code for row in rows for item in row)
     ):
         return None
+    # A blank verse owns a slot. A single measure must fill its meter to rule out pickups.
+    unequal = False
+    if (request.system_row_count == len(candidates) == 2 and len(set(origins)) == 1
+            and len(candidates[0]) != len(candidates[1])
+            and not any(texts for parts in lyrics.values() for texts in parts.values())):
+        durations = grid.durations[0] if grid.match else ()
+        if durations:
+            unequal = len(durations) >= 2 or (
+                len(rows_by_voice) == 2 and not request.hidden_events
+                and all(i.block is None for i in request.events)
+                and durations[0] > 0 and durations[0] == full_measure_beats(time_sig)
+            )
     active = set(rows_by_voice)
     return SharedSystemAdmission(
-        rows=tuple(rows),
+        grid=grid,
         voice_rows=voice_rows,
         lyric_text_by_voice=_freeze(lyrics, active),
         lyric_gap_by_voice=_freeze(request.lyric_gap_by_voice, active),
