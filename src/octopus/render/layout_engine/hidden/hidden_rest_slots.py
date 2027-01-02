@@ -12,6 +12,7 @@ from ...core.layout_types import LayoutEvent
 from ...core.layout_widths import REST_WIDTH
 from ...core.roles import construct_ids_for_role
 from ..beat_grid_engine.analysis import singleton_exact_beat_columns
+from ..shared_measure.slicing import row_barline_indices
 from ..streams import first_meter, meter_beat_duration, split_events_into_measures
 from ..visibility import is_bz_placeholder_event as _is_bz_placeholder_event
 from .hidden_rest_signatures import _HIDDEN_REST_ROW_SIGNATURES, event_shape
@@ -36,11 +37,13 @@ def reconcile_hidden_rest_slots(
     for row in row_events.values():
         row.sort(key=lambda item: item.slot)
         start = len(before)
-        for index, item in enumerate(row[1:], 1):
+        # An opening bar counts toward the ordinal but cannot have a predecessor.
+        for ordinal, index in enumerate(row_barline_indices(row), 1):
             index += len(before) - start
-            if item.event.kind == MusicTokenKind.BARLINE and _needs_hidden_rest_before_barline(
-                row, index, system, time_sig=time_sig, cache=cache
+            if index and _needs_hidden_rest_before_barline(
+                row, index, system, ordinal=ordinal, time_sig=time_sig, cache=cache
             ):
+                item = row[index]
                 rest = LayoutEvent(
                     hidden_rest_placeholder_event(item.event, -200000 - len(before)),
                     item.x - REST_WIDTH if item is row[-1] else item.x, item.y,
@@ -113,19 +116,15 @@ def _response_pair(current: _Measure, sibling: _Measure) -> bool:
 
 
 def _needs_hidden_rest_before_barline(
-    row: list[LayoutEvent],
-    barline_index: int,
-    system: SystemModel | None = None,
-    *,
-    time_sig: str,
-    cache: _SourceCache,
+    row: list[LayoutEvent], barline_index: int, system: SystemModel | None,
+    *, ordinal: int, time_sig: str, cache: _SourceCache,
 ) -> bool:
     previous = row[barline_index - 1].event
     if previous.kind == MusicTokenKind.HIDDEN_REST or _is_bz_placeholder_event(previous):
         return False
     if system is not None and _needs_context_slot(system, row, barline_index, time_sig, cache):
         return True
-    return _hidden_rest_slot_signature(row, barline_index) in _HIDDEN_REST_ROW_SIGNATURES
+    return _matches_fallback(row, ordinal)
 
 
 def _needs_context_slot(
@@ -418,15 +417,18 @@ def _has_terminal_held_prefix_and_slashed_sibling_tail(
     )
 
 
-def _hidden_rest_slot_signature(
-    row: list[LayoutEvent],
-    barline_index: int,
-) -> tuple[int, tuple[str, ...]]:
-    ordinal = sum(item.event.kind == MusicTokenKind.BARLINE for item in row[: barline_index + 1])
-    return ordinal, tuple(
-        event_shape(item.event) for item in row
-        if not (item.event.index < 0 and item.event.kind == MusicTokenKind.HIDDEN_REST)
-    )
+def _matches_fallback(row: list[LayoutEvent], ordinal: int) -> bool:
+    """Ignore generated padding only. Preserve written rests and generated barlines."""
+    for bar, shape in _HIDDEN_REST_ROW_SIGNATURES:
+        if bar != ordinal or len(row) < len(shape):
+            continue
+        events = [i.event for i in row
+                  if i.event.index >= 0 or i.event.kind != MusicTokenKind.HIDDEN_REST]
+        if len(events) == len(shape) and all(
+            event_shape(e) == expected for e, expected in zip(events, shape, strict=True)
+        ):
+            return True
+    return False
 
 
 __all__ = ["reconcile_hidden_rest_slots"]

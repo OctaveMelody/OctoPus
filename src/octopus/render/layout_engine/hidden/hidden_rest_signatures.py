@@ -5,37 +5,23 @@ from __future__ import annotations
 from octopus.normalization.types import MusicEvent
 from octopus.parser.ast import MusicTokenKind
 
-_KIND_CODES = {
-    MusicTokenKind.NOTE: "N",
-    MusicTokenKind.REST: "R",
-    MusicTokenKind.HIDDEN_REST: "H",
-    MusicTokenKind.RHYTHM_NOTE: "Y",
-}
 
 def event_shape(event: MusicEvent) -> str:
     """Return pitch/decor-independent rhythm and construct topology."""
-    if event.index < 0 and event.kind == MusicTokenKind.BARLINE:
-        return "T"
     if event.kind == MusicTokenKind.BARLINE:
-        return "B" + event.code[1:]
-    roles = sorted(
-        {
-            ":".join(part for part in role.split(":")[1:] if not part.isdigit())
-            for role in event.construct_roles
-        }
-    )
-    role_suffix = "".join(f"@{role}" for role in roles)
+        return "T" if event.index < 0 else "B" + event.code[1:]
+    roles = {
+        ":".join(part for part in role.split(":")[1:] if not part.isdigit())
+        for role in event.construct_roles
+    }
+    suffix = "".join(f"@{role}" for role in sorted(roles))
     if event.kind == MusicTokenKind.EXTENSION:
-        return "E" + role_suffix
-    kind = _KIND_CODES.get(event.kind, event.kind.value[:1].upper())
-    return (
-        kind
-        + "s" * event.duration_slashes
-        + "d" * event.duration_dots
-        + "(" * event.code.count("(")
-        + ")" * event.code.count(")")
-        + role_suffix
-    )
+        return "E" + suffix
+    # Rhythm notes and rests must remain distinct.
+    kind = "Y" if event.kind == MusicTokenKind.RHYTHM_NOTE else event.kind.value[0].upper()
+    duration = "s" * event.duration_slashes + "d" * event.duration_dots
+    arcs = "(" * event.code.count("(") + ")" * event.code.count(")")
+    return kind + duration + arcs + suffix
 
 
 # Exact shapes retained for cases without a supported semantic rule.
