@@ -25,7 +25,6 @@ SBY_SECOND_ENDING_COLLAPSE = 1.8
 TIED_ZKH_EXTENSION_RESERVE = 9.0
 DUAL_VERSE_XHY_INTERVAL_RESERVE = 5.4
 DUAL_VERSE_XHY_TERMINAL_RESERVE = 9.0
-DUAL_VERSE_INTERNAL_XHY_TERMINAL_RESERVE = 9.0
 
 
 def terminal_extension_run_length(row: Sequence[LayoutEvent]) -> int:
@@ -145,43 +144,31 @@ def sby_second_ending_zkh_transfer_indices(
     return None
 
 
-def _dual_verse_xhy_indices(
-    row: Sequence[LayoutEvent], lyrics: Sequence[tuple[str, ...]], *, internal: bool
-) -> list[int]:
-    """Internal reserves count only marks before a bar. Terminal transfers count all marks."""
-    if len(row) < (6 if internal else 4) or len(lyrics) != len(row):
-        return []
-    if row[-1].event.kind != MusicTokenKind.BARLINE or row[-1].event.code != "|":
-        return []
+def dual_verse_xhy_reserve(
+    row: Sequence[LayoutEvent], lyrics: Sequence[tuple[str, ...]],
+) -> tuple[int | None, float]:
+    """Return the optional interval owner and the additional terminal width."""
+    if (len(row) < 4 or len(lyrics) != len(row)
+            or row[-1].event.kind != MusicTokenKind.BARLINE or row[-1].event.code != "|"):
+        return None, 0.0
     last = row[-2].event
-    if last.kind not in _PITCHED:
-        return []
-    if (bool(last.decorations) if internal else "shy" not in last.decorations):
-        return []
-    if not any(len(texts) >= 2 and all(texts) for texts in lyrics):
-        return []
-    return [
+    internal = not last.decorations
+    if last.kind not in _PITCHED or not (internal or "shy" in last.decorations):
+        return None, 0.0
+    if (internal and len(row) < 6) or not any(len(t) >= 2 and all(t) for t in lyrics):
+        return None, 0.0
+    # Plain endings count only pre-barline slides. A shy ending counts every slide.
+    indices = [
         i for i, item in enumerate(row[:-2])
-        if item.event.kind in _PITCHED
-        and "xhy" in item.event.decorations
+        if item.event.kind in _PITCHED and "xhy" in item.event.decorations
         and (not internal or row[i + 1].event.kind == MusicTokenKind.BARLINE)
     ]
-
-
-def dual_verse_xhy_terminal_transfer_index(
-    row: Sequence[LayoutEvent], lyric_texts_by_position: Sequence[tuple[str, ...]],
-) -> int | None:
-    """A shy terminal accepts a transfer from one xhy note after a closing hook."""
-    indices = _dual_verse_xhy_indices(row, lyric_texts_by_position, internal=False)
-    if len(indices) == 1 and any("ykh" in x.event.decorations for x in row[:indices[0]]):
-        return indices[0]
-    return None
-
-
-def uses_dual_verse_internal_xhy_terminal_reserve(
-    row: Sequence[LayoutEvent], lyric_texts_by_position: Sequence[tuple[str, ...]],
-) -> bool:
-    return len(_dual_verse_xhy_indices(row, lyric_texts_by_position, internal=True)) == 1
+    if len(indices) == 1:
+        if internal:
+            return None, DUAL_VERSE_XHY_TERMINAL_RESERVE
+        if any("ykh" in x.event.decorations for x in row[:indices[0]]):
+            return indices[0], DUAL_VERSE_XHY_TERMINAL_RESERVE
+    return None, 0.0
 
 
 def select_terminal_lyric_width(

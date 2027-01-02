@@ -50,9 +50,9 @@ def row_lyric_profiles(row: Sequence[LayoutEvent], texts: _Lyrics) -> RowLyrics:
     return tuple(map(tuple, row_lyric_hosts(row, texts)))
 
 
-def lyricless_hook(row: Sequence[LayoutEvent], texts: _Lyrics) -> bool:
+def lyricless_hook(row: Sequence[LayoutEvent], hosts: Iterable[Sequence[str]]) -> bool:
     hooked = bool(row) and "zkh" in row[0].event.decorations
-    return hooked and not any(map(any, row_lyric_hosts(row, texts)))
+    return hooked and not any(map(any, hosts))
 
 
 def has_single_verse(profiles: Sequence[Sequence[str]]) -> bool:

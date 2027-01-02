@@ -11,7 +11,7 @@ from .cross_row_hooks import plan_cross_row_hooks
 from .grid import grid_policies as grid
 from .intrinsic.builder import _uses_cjk_dual_verse_four_four_grid
 from .rows.row_projection import project_ordinary_row
-from .rows.row_signatures import lyricless_hook
+from .rows.row_signatures import lyricless_hook, row_lyric_hosts
 from .streams import _visual_rows, uses_compound_meter
 from .syllabic.models import SyllabicRowRequest
 from .syllabic.planning import build_syllabic_projection_plan
@@ -62,7 +62,7 @@ def _justify_voice_rows(
             if intrinsic:
                 numbered = line in numbered_lines
                 opening = (
-                    lyricless_hook(row, lyrics)
+                    lyricless_hook(row, row_lyric_hosts(row, lyrics))
                     and first.duration_slashes
                     and (
                         first.octave < 0

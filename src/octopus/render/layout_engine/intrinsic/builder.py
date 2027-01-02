@@ -101,19 +101,8 @@ def build_legacy_intrinsic_profile(
     ) + extension_release
     if not compound and terminal.compact_terminal_run(row, lyrics):
         adjustment -= 9.0
-    transfer = profile.apply_late_terminal_width_corrections(
-        widths, row, lyrics,
-        lyric_verse_count=terminal.terminal_lyric_verse_count(lyrics),
-        uses_normal_terminal_grid=terminal.uses_normal_terminal_grid(row),
-        uses_terminal_double_extension_lyric_run=terminal.uses_terminal_double_extension_lyric_run(
-            row, lyrics,
-        ),
-    )
     terminal_width += terminal.terminal_decoration_denominator_reserve(row)
-    if transfer is not None:
-        terminal_width += terminal.DUAL_VERSE_XHY_TERMINAL_RESERVE
-    elif terminal.uses_dual_verse_internal_xhy_terminal_reserve(row, lyrics):
-        terminal_width += terminal.DUAL_VERSE_INTERNAL_XHY_TERMINAL_RESERVE
+    terminal_width += profile.apply_late_terminal_width_corrections(widths, row, lyrics)
     return LegacyIntrinsicProfile(
         tuple(widths[:-1]), widths[-1], terminal_width, final_bar_width, adjustment,
     )

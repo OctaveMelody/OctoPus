@@ -6,7 +6,7 @@ from dataclasses import replace
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import GEOMETRY_EPSILON
-from ...core.layout_widths import BZ_OVERLAY_CLEARANCE, INTRINSIC_SHORT_STEP
+from ...core.layout_widths import BZ_OVERLAY_CLEARANCE, INTRINSIC_LONG_STEP, INTRINSIC_SHORT_STEP
 from ...core.lyric_text import CJK_TRAILING_PUNCTUATION, wide_count
 from ..dotted import dotted_reserves as dotted
 from ..intrinsic.builder import build_legacy_intrinsic_profile
@@ -28,9 +28,9 @@ def local_spacing(request: SyllabicRowRequest) -> bool:
 
 def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfileState:
     """Apply row reserves in order, keeping event indices for projection."""
-    row, lyrics = request.row, request.lyric_text_by_event
+    row = request.row
     meter = request.metrics.time_sig
-    hosts = row_lyric_profiles(row, lyrics)
+    hosts = row_lyric_profiles(row, request.lyric_text_by_event)
     profile, compound, closers, half_beat_hook, tail_grid = _build_base_syllabic_profile(
         request, hosts
     )
@@ -46,21 +46,21 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
         row, time_sig=meter, profile=profile,
         shared=request.shared_voices or bool(request.bz_spill_placeholder_positions),
     )
-    correction = dotted.hidden_sentinel_dotted_terminal_reserve_indices(row, lyrics)
+    correction = dotted.hidden_sentinel_dotted_terminal_reserve_indices(row, hosts)
     if correction is not None:
         release_index, target, onset = resolve_source_event_key_indices(row, correction)
         profile = reserves.allocate(
             profile.interval_widths, profile.terminal_width,
-            retain={release_index: INTRINSIC_SHORT_STEP}, add={target: 3.6, onset: 9.0},
+            retain={release_index: INTRINSIC_SHORT_STEP}, add={target: 3.6, onset: dotted.DOT_GAP},
         ).apply_to(profile)
 
     if local_spacing(request) and any(i.event.duration_dots for i in row):
-        owners, release = dotted.sung_beat_reserves(row, lyrics) or ((), 0.0)
+        owners, release = dotted.sung_beat_reserves(row, hosts) or ((), 0.0)
         unpaid = {}
         for i in owners:
             paid = profile.interval_widths[i] - before_pickup[i]
-            if 0 <= paid < 9.0 - GEOMETRY_EPSILON:
-                unpaid[i] = 9.0 - paid
+            if 0 <= paid < dotted.DOT_GAP - GEOMETRY_EPSILON:
+                unpaid[i] = dotted.DOT_GAP - paid
         release = min(release, sum(unpaid.values()))
         if unpaid and release <= profile.terminal_width:
             profile = reserves.allocate(
@@ -150,17 +150,14 @@ def _build_base_syllabic_profile(
             and row[index + 1].event.kind in notes
         ):
             closers.add(index)
-            widths[index] += 9.0
-        if (
-            request.reserves_lyric_dotted_notes and index < len(row) - 2
-            and event.kind in notes and lyrics[index]
+            widths[index] += dotted.DOT_GAP
+        if (request.reserves_lyric_dotted_notes and index < len(row) - 2
+                and event.kind in notes and lyrics[index]) or (
+            local and index < len(widths) and widths[index] < INTRINSIC_LONG_STEP
+            and event.duration_slashes == event.duration_dots == 1
+            and dotted.shares_following_dot_gap(row, index)
         ):
-            widths[index] += 9.0
-        elif (local and index < len(widths) and widths[index] < 36.0
-              and event.duration_slashes == event.duration_dots == 1
-              and row[index + 1].event.duration_dots and not row[index + 1].event.duration_slashes
-              and not dotted.has_tie_role(item, "start")):
-            widths[index] += 9.0
+            widths[index] += dotted.DOT_GAP
     if not request.shared_voices and not request.bz_spill_placeholder_positions:
         dotted.space_restored_measure(row, widths, metrics.time_sig)
     anchor = next((i for i, x in enumerate(row) if "&dsb_a" in x.event.code), None)

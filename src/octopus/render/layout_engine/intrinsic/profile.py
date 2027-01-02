@@ -129,14 +129,11 @@ def apply_late_terminal_width_corrections(
     widths: list[float],
     row: Sequence[LayoutEvent],
     lyric_texts_by_position: Sequence[tuple[str, ...]],
-    *,
-    lyric_verse_count: int,
-    uses_normal_terminal_grid: bool,
-    uses_terminal_double_extension_lyric_run: bool,
-) -> int | None:
-    """Apply ordered corrections and return the terminal transfer's source index."""
+) -> float:
+    """Apply interval corrections in order and return the additional terminal width."""
+    verses = terminal.terminal_lyric_verse_count(lyric_texts_by_position)
     last_bar = None
-    stacked = lyric_verse_count >= 2 and row[-1].event.code == "|w"
+    stacked = verses >= 2 and row[-1].event.code == "|w"
     for i, item in enumerate(row[:-1]):
         if item.event.kind == MusicTokenKind.BARLINE:
             last_bar = i
@@ -146,7 +143,7 @@ def apply_late_terminal_width_corrections(
             widths[i] -= 1.8
         if terminal.uses_sby_yc_prebarline_collapse(row, i):
             widths[i] -= terminal.SBY_YC_PREBARLINE_COLLAPSE
-    if uses_terminal_double_extension_lyric_run:
+    if terminal.uses_terminal_double_extension_lyric_run(row, lyric_texts_by_position):
         if last_bar is None:
             raise ValueError("double extension requires a preceding barline")
         widths[last_bar - 1] -= 1.8
@@ -155,12 +152,12 @@ def apply_late_terminal_width_corrections(
         sby_index, extension_index = transfer_indices
         widths[sby_index] -= terminal.SBY_SECOND_ENDING_COLLAPSE
         widths[extension_index] += terminal.TIED_ZKH_EXTENSION_RESERVE
-    xhy_index = terminal.dual_verse_xhy_terminal_transfer_index(row, lyric_texts_by_position)
+    xhy_index, reserve = terminal.dual_verse_xhy_reserve(row, lyric_texts_by_position)
     if xhy_index is not None:
         widths[xhy_index] += terminal.DUAL_VERSE_XHY_INTERVAL_RESERVE
-        widths[-1] += terminal.DUAL_VERSE_XHY_TERMINAL_RESERVE
-    if not uses_normal_terminal_grid or lyric_verse_count != 2 or not last_bar:
-        return xhy_index
+        widths[-1] += reserve
+    if verses != 2 or not last_bar or not terminal.uses_normal_terminal_grid(row):
+        return reserve
     bar = last_bar
 
     def both_verses(index: int) -> bool:
@@ -175,7 +172,7 @@ def apply_late_terminal_width_corrections(
         if (has_single_cjk_lyric_anchor(lyric_texts_by_position[bar - 1])
                 and (not any("'p:" in item.event.code for item in row)
                      or restored_meter_bar_index(row, repeat=True) is not None)):
-            return xhy_index
+            return reserve
         release = count >= 7 and both_verses(-2) and all(
             row[i].event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
             and (")" in row[i].event.code or both_verses(i))
@@ -183,7 +180,7 @@ def apply_late_terminal_width_corrections(
         )
     if release:
         widths[bar - 1] -= 1.8
-    return xhy_index
+    return reserve
 
 
 def has_single_cjk_lyric_anchor(texts: tuple[str, ...]) -> bool:

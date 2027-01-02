@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
-from ..rows.row_signatures import lyricless_hook
+from ..rows.row_signatures import lyricless_hook, row_lyric_hosts
 from ..shared_measure.slicing import shared_bar_columns
 from ..signatures import event_signature, measure_durations
 from ..streams import split_events_into_measures as split_measures
@@ -15,7 +15,7 @@ _Lyrics = Mapping[tuple[int, int], Sequence[str]]
 
 
 def _lyricless_measures(row: Sequence[LayoutEvent], lyrics: _Lyrics) -> list[list[LayoutEvent]]:
-    return split_measures(row) if lyricless_hook(row, lyrics) else []
+    return split_measures(row) if lyricless_hook(row, row_lyric_hosts(row, lyrics)) else []
 
 
 def _alternating_count(measures: list[list[LayoutEvent]]) -> int:

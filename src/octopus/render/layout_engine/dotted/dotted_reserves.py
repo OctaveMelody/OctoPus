@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from fractions import Fraction
 from itertools import pairwise
 
@@ -19,11 +19,11 @@ from ..hidden.hidden_streams import event_duration_fraction
 from ..keys import SourceEventKey, resolve_source_event_key_indices, source_event_key
 from ..profiles import LegacyIntrinsicProfile
 from ..reserves.interval_reserves import allocate
-from ..rows.row_signatures import has_single_verse, lyricless_hook, row_lyric_profiles
+from ..rows.row_signatures import RowLyrics, has_single_verse, lyricless_hook
 from ..shared_measure.slicing import measure_spans, row_barline_indices, timed_intervals
 from ..streams import first_meter, restored_meter_bar_index
 
-_DOT_GAP = INTRINSIC_LONG_STEP - INTRINSIC_PLAIN_STEP
+DOT_GAP = INTRINSIC_LONG_STEP - INTRINSIC_PLAIN_STEP
 _SOUNDED = {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
 
 
@@ -124,16 +124,16 @@ def _closed_bars(row: Sequence[LayoutEvent]) -> list[int]:
 
 def hidden_sentinel_dotted_terminal_reserve_indices(
     row: Sequence[LayoutEvent],
-    lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
+    lyrics: RowLyrics,
 ) -> tuple[SourceEventKey, SourceEventKey, SourceEventKey] | None:
     """Find lyric owners around a hidden-rest tie and final-measure dotted tie."""
-    bars = _closed_bars(row)
-    if len(bars) < 2:
-        return None
     sentinels = [i for i, item in enumerate(row) if item.event.kind == MusicTokenKind.HIDDEN_REST]
     if len(sentinels) != 1 or sentinels[0] + 2 >= len(row):
         return None
-    lyrics = row_lyric_profiles(row, lyric_text_by_event)
+
+    bars = _closed_bars(row)
+    if len(bars) < 2:
+        return None
 
     def sung_tie(index: int, stop: int) -> bool:
         starts = tie_role_ids(row[index], "start")
@@ -156,8 +156,14 @@ def hidden_sentinel_dotted_terminal_reserve_indices(
     return source_event_key(release), source_event_key(transfer), source_event_key(target)
 
 
+def shares_following_dot_gap(row: Sequence[LayoutEvent], i: int) -> bool:
+    following = row[i + 1].event
+    return bool(following.duration_dots and not following.duration_slashes
+                and not has_tie_role(row[i], "start"))
+
+
 def sung_beat_reserves(
-    row: Sequence[LayoutEvent], lyric_text_by_event: Mapping[tuple[int, int], Sequence[str]],
+    row: Sequence[LayoutEvent], lyrics: RowLyrics,
 ) -> tuple[tuple[int, ...], float] | None:
     """Return beat-ending owners and the part funded by the terminal reserve."""
     bars = _closed_bars(row)
@@ -165,12 +171,11 @@ def sung_beat_reserves(
         return None
     if not (owners := _beat_dots(row, measure_spans(bars))):
         return None
-    if closing == "|" and lyricless_hook(row, lyric_text_by_event):
+    if closing == "|" and lyricless_hook(row, lyrics):
         if len(owners) != 2 or not has_tie_role(row[owners[1]], "start"):
             return None
         keys = tuple(source_event_key(row[i]) for i in owners)
         return resolve_source_event_key_indices(row, keys), INTRINSIC_SHORT_STEP
-    lyrics = row_lyric_profiles(row, lyric_text_by_event)
     if not has_single_verse(lyrics) or not all(lyrics[i] for i in owners):
         return None
 
@@ -180,14 +185,13 @@ def sung_beat_reserves(
             return False
         if following.kind in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST}:
             return not any(lyrics[i])
-        return not (following.duration_dots and not following.duration_slashes
-                    and not has_tie_role(row[i], "start"))
+        return not shares_following_dot_gap(row, i)
 
     funded = (
         closing == "|" and has_tie_role(row[bars[-1] - 1], "end")
         and all(any(lyrics[i]) for i in owners)
     )
-    return tuple(i for i in owners if needs_gap(i)), _DOT_GAP if funded else 0.0
+    return tuple(i for i in owners if needs_gap(i)), DOT_GAP if funded else 0.0
 
 
 def apply_hidden_pickup_reserves(
@@ -211,7 +215,7 @@ def apply_hidden_pickup_reserves(
     else:
         shared = shared or any(item.block for item in row) or not single_source_line(row)
         if (owner := _leading_dotted_tie_owner(row, time_sig, shared=shared)) is not None:
-            add[owner] = _DOT_GAP
+            add[owner] = DOT_GAP
     if not retain and not add:
         return profile
     return allocate(widths, profile.terminal_width, retain=retain, add=add).apply_to(profile)
@@ -219,10 +223,8 @@ def apply_hidden_pickup_reserves(
 
 def space_restored_measure(row: Sequence[LayoutEvent], widths: list[float], time_sig: str) -> None:
     """Give a restored 4/4 bar its meter gap and pay each beat-ending dot once."""
-    if not leading_dotted_tie(row, time_sig) or not single_source_line(row):
-        return
     bar = restored_meter_bar_index(row, repeat=False)
-    if bar is None:
+    if bar is None or not single_source_line(row) or not leading_dotted_tie(row, time_sig):
         return
     end = next((i for i in row_barline_indices(row) if i > bar), None)
     if end is None or abs(widths[bar] - 52.2) > GEOMETRY_EPSILON:
@@ -232,11 +234,11 @@ def space_restored_measure(row: Sequence[LayoutEvent], widths: list[float], time
         widths[bar] = 43.2
         for i in owners:
             if i < end - 1 and widths[i] < INTRINSIC_LONG_STEP:
-                widths[i] += _DOT_GAP
+                widths[i] += DOT_GAP
 
 
 __all__ = [
-    "apply_hidden_pickup_reserves",
+    "DOT_GAP", "apply_hidden_pickup_reserves", "shares_following_dot_gap",
     "hidden_sentinel_dotted_terminal_reserve_indices",
     "leading_dotted_tie", "space_restored_measure",
     "has_tie_role", "tie_role_ids",
