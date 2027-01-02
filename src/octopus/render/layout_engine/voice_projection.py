@@ -9,10 +9,10 @@ from octopus.render.core.layout_types import LayoutEvent
 
 from .cross_row_hooks import plan_cross_row_hooks
 from .grid import grid_policies as grid
-from .intrinsic.builder import _uses_cjk_dual_verse_four_four_grid
+from .intrinsic.builder import uses_cjk_grid
 from .rows.row_projection import project_ordinary_row
 from .rows.row_signatures import lyricless_hook, row_lyric_hosts
-from .streams import _visual_rows, uses_compound_meter
+from .streams import _visual_rows, first_meter, is_compound_meter
 from .syllabic.models import SyllabicRowRequest
 from .syllabic.planning import build_syllabic_projection_plan
 from .syllabic.projection import project_syllabic_row
@@ -26,6 +26,7 @@ def _justify_voice_rows(
     spill_spans: frozenset[tuple[int, int]],
 ) -> None:
     metrics, right = state.metrics, state.right
+    meter = first_meter(metrics.time_sig)
     graces = state.shared_grace_raw_by_voice[voice_index]
     grace_hosts = frozenset(graces)
     voices = state.system.voices
@@ -68,7 +69,7 @@ def _justify_voice_rows(
                         first.octave < 0
                         or first.kind == MusicTokenKind.REST
                         or (
-                            uses_compound_meter(metrics.time_sig)
+                            is_compound_meter(meter)
                             and row[1].event.kind == MusicTokenKind.BARLINE
                         )
                     )
@@ -86,7 +87,8 @@ def _justify_voice_rows(
                     row_index > 0
                     and row[-1].event.code == "|"
                     and "zkh" not in first.decorations
-                    and _uses_cjk_dual_verse_four_four_grid(metrics, lyrics)
+                    and any(len(texts) >= 2 for texts in lyrics.values())
+                    and uses_cjk_grid(meter, metrics.note_start_x, lyrics)
                 )
                 alternating = grid.lyricless_alternating_extension_reserve_count(row, lyrics)
                 request = replace(

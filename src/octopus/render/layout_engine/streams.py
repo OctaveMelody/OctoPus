@@ -45,7 +45,11 @@ def full_measure_beats(time_sig: str) -> Fraction | None:
 
 def meter_beat_duration(time_sig: str) -> Fraction:
     """Compound eighth-note meters group by dotted quarters."""
-    return Fraction(3, 2) if uses_compound_meter(time_sig) else Fraction(1)
+    return beat_duration(uses_compound_meter(time_sig))
+
+
+def beat_duration(compound: bool) -> Fraction:
+    return Fraction(3, 2) if compound else Fraction(1)
 
 
 dsb_stream_beat_unit = meter_beat_duration
@@ -54,7 +58,10 @@ dsb_stream_beat_unit = meter_beat_duration
 def uses_compound_meter(time_sig: str) -> bool:
     """Return whether a time signature uses a compound eighth-note meter."""
 
-    meter = first_meter(time_sig)
+    return is_compound_meter(first_meter(time_sig))
+
+
+def is_compound_meter(meter: tuple[int, int] | None) -> bool:
     if meter is None:
         return False
     numerator, denominator = meter

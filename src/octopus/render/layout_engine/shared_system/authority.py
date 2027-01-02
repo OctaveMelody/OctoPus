@@ -10,6 +10,7 @@ from ...core.layout_types import LayoutEvent, PageMetrics
 from ..grid.grid_policies import second_ending_boundary
 from ..grid.union_grid import project_union_duration_grid
 from ..intrinsic.builder import build_legacy_intrinsic_profile
+from ..intrinsic.terminal import IntrinsicRow
 from ..intrinsic.widths import _inside_dsb_block
 from ..profile_widths import (
     merge_shared_onset_reserves,
@@ -168,11 +169,11 @@ def _bilingual_profile(
     row: list[LayoutEvent], lyrics: LyricTextByVoice, metrics: PageMetrics, left: float
 ) -> LegacyIntrinsicProfile:
     texts = lyrics.get(row[0].voice, {})
-    hosts = row_lyric_profiles(row, texts)
+    analysis = IntrinsicRow(row, row_lyric_profiles(row, texts), metrics.time_sig)
 
     def profile(compact: bool) -> LegacyIntrinsicProfile:
         return build_legacy_intrinsic_profile(
-            row, metrics=metrics, left=left, lyric_text_by_event=texts, lyrics=hosts,
+            row, metrics=metrics, left=left, lyric_text_by_event=texts, analysis=analysis,
             compact_latin_bilingual=compact,
         )
 

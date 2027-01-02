@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
-from fractions import Fraction
 
 from octopus.normalization.grace import GRACE_NOTE_WIDTH, grace_marker_width
 from octopus.render.core.layout_types import LayoutEvent
@@ -23,7 +22,6 @@ from .models import (
     SyllabicProfileState,
     SyllabicRowRequest,
 )
-from .profile import local_spacing
 
 
 def uses_hidden_rest_led_internal_zkh_reserve_release(
@@ -62,9 +60,10 @@ def build_syllabic_grace_state(
     row = request.row
     events = [item.event for item in row]
     first, penultimate, last = events[0], events[-2], events[-1]
-    width = profile_state.intrinsic_width
+    analysis = profile_state.analysis
+    width = profile_state.profile.denominator + request.intrinsic_width_adjustment
     tail_grid = profile_state.uses_leading_hook_dsb_tail_grid
-    opens = "zkh" in first.decorations
+    opens = analysis.opens
     lyricless = not any(map(any, request.lyric_text_by_event.values()))
     note, dash, bar = MusicTokenKind.NOTE, MusicTokenKind.EXTENSION, MusicTokenKind.BARLINE
     pitched = {note, MusicTokenKind.RHYTHM_NOTE}
@@ -81,12 +80,12 @@ def build_syllabic_grace_state(
         and len(row) >= 4 and [e.kind for e in events[-3:]] == [dash, dash, bar]
     ):
         accidental = 7.2
-        subdivided = local_spacing(request) and events[1].duration_slashes > 1
+        subdivided = profile_state.local_spacing and events[1].duration_slashes > 1
         width += accidental / 2.0 if subdivided else accidental + 9.0
     if tail_grid:
         width += 9.0
     if (
-        opens and lyricless and "ykh" in penultimate.decorations
+        opens and lyricless and analysis.closes
         and first.kind in pitched and events[1].kind == bar and last.code == "|w"
     ):
         width += 9.0
@@ -132,11 +131,10 @@ def build_syllabic_grace_state(
         if item.event.index in request.grace_host_indices
     }
     widths = {i: float(reservations.get(events[i].index, 0)) for i in raw_graces}
-    verse_count = max(map(len, profile_state.lyrics), default=0)
-    stops = _grace_replacements(row, raw_graces, verse_count)
-    if widths and profile_state.uses_compound_meter:
+    stops = _grace_replacements(row, raw_graces, analysis.verses)
+    if widths and analysis.compound:
         onsets = row_event_onsets(row)
-        beat = Fraction(3, 2)
+        beat = analysis.beat
         for i in widths:
             if "~" in events[i].code:
                 stop = bisect_left(onsets, (onsets[i] // beat + 1) * beat)
@@ -151,8 +149,8 @@ def build_syllabic_grace_state(
         total += widths.get(i, 0.0) - released[i]
         active.append(total)
     connectors = _fixed_lyric_connector_positions(row, request.lyric_text_by_event)
-    if profile_state.uses_compound_meter and len(row) - 2 in connectors:
-        if len(connectors) == 1 and not profile_state.compound_tied_dotted_closers:
+    if analysis.compound and len(row) - 2 in connectors:
+        if len(connectors) == 1 and not profile_state.has_compound_tied_dotted_closer:
             width += 9.0
         else:
             connectors = frozenset()

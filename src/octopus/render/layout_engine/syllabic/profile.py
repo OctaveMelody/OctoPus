@@ -10,30 +10,19 @@ from ...core.layout_widths import BZ_OVERLAY_CLEARANCE, INTRINSIC_LONG_STEP, INT
 from ...core.lyric_text import CJK_TRAILING_PUNCTUATION, wide_count
 from ..dotted import dotted_reserves as dotted
 from ..intrinsic.builder import build_legacy_intrinsic_profile
+from ..intrinsic.terminal import IntrinsicRow
 from ..keys import resolve_source_event_key_indices
-from ..profiles import LegacyIntrinsicProfile
 from ..reserves import interval_reserves as reserves
 from ..reserves.compound_reserves import apply_compound_beat_boundary_reserves
-from ..rows.row_signatures import RowLyrics, row_lyric_profiles
-from ..streams import first_meter, uses_compound_meter
+from ..rows.row_signatures import row_lyric_profiles
 from .models import SyllabicProfileState, SyllabicRowRequest
-
-
-def local_spacing(request: SyllabicRowRequest) -> bool:
-    """Shared voices already own their onset columns."""
-    return (not request.shared_voices and not request.bz_spill_placeholder_positions
-            and first_meter(request.metrics.time_sig) == (4, 4)
-            and not any(i.block or "'p:" in i.event.code for i in request.row))
 
 
 def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfileState:
     """Apply row reserves in order, keeping event indices for projection."""
     row = request.row
-    meter = request.metrics.time_sig
-    hosts = row_lyric_profiles(row, request.lyric_text_by_event)
-    profile, compound, closers, half_beat_hook, tail_grid = _build_base_syllabic_profile(
-        request, hosts
-    )
+    state = _build_base_syllabic_profile(request)
+    profile, hosts = state.profile, state.analysis.lyrics
     for index in sorted(request.bz_spill_placeholder_positions):
         excess = profile.interval_widths[index] - BZ_OVERLAY_CLEARANCE
         if excess > GEOMETRY_EPSILON:
@@ -43,8 +32,8 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
 
     before_pickup = profile.interval_widths
     profile = dotted.apply_hidden_pickup_reserves(
-        row, time_sig=meter, profile=profile,
-        shared=request.shared_voices or bool(request.bz_spill_placeholder_positions),
+        row, time_sig=request.metrics.time_sig, profile=profile,
+        shared=state.shared_spacing,
     )
     correction = dotted.hidden_sentinel_dotted_terminal_reserve_indices(row, hosts)
     if correction is not None:
@@ -54,7 +43,7 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
             retain={release_index: INTRINSIC_SHORT_STEP}, add={target: 3.6, onset: dotted.DOT_GAP},
         ).apply_to(profile)
 
-    if local_spacing(request) and any(i.event.duration_dots for i in row):
+    if state.local_spacing and any(i.event.duration_dots for i in row):
         owners, release = dotted.sung_beat_reserves(row, hosts) or ((), 0.0)
         unpaid = {}
         for i in owners:
@@ -66,24 +55,20 @@ def build_syllabic_profile_state(request: SyllabicRowRequest) -> SyllabicProfile
             profile = reserves.allocate(
                 profile.interval_widths, profile.terminal_width, add=unpaid, release=release,
             ).apply_to(profile)
-    return SyllabicProfileState(
-        lyrics=hosts,
-        profile=profile,
-        intrinsic_width=profile.denominator + request.intrinsic_width_adjustment,
-        uses_compound_meter=compound,
-        compound_tied_dotted_closers=tuple(closers),
-        uses_compound_half_beat_spanning_hook=half_beat_hook,
-        uses_leading_hook_dsb_tail_grid=tail_grid,
-    )
+    return replace(state, profile=profile)
 
 
-def _build_base_syllabic_profile(
-    request: SyllabicRowRequest, lyrics: RowLyrics,
-) -> tuple[LegacyIntrinsicProfile, bool, frozenset[int], bool, bool]:
-    """Adjust lyric and hook widths before calculating compound-meter reserves."""
+def _build_base_syllabic_profile(request: SyllabicRowRequest) -> SyllabicProfileState:
+    """Adjust lyric and hook widths before allocating pickup and terminal reserves."""
     row, metrics = request.row, request.metrics
+    lyrics = row_lyric_profiles(row, request.lyric_text_by_event)
+    analysis = IntrinsicRow(row, lyrics, metrics.time_sig)
+    compound = analysis.compound
+    shared = request.shared_voices or bool(request.bz_spill_placeholder_positions)
+    local = (not shared and analysis.meter == (4, 4)
+             and not any(i.block or "'p:" in i.event.code for i in row))
     profile = build_legacy_intrinsic_profile(
-        row, metrics=metrics, left=request.left, lyrics=lyrics,
+        row, metrics=metrics, left=request.left, analysis=analysis,
         lyric_text_by_event=request.lyric_text_by_event,
     )
     widths = list(profile.interval_widths)
@@ -103,19 +88,16 @@ def _build_base_syllabic_profile(
     if request.terminal_cross_row_hook and widths:
         widths[-1] += 9.0
     bar = MusicTokenKind.BARLINE
-    leading_hook = "zkh" in row[0].event.decorations and any(
-        "ykh" in item.event.decorations for item in row[1:]
-    )
+    leading_hook = analysis.opens and any("ykh" in x.event.decorations for x in row[1:])
     opening = next((i for i, x in enumerate(row[:-1]) if "zkh" in x.event.decorations), None)
     if request.localizes_cross_row_hook_opener and opening is not None and opening < len(widths):
         widths[opening] += 9.0
 
     dotted.space_ending_hook(row, widths, lyrics, metrics.time_sig)
 
-    compound = uses_compound_meter(metrics.time_sig)
     internal_meter = compound and any("'p:" in item.event.code for item in row[1:-1])
     meter_led_hook = (
-        compound and "'p:" in row[0].event.code and "ykh" in row[-2].event.decorations
+        compound and "'p:" in row[0].event.code and analysis.closes
         and not any(map(any, lyrics)) and any("zkh" in x.event.decorations for x in row[1:-1])
     )
     half_beat_hook = (
@@ -135,12 +117,11 @@ def _build_base_syllabic_profile(
         )
         widths = list(profile.interval_widths)
     notes = {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-    local = local_spacing(request)
     first = row[0].event
     if (local and first.accidental and first.duration_slashes == 1
             and row[1].event.duration_slashes > 1):
         widths[0] += 3.6
-    closers = set()
+    tied_closer = False
     for index, item in enumerate(row[:-1]):
         event = item.event
         if not event.duration_dots or not event.duration_slashes:
@@ -149,7 +130,7 @@ def _build_base_syllabic_profile(
             compound and ")" in event.code and "~" in event.code
             and row[index + 1].event.kind in notes
         ):
-            closers.add(index)
+            tied_closer = True
             widths[index] += dotted.DOT_GAP
         if (request.reserves_lyric_dotted_notes and index < len(row) - 2
                 and event.kind in notes and lyrics[index]) or (
@@ -158,7 +139,7 @@ def _build_base_syllabic_profile(
             and dotted.shares_following_dot_gap(row, index)
         ):
             widths[index] += dotted.DOT_GAP
-    if not request.shared_voices and not request.bz_spill_placeholder_positions:
+    if not shared:
         dotted.space_restored_measure(row, widths, metrics.time_sig)
     anchor = next((i for i, x in enumerate(row) if "&dsb_a" in x.event.code), None)
     tail_grid = leading_hook and anchor is not None and any(x.block == "dsb-tail" for x in row)
@@ -172,12 +153,11 @@ def _build_base_syllabic_profile(
                 widths[i] -= INTRINSIC_SHORT_STEP
                 widths[i + 1] -= INTRINSIC_SHORT_STEP
                 break
-    return (
-        replace(profile, interval_widths=tuple(widths)),
-        compound,
-        frozenset(closers),
-        half_beat_hook,
-        tail_grid,
+    return SyllabicProfileState(
+        analysis, replace(profile, interval_widths=tuple(widths)),
+        shared_spacing=shared, local_spacing=local, has_compound_tied_dotted_closer=tied_closer,
+        uses_compound_half_beat_spanning_hook=half_beat_hook,
+        uses_leading_hook_dsb_tail_grid=tail_grid,
     )
 
 

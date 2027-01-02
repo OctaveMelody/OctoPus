@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from ....parser.ast import MusicTokenKind
-from ..intrinsic.terminal import compact_terminal_run
 from .grace import build_syllabic_grace_state
 from .models import SyllabicProjectionPlan, SyllabicRowRequest
 from .profile import build_syllabic_profile_state
@@ -28,25 +27,19 @@ def build_syllabic_projection_plan(
         if request.left + occupied * scale + grace.fixed_width > request.right:
             return None
 
-    first = row[0].event
-    leading = 9.0 if "zkh" in first.decorations else grace.leading_accidental_reserve / 2.0
-    lyrics = state.lyrics
+    analysis = state.analysis
+    leading = 9.0 if analysis.opens else grace.leading_accidental_reserve / 2.0
+    lyrics = analysis.lyrics
     overlays = frozenset(i for i, item in enumerate(row[:-1]) if item.block == "bz-placeholder")
     # Cursor-based rows never advanced through a placeholder at the origin.
     if 0 in overlays and (
         sum(sum(c.isascii() for c in text) >= 3 for texts in lyrics for text in texts) >= 2
         or all(any(mark in item.event.decorations for item in row) for mark in ("bc", "zkh", "ykh"))
-        or (first.code.startswith("|n['2'") and bool(request.grace_host_indices))
+        or (row[0].event.code.startswith("|n['2'") and bool(request.grace_host_indices))
     ):
         overlays = overlays - {0}
-    sounded = next(
-        (
-            item.event
-            for item in row
-            if item.event.kind in {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
-        ),
-        None,
-    )
+    pitched = {MusicTokenKind.NOTE, MusicTokenKind.RHYTHM_NOTE}
+    sounded = next((x.event for x in row if x.event.kind in pitched), None)
     return SyllabicProjectionPlan(
         request=request,
         profile=profile,
@@ -56,8 +49,7 @@ def build_syllabic_projection_plan(
         scale=scale,
         bz_overlay_positions=overlays,
         lyrics=lyrics,
-        compact_terminal=not state.uses_compound_meter
-        and compact_terminal_run(row, lyrics),
+        compact_terminal=analysis.compact_terminal,
         dotted_tail=bool(
             sounded and sounded.duration_dots and row[-2].event.kind == MusicTokenKind.EXTENSION
         ),

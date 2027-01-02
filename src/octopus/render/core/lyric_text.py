@@ -12,6 +12,10 @@ def is_wide(character: str) -> bool:
     return unicodedata.east_asian_width(character) in {"W", "F"}
 
 
+def has_single_cjk_lyric_anchor(texts: tuple[str, ...]) -> bool:
+    return any(texts) and all(len(text) == 1 and is_wide(text) for text in texts if text)
+
+
 def wide_count(text: str, *, ignore_space: bool = False) -> int:
     return sum(is_wide(c) for c in text if not ignore_space or not c.isspace())
 

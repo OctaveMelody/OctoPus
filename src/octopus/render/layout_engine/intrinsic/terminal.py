@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from fractions import Fraction
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent
+from ...core.lyric_text import CJK_TRAILING_PUNCTUATION, has_single_cjk_lyric_anchor
 from ..hidden.hidden_streams import event_duration_fraction
+from ..rows.row_signatures import RowLyrics, ascii_lyrics
+from ..streams import beat_duration, first_meter, is_compound_meter
 from .widths import (
     BAR_GAP,
     EXTENDED_BAR_GAP,
@@ -25,6 +28,27 @@ SBY_SECOND_ENDING_COLLAPSE = 1.8
 TIED_ZKH_EXTENSION_RESERVE = 9.0
 DUAL_VERSE_XHY_INTERVAL_RESERVE = 5.4
 DUAL_VERSE_XHY_TERMINAL_RESERVE = 9.0
+
+
+class IntrinsicRow:
+    """Row-local facts shared by width selection, grace spacing and projection."""
+
+    def __init__(self, row: Sequence[LayoutEvent], lyrics: RowLyrics, time_sig: str) -> None:
+        self.lyrics = lyrics
+        self.verses = max(map(len, lyrics), default=0)
+        self.latin_clearance = self.verses >= 2 and ascii_lyrics(lyrics)
+        self.meter = first_meter(time_sig)
+        self.compound = is_compound_meter(self.meter)
+        self.beat = beat_duration(self.compound)
+        last = row[-2].event
+        self.opens = "zkh" in row[0].event.decorations
+        self.closes = "ykh" in last.decorations
+        self.normal = row[-1].event.code == "|" and not self.opens and not self.closes
+        self.compact_terminal = (
+            not self.compound and self.normal and self.verses == 1 and len(row) >= 6
+            and last.kind in _PITCHED and last.pitch == 5 and last.duration_slashes == 1
+            and all(texts and all(texts) for texts in lyrics[-6:-1])
+        )
 
 
 def terminal_extension_run_length(row: Sequence[LayoutEvent]) -> int:
@@ -46,26 +70,25 @@ def uses_rit_extension_terminator(row: Sequence[LayoutEvent]) -> bool:
 
 
 def classify_terminal_profile_widths(
-    row: Sequence[LayoutEvent], *, left: float, note_start_x: float, uses_compound_meter: bool,
+    row: Sequence[LayoutEvent], analysis: IntrinsicRow, *, left: float, note_start_x: float,
 ) -> tuple[float, float]:
     """Select closing bar and terminal note widths before lyric expansion."""
     run = terminal_extension_run_length(row)
     rit = uses_rit_extension_terminator(row)
     origin = left == note_start_x
     first, last, bar = row[0].event, row[-2].event, row[-1].event.code
-    closes_hook = "ykh" in last.decorations
 
     def bar_width() -> float:
         if bar == "|j]" and first.code.startswith("|n["):
             return 16.2
         if bar == "|j":
             if run >= 2 or (
-                uses_compound_meter and closes_hook
+                analysis.compound and analysis.closes
                 and any("zkh" in x.event.decorations for x in row[:-1])
             ):
                 return BAR_GAP
             if origin and not rit and (
-                last.kind == MusicTokenKind.EXTENSION or closes_hook
+                last.kind == MusicTokenKind.EXTENSION or analysis.closes
             ):
                 return EXTENDED_BAR_GAP
         if (
@@ -78,23 +101,22 @@ def classify_terminal_profile_widths(
             and not last.duration_dots and not last.duration_slashes
         ):
             return 16.2
-        if closes_hook and len(row) >= 3 and "zkh" in row[-3].event.decorations:
+        if analysis.closes and len(row) >= 3 and "zkh" in row[-3].event.decorations:
             return EXTENDED_BAR_GAP
         return BAR_GAP
 
     def last_width() -> float:
-        opens_hook = "zkh" in first.decorations
         if last.kind == MusicTokenKind.EXTENSION:
             closing_bar = bar == "|j"
             if rit or (run >= 2 and closing_bar):
                 return SHORT_STEP
-            plain = closes_hook or (closing_bar and origin) or (run == 2 and opens_hook)
+            plain = analysis.closes or (closing_bar and origin) or (run == 2 and analysis.opens)
             return PLAIN_STEP if plain else SHORT_STEP
-        if last.duration_slashes and not opens_hook and "zkh" not in last.decorations:
+        if last.duration_slashes and not analysis.opens and "zkh" not in last.decorations:
             return SHORT_STEP
         if last.kind in {MusicTokenKind.REST, MusicTokenKind.HIDDEN_REST} and not last.decorations:
             # Dotted compound rests occupy a full beat slot.
-            return PLAIN_STEP if uses_compound_meter and last.duration_dots else SHORT_STEP
+            return PLAIN_STEP if analysis.compound and last.duration_dots else SHORT_STEP
         return PLAIN_STEP
 
     return bar_width(), last_width()
@@ -173,28 +195,25 @@ def dual_verse_xhy_reserve(
 
 def select_terminal_lyric_width(
     row: Sequence[LayoutEvent],
+    analysis: IntrinsicRow,
     *,
-    terminal_lyric_texts: tuple[str, ...],
     default_width: float,
     terminal_accidental_reserve: float,
-    is_two_four_meter: bool,
-    uses_compound_meter: bool,
     has_any_lyric_text: bool,
     has_dual_verse: bool,
     left_hook_group_terminals: frozenset[int],
-    has_single_cjk_lyric_anchor: Callable[[tuple[str, ...]], bool],
 ) -> float:
     """Select terminal lyric width and preserve the ordered terminal overrides."""
     first, last, bar = row[0].event, row[-2].event, row[-1].event.code
     plain = not last.duration_dots and not last.duration_slashes
-    opens = "zkh" in first.decorations
-    closes = "ykh" in last.decorations
+    opens, closes = analysis.opens, analysis.closes
+    terminal_lyric_texts = analysis.lyrics[-2]
     width = terminal_event_width(terminal_lyric_texts, default=default_width)
     width += terminal_accidental_reserve
-    if (is_two_four_meter and bar == "|" and plain and last.kind in _PITCHED
+    if (analysis.meter == (2, 4) and bar == "|" and plain and last.kind in _PITCHED
             and has_single_cjk_lyric_anchor(terminal_lyric_texts)):
         width = SHORT_STEP
-    if uses_compound_meter:
+    if analysis.compound:
         if (bar == "|" and opens and last.duration_dots and ")" in last.code
                 and not has_any_lyric_text):
             width = max(width, LONG_STEP)
@@ -220,35 +239,8 @@ def select_terminal_lyric_width(
     return width
 
 
-def terminal_lyric_verse_count(lyrics: Sequence[Sequence[str]]) -> int:
-    return max(map(len, lyrics), default=0)
-
-
-def uses_normal_terminal_grid(row: Sequence[LayoutEvent]) -> bool:
-    """Return whether the row uses the ordinary terminal barline grid."""
-    terminal_event = row[-2].event
-    return (
-        row[-1].event.code == "|"
-        and "zkh" not in row[0].event.decorations
-        and "ykh" not in terminal_event.decorations
-    )
-
-def compact_terminal_run(
-    row: Sequence[LayoutEvent], lyrics: Sequence[Sequence[str]],
-) -> bool:
-    if len(row) < 6 or not uses_normal_terminal_grid(row):
-        return False
-    last = row[-2].event
-    return (
-        last.kind in _PITCHED
-        and last.pitch == 5 and last.duration_slashes == 1
-        and terminal_lyric_verse_count(lyrics) == 1
-        and all(texts and all(texts) for texts in lyrics[-6:-1])
-    )
-
-
 def has_fullwidth_trailing_punctuation(texts: Sequence[str]) -> bool:
-    return any(text.endswith(("，", "。", "！", "？", "、", "；", "：")) for text in texts)
+    return any(text.endswith(tuple(CJK_TRAILING_PUNCTUATION)) for text in texts)
 
 
 def uses_terminal_double_extension_lyric_run(

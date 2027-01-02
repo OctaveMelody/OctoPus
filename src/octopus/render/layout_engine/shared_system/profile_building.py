@@ -17,7 +17,7 @@ from ..grid.shared_grid_policies import uses_single_lyric_compound_grid
 from ..hidden.hidden_streams import event_duration_fraction
 from ..intrinsic.builder import build_legacy_intrinsic_profile
 from ..intrinsic.profile import dotted_continuation
-from ..intrinsic.terminal import has_fullwidth_trailing_punctuation
+from ..intrinsic.terminal import IntrinsicRow, has_fullwidth_trailing_punctuation
 from ..profiles import LegacyIntrinsicProfile
 from ..reserves.compound_reserves import apply_compound_beat_boundary_reserves
 from ..rows.row_signatures import RowLyrics, row_lyric_profiles
@@ -108,7 +108,7 @@ def _build_row_profile(
     voice = row[0].voice
     lyric_gap_by_event = admission.lyric_gap_by_voice.get(voice, {})
     profile = build_legacy_intrinsic_profile(
-        row, metrics=metrics, left=left, lyrics=lyric_rows,
+        row, metrics=metrics, left=left, analysis=IntrinsicRow(row, lyric_rows, metrics.time_sig),
         lyric_text_by_event=admission.lyric_text_by_voice.get(voice, {}),
         shares_barline_columns=policy.row_count > 1,
     )

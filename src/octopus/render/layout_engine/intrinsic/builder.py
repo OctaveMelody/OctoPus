@@ -7,13 +7,12 @@ from fractions import Fraction
 
 from ....parser.ast import MusicTokenKind
 from ...core.layout_types import LayoutEvent, PageMetrics
-from ...core.lyric_text import is_wide
+from ...core.lyric_text import has_single_cjk_lyric_anchor, is_wide
 from ...core.source_timing import duration_marker_in_event
-from .. import streams
 from ..duration_groups import duration_group_positions
 from ..hidden.hidden_streams import event_duration_fraction
 from ..profiles import LegacyIntrinsicProfile
-from ..rows.row_signatures import RowLyrics, ascii_lyrics, row_lyric_profiles
+from ..rows.row_signatures import RowLyrics, row_lyric_profiles
 from . import profile, terminal
 from .widths import IntrinsicWidthContext, assemble_intrinsic_widths
 
@@ -24,12 +23,15 @@ def build_legacy_intrinsic_profile(
     metrics: PageMetrics,
     left: float,
     lyric_text_by_event: Mapping[tuple[int, int], tuple[str, ...]],
-    lyrics: RowLyrics | None = None,
+    analysis: terminal.IntrinsicRow | None = None,
     compact_latin_bilingual: bool | None = None,
     shares_barline_columns: bool = False,
 ) -> LegacyIntrinsicProfile:
     """Compute row widths before shared reconciliation. Keep reserve transfers in order."""
-    compound = streams.uses_compound_meter(metrics.time_sig)
+    if analysis is None:
+        hosts = row_lyric_profiles(row, lyric_text_by_event)
+        analysis = terminal.IntrinsicRow(row, hosts, metrics.time_sig)
+    lyrics, compound = analysis.lyrics, analysis.compound
     # Profile selection sees all voices. Latin clearance below is row-local.
     has_text, dual = profile.classify_intrinsic_lyric_flags(lyric_text_by_event)
     compact = compact_latin_bilingual
@@ -38,23 +40,17 @@ def build_legacy_intrinsic_profile(
             metrics.note_start_x == 53.0 and metrics.lyric_size == 16
             and dual and not _has_wide_lyrics(lyric_text_by_event)
         )
-    meter = streams.first_meter(metrics.time_sig)
-    if lyrics is None:
-        lyrics = row_lyric_profiles(row, lyric_text_by_event)
-    latin_clearance = uses_latin_clearance(lyrics)
-    members, terminals = duration_group_positions(
-        row, beat_duration=streams.meter_beat_duration(metrics.time_sig)
-    )
+    members, terminals = duration_group_positions(row, beat_duration=analysis.beat)
     terminals, hooks, splits = _group_spacing(row, members, terminals, lyrics, compound)
     context = IntrinsicWidthContext(
         duration_group_members=members,
         duration_group_terminals=terminals,
         lyric_size=metrics.lyric_size,
         uses_compact_latin_bilingual_profile=compact,
-        uses_latin_dual_verse_clearance=latin_clearance,
+        uses_latin_dual_verse_clearance=analysis.latin_clearance,
         connector_split_positions=splits,
         left_hook_group_terminals=hooks,
-        row_spanning_hooks="zkh" in row[0].event.decorations and "ykh" in row[-2].event.decorations,
+        row_spanning_hooks=analysis.opens and analysis.closes,
         uses_compound_meter=compound,
         shares_barline_columns=shares_barline_columns,
     )
@@ -68,61 +64,53 @@ def build_legacy_intrinsic_profile(
             "(" in event.code and ")" in following.code
             and event.duration_slashes == following.duration_slashes
             and i + 1 in terminals and row[i - 1].event.accidental is not None
-            and profile.has_single_cjk_lyric_anchor(lyrics[i]) and not any(lyrics[i + 1])
+            and has_single_cjk_lyric_anchor(lyrics[i]) and not any(lyrics[i + 1])
         ):
             widths[i] -= 3.6
             widths[i + 1] += 3.6
     profile.apply_cjk_dual_verse_width_adjustments(
         widths, lyrics, lyric_size=metrics.lyric_size,
-        enabled=_uses_cjk_dual_verse_four_four_grid(metrics, lyric_text_by_event),
+        enabled=dual and uses_cjk_grid(analysis.meter, metrics.note_start_x, lyric_text_by_event),
     )
     if len(row) > 1 and row[0].event.code.startswith("|z") and "zkh" in row[1].event.decorations:
         widths[0] += 9.0
     profile.apply_dsb_overlay_width_corrections(
         widths, row, lyrics, uses_compound_meter=compound,
-        uses_latin_dual_verse_clearance=latin_clearance,
+        uses_latin_dual_verse_clearance=analysis.latin_clearance,
     )
     reserve = profile.apply_accidental_reserves(
         widths, row, lyrics, terminals, left=left, compound=compound, compact=compact,
     )
     final_bar_width, default = terminal.classify_terminal_profile_widths(
-        row, left=left, note_start_x=metrics.note_start_x, uses_compound_meter=compound,
+        row, analysis, left=left, note_start_x=metrics.note_start_x,
     )
     terminal_width = terminal.select_terminal_lyric_width(
-        row, terminal_lyric_texts=lyrics[-2], default_width=default,
+        row, analysis, default_width=default,
         terminal_accidental_reserve=reserve,
-        is_two_four_meter=meter == (2, 4),
-        uses_compound_meter=compound, has_any_lyric_text=has_text, has_dual_verse=dual,
+        has_any_lyric_text=has_text, has_dual_verse=dual,
         left_hook_group_terminals=hooks,
-        has_single_cjk_lyric_anchor=profile.has_single_cjk_lyric_anchor,
     )
     adjustment = profile.source_shape_denominator_adjustment(
         row, uses_pickup_second_ending_overlay=pickup,
     ) + extension_release
-    if not compound and terminal.compact_terminal_run(row, lyrics):
+    if analysis.compact_terminal:
         adjustment -= 9.0
     terminal_width += terminal.terminal_decoration_denominator_reserve(row)
-    terminal_width += profile.apply_late_terminal_width_corrections(widths, row, lyrics)
+    terminal_width += profile.apply_late_terminal_width_corrections(widths, row, analysis)
     return LegacyIntrinsicProfile(
         tuple(widths[:-1]), widths[-1], terminal_width, final_bar_width, adjustment,
     )
-
-
-def uses_latin_clearance(lyrics: RowLyrics) -> bool:
-    return any(len(texts) >= 2 for texts in lyrics) and ascii_lyrics(lyrics)
 
 
 def _has_wide_lyrics(lyrics: Mapping[tuple[int, int], tuple[str, ...]]) -> bool:
     return any(is_wide(c) for texts in lyrics.values() for text in texts for c in text)
 
 
-def _uses_cjk_dual_verse_four_four_grid(
-    metrics: PageMetrics, lyrics: Mapping[tuple[int, int], tuple[str, ...]],
+def uses_cjk_grid(
+    meter: tuple[int, int] | None, note_start_x: float,
+    lyrics: Mapping[tuple[int, int], tuple[str, ...]],
 ) -> bool:
-    return (
-        streams.first_meter(metrics.time_sig) == (4, 4) and metrics.note_start_x == 83.0
-        and any(len(texts) >= 2 for texts in lyrics.values()) and _has_wide_lyrics(lyrics)
-    )
+    return meter == (4, 4) and note_start_x == 83.0 and _has_wide_lyrics(lyrics)
 
 
 def _group_spacing(
@@ -158,7 +146,7 @@ def _group_spacing(
                 pending = True
         if compound and len(positions) >= 6:
             anchors = tuple(text for j in positions for text in lyrics[j] if text)
-            if len(anchors) >= len(positions) - 2 and profile.has_single_cjk_lyric_anchor(anchors):
+            if len(anchors) >= len(positions) - 2 and has_single_cjk_lyric_anchor(anchors):
                 durations = [event_duration_fraction(row[j].event) for j in positions]
                 half = sum(durations, Fraction()) / 2
                 elapsed = Fraction()
@@ -175,7 +163,7 @@ def _group_spacing(
         event, previous = row[i].event, row[i - 1].event
         if (
             event.duration_slashes == 1 and previous.duration_dots and not previous.duration_slashes
-            and profile.has_single_cjk_lyric_anchor(lyrics[i])
+            and has_single_cjk_lyric_anchor(lyrics[i])
             and (event.duration_dots or not duration_marker_in_event(event, "~"))
         ):
             splits.add(i)

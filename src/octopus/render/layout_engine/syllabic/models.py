@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ...core.layout_types import LayoutEvent, PageMetrics
+from ..intrinsic.terminal import IntrinsicRow
 from ..profiles import LegacyIntrinsicProfile
 from ..rows.row_signatures import RowLyrics
 
@@ -35,11 +35,11 @@ class SyllabicRowRequest:
 
 @dataclass(frozen=True, slots=True)
 class SyllabicProfileState:
-    lyrics: RowLyrics
+    analysis: IntrinsicRow
     profile: LegacyIntrinsicProfile
-    intrinsic_width: float
-    uses_compound_meter: bool
-    compound_tied_dotted_closers: tuple[int, ...]
+    shared_spacing: bool
+    local_spacing: bool
+    has_compound_tied_dotted_closer: bool
     uses_compound_half_beat_spanning_hook: bool
     uses_leading_hook_dsb_tail_grid: bool
 
@@ -64,7 +64,7 @@ class SyllabicProjectionPlan:
     leading_width: float
     scale: float
     bz_overlay_positions: frozenset[int]
-    lyrics: tuple[Sequence[str], ...]
+    lyrics: RowLyrics
     compact_terminal: bool
     dotted_tail: bool
 
